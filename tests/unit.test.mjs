@@ -4,7 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { EditorState, RangeSet } from '@codemirror/state';
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
+import { EditorView } from '@codemirror/view';
+import { highlightSelectionMatches, search } from '@codemirror/search';
 import { THEMES, DARK_THEME_IDS } from '../src/editor/theme-catalog.js';
+import { buildInline, blockViewportField, livePreview, sourceModeField } from '../src/editor/live-preview.js';
 import { slugify } from '../src/editor/slugify.js';
 import {
   buildTableMarkdown,
@@ -983,4 +988,48 @@ test('markdown-render 过滤危险协议并对导出的链接与图片属性进�
   assert.ok(!html.includes('javascript:'), '不应输出 javascript: 协议');
   assert.ok(html.includes('href="#"'));
   assert.ok(html.includes('src="assets/a&amp;b.png"'));
+});
+
+test('markdown.css 与 export/base.css 保证粗体包裹行内代码时保持代码颜色', () => {
+  const mdCss = fs.readFileSync(path.join(ROOT, 'src', 'editor', 'styles', 'markdown.css'), 'utf8');
+  const exportCss = fs.readFileSync(path.join(ROOT, 'src', 'editor', 'styles', 'export', 'base.css'), 'utf8');
+  assert.match(mdCss, /\.cm-inline-code\s+\.cm-strong\s*\{[^}]*color:\s*inherit/);
+  assert.match(exportCss, /code\s+strong[^{]*\{[^}]*color:\s*inherit/);
+});
+
+test('粗体包裹行内代码时装饰分层稳定且单字符选区不触发全局匹配高亮', () => {
+  const setupSrc = fs.readFileSync(path.join(ROOT, 'src', 'editor', 'editor-setup.js'), 'utf8');
+  assert.match(setupSrc, /highlightSelectionMatches\(\{\s*minSelectionLength:\s*2\s*\}\)/);
+
+  const doc = '* **`agy-customizations`**：说明\n';
+  const from = doc.indexOf('agy-customizations');
+  const state = EditorState.create({
+    doc,
+    selection: { anchor: from, head: from + 1 },
+    extensions: [
+      markdown({ base: markdownLanguage }),
+      highlightSelectionMatches({ minSelectionLength: 2 }),
+      search({ top: true }),
+      sourceModeField,
+      blockViewportField,
+      livePreview,
+    ],
+  });
+  const { deco, outerDeco } = buildInline({ state, visibleRanges: [{ from: 0, to: doc.length }] });
+  const spans = [];
+  RangeSet.spans([deco, outerDeco], 0, doc.length, {
+    span(f, t, active) {
+      spans.push({ f, t, classes: active.map((d) => d.spec?.class).filter(Boolean) });
+    },
+    point() {},
+  });
+  const codeSpan = spans.find((s) => s.classes.includes('cm-inline-code'));
+  assert.ok(codeSpan, '应存在行内代码装饰区间');
+  assert.deepEqual(
+    codeSpan.classes,
+    ['cm-inline-code', 'cm-strong'],
+    'cm-inline-code 必须稳定位于 cm-strong 内层，不能在同一区间交换嵌套顺序',
+  );
+  // highlightSelectionMatches + searchHighlighter + livePreview（Prec.low 与 Prec.lowest 两层）共 4 个装饰提供方
+  assert.equal(state.facet(EditorView.decorations).length, 4);
 });

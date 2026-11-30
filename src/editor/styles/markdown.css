@@ -129,6 +129,13 @@
   vertical-align: 0.02em;
 }
 
+/* 粗体包住行内代码（**`code`**）时两个 Decoration.mark 区间完全重合，
+   CodeMirror 可能把 .cm-strong 嵌在 .cm-inline-code 内层，导致 --strong 盖掉代码色。 */
+.cm-inline-code .cm-strong {
+  color: inherit;
+  letter-spacing: inherit;
+}
+
 .cm-mark {
   background: var(--mark-bg, #fff3a8);
   color: inherit;

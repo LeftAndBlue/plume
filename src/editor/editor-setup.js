@@ -358,7 +358,8 @@ export function createEditorSetup({
         extensions: [Autolink],
       }),
       syntaxHighlighting(codeHighlight),
-      highlightSelectionMatches(),
+      // 至少选中 2 个字符才触发同词匹配高亮，避免起手拖选单个字母（如 a）时整页闪烁并打断行内样式。
+      highlightSelectionMatches({ minSelectionLength: 2 }),
       search({ top: true }),
       zhPhrases,
       docBaseField,

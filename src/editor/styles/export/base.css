@@ -82,6 +82,7 @@ code {
   background: var(--code-bg, #f6f8fa);
   color: var(--code-text, #b3266d);
 }
+code strong, code b { color: inherit }
 
 pre.code {
   margin: 1.1em 0;

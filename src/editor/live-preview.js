@@ -1,5 +1,5 @@
 import { Decoration, EditorView, ViewPlugin } from '@codemirror/view';
-import { StateEffect, StateField } from '@codemirror/state';
+import { Prec, StateEffect, StateField } from '@codemirror/state';
 import { syntaxTree } from '@codemirror/language';
 import { buildOutline } from './outline.js';
 import { getCodeFences, isFenceDraft } from './code-fences.js';
@@ -539,13 +539,14 @@ export const blockDecorations = StateField.define({
 
 /* ---------------- 行内装饰（ViewPlugin：只在视口内计算） ---------------- */
 
-function buildInline(view) {
+export function buildInline(view) {
   const { state } = view;
   const doc = state.doc;
   // 源代码模式：行内标记（**、`、链接语法）也原样显示
-  if (inSourceMode(state)) return { deco: Decoration.none, atomic: Decoration.none };
+  if (inSourceMode(state)) return { deco: Decoration.none, outerDeco: Decoration.none, atomic: Decoration.none };
   const active = activeLineSet(state);
   const deco = [];
+  const outerDeco = [];
   const atomic = [];
   const lineClasses = new Map();
   const tableRanges = scanTables(doc);
@@ -564,6 +565,11 @@ function buildInline(view) {
   };
   const mark = (from, to, cls, attributes) => {
     if (to > from) deco.push(Decoration.mark({ class: cls, attributes }).range(from, to));
+  };
+  // 粗体 / 斜体 / 删除线可能与 InlineCode 区间完全重合（例如 **`code`**）；
+  // 放到独立低优先级层，保证它们始终包在 .cm-inline-code 外层，避免增量更新时把行内代码拆成多段。
+  const markOuter = (from, to, cls, attributes) => {
+    if (to > from) outerDeco.push(Decoration.mark({ class: cls, attributes }).range(from, to));
   };
   const blockActive = (from, to) => {
     const a = doc.lineAt(from).number;
@@ -631,7 +637,7 @@ function buildInline(view) {
   const treeImages = [];
 
   /* 专注模式：除当前段落外整体淡出 */
-  const focusMode = document.body.classList.contains('focus-mode');
+  const focusMode = typeof document !== 'undefined' && !!document.body?.classList?.contains('focus-mode');
   let focusFrom = 0;
   let focusTo = 0;
   if (focusMode) {
@@ -796,7 +802,7 @@ function buildInline(view) {
         }
 
         if (name === 'StrongEmphasis') {
-          mark(from + 2, to - 2, 'cm-strong');
+          markOuter(from + 2, to - 2, 'cm-strong');
           if (!cursorTouches(from, to)) {
             let c = node.firstChild;
             while (c) {
@@ -808,7 +814,7 @@ function buildInline(view) {
         }
 
         if (name === 'Emphasis') {
-          mark(from + 1, to - 1, 'cm-em');
+          markOuter(from + 1, to - 1, 'cm-em');
           if (!cursorTouches(from, to)) {
             let c = node.firstChild;
             while (c) {
@@ -820,7 +826,7 @@ function buildInline(view) {
         }
 
         if (name === 'Strikethrough') {
-          mark(from + 2, to - 2, 'cm-strike');
+          markOuter(from + 2, to - 2, 'cm-strike');
           if (!cursorTouches(from, to)) {
             let c = node.firstChild;
             while (c) {
@@ -1232,7 +1238,7 @@ function buildInline(view) {
     deco.push(Decoration.line({ class: [...set].join(' ') }).range(doc.line(no).from));
   }
 
-  return { deco: Decoration.set(deco, true), atomic: Decoration.set(atomic, true) };
+  return { deco: Decoration.set(deco, true), outerDeco: Decoration.set(outerDeco, true), atomic: Decoration.set(atomic, true) };
 }
 
 export const livePreview = ViewPlugin.fromClass(
@@ -1241,6 +1247,7 @@ export const livePreview = ViewPlugin.fromClass(
       this._vpScheduled = false;
       const r = buildInline(view);
       this.decorations = r.deco;
+      this.outerDeco = r.outerDeco;
       this.atomics = r.atomic;
       this._syncLargeDocViewport(view);
     }
@@ -1270,6 +1277,7 @@ export const livePreview = ViewPlugin.fromClass(
       if (u.docChanged || u.selectionSet || u.viewportChanged || u.focusChanged || u.heightChanged || treeChanged || forced) {
         const r = buildInline(u.view);
         this.decorations = r.deco;
+        this.outerDeco = r.outerDeco;
         this.atomics = r.atomic;
       }
       if (u.viewportChanged || u.docChanged) {
@@ -1278,11 +1286,24 @@ export const livePreview = ViewPlugin.fromClass(
     }
   },
   {
-    decorations: (v) => v.decorations,
-    provide: (plugin) =>
+    provide: (plugin) => [
+      // 低于 searchHighlighter（Prec.low 且顺序在前）但高于 outerDeco，保证搜索/选区匹配高亮留在 .cm-inline-code 内层，不会把胶囊拆碎。
+      Prec.low(
+        EditorView.decorations.of((view) => {
+          const p = view.plugin(plugin);
+          return p ? p.decorations : Decoration.none;
+        })
+      ),
+      Prec.lowest(
+        EditorView.decorations.of((view) => {
+          const p = view.plugin(plugin);
+          return p ? p.outerDeco : Decoration.none;
+        })
+      ),
       EditorView.atomicRanges.of((view) => {
         const p = view.plugin(plugin);
         return p ? p.atomics : Decoration.none;
       }),
+    ],
   }
 );
