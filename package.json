@@ -3,7 +3,7 @@
   "version": "0.2.3",
   "private": true,
   "description": "Plume — Typora-like WYSIWYG Markdown editor built on Tauri + Rust + Vue + CodeMirror 6",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "scripts": {
     "dev": "vite",

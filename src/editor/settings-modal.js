@@ -28,29 +28,26 @@ export function createSettingsModal({ state, flash, getImageOps, exportSettings,
   const uploadDocumentImages = () => getImageOps().uploadDocumentImages();
 
 const LICENSE_TEXT = [
-  "Plume 以 MIT 许可证开源，仓库根目录 LICENSE 文件为准。",
+  "Plume 采用非商业使用许可协议，完整条款以仓库根目录 LICENSE 文件为准。",
   "",
-  `MIT License
+  `Plume Non-Commercial License
 
-Copyright (c) 2026 LeftAndBlue
+Copyright (c) 2026 LeftAndBlue. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+1. 个人与非商业用途免费
+   在完整保留版权声明与本许可声明的前提下，个人或非营利组织可免费使用、
+   复制、研究和修改本软件，仅限于个人学习、研究、日常非商业创作等非营利
+   用途。
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+2. 商业用途须另行授权
+   未经版权方（LeftAndBlue）事先书面许可，禁止将本软件用于任何商业用途
+   （包括但不限于闭源集成、打包进商业产品、作为 SaaS 对外提供服务、商业
+   公司内部生产使用或转售）。如需商业使用，请联系版权方取得书面授权。
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.`,
+3. 免责声明
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+   EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.`,
   "",
   "界面里用到的第三方组件各自保留原许可证：",
   "Tauri、CodeMirror、Lezer、KaTeX、Mermaid、Vue、Lucide。",

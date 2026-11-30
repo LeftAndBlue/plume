@@ -1,35 +1,59 @@
-Plume — 商业使用说明 / Commercial Use
+Plume 非商业使用许可协议 / Plume Non-Commercial License
 
-Commercial use is free of charge. This project is released under the MIT
-License, which already permits commercial use — closed-source integration,
-bundling into commercial products, SaaS distribution and resale — with no
-fee and no separate permission required. The only obligation is to keep the
-copyright and permission notice below.
+Copyright (c) 2026 LeftAndBlue. All rights reserved.
 
-商业使用免费。本项目以 MIT 许可证发布，该许可证本身已允许商业使用：
-可闭源集成、打包进商业产品、作为 SaaS 提供服务或直接转售，无需付费，
-也无需另行申请授权。唯一义务是保留下方的版权声明与许可声明。
+【中文说明】
+
+1. 个人与非商业用途免费
+   在遵守本协议的前提下，任何个人或非营利组织均可免费使用、复制、研究和
+   修改本软件（包括源代码与可执行程序），仅限于个人学习、研究、个人日常
+   创作或其他非商业用途，且须在所有副本或实质性部分中完整保留本版权声明
+   与许可声明。
+
+2. 商业用途须另行授权
+   本软件未对商业用途开放免费授权。未经版权方（LeftAndBlue）事先书面
+   许可，禁止将本软件（全部或部分）用于任何商业目的，包括但不限于：
+   - 集成、嵌入或打包进商业软件、付费产品或专有闭源系统中；
+   - 作为商业 SaaS、云服务或收费托管服务向第三方提供；
+   - 在商业公司或营利性组织的生产、研发或日常办公环境中使用或分发；
+   - 直接或间接出售、转售、出租、再许可或用于任何营利性分发。
+   如需商业授权，请联系版权方另行签署商业许可协议。
+
+3. 免责声明
+   本软件按“现状”（AS IS）提供，不附带任何明示或暗示的担保，包括但不限
+   于适销性、特定用途适用性及非侵权担保。在任何情况下，作者或版权持有人均
+   不对因使用本软件而产生的任何直接、间接、附带或衍生损害承担责任。
 
 ────────────────────────────────────────────────────────────────────────
 
-MIT License
+[English Terms]
 
-Copyright (c) 2026 LeftAndBlue
+1. Permitted Non-Commercial Use
+   Permission is hereby granted, free of charge, to any individual or
+   non-profit organization to use, copy, study, and modify this software
+   and associated documentation files (the "Software") strictly for
+   personal, educational, research, or other non-commercial purposes,
+   subject to the condition that the copyright notice above and this
+   permission notice are included in all copies or substantial portions
+   of the Software.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+2. Commercial Use Prohibited Without Separate License
+   No license or right is granted for any commercial use of the Software.
+   Without prior written permission from the copyright holder (LeftAndBlue),
+   you may not use, reproduce, distribute, integrate, or exploit the
+   Software (in whole or in part) for any commercial purpose, including
+   but not limited to:
+   - closed-source integration or bundling into commercial products;
+   - offering the Software as a commercial SaaS or paid hosted service;
+   - internal business or production use within a commercial entity;
+   - selling, reselling, sublicensing, or commercial redistribution.
+   Please contact the copyright holder for a separate commercial license.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+3. Disclaimer
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+   EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+   IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+   CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+   TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
