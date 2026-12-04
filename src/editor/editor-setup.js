@@ -63,11 +63,15 @@ export const codeHighlight = HighlightStyle.define([
     fontStyle: null,
     fontWeight: "400",
   },
-  { tag: tags.keyword, color: "var(--syn-keyword)" },
-  { tag: [tags.name, tags.propertyName, tags.macroName], color: "var(--syn-name)" },
-  { tag: [tags.function(tags.variableName), tags.labelName], color: "var(--syn-func)" },
+  { tag: [tags.keyword, tags.tagName], color: "var(--syn-keyword)", fontWeight: "500" },
+  { tag: [tags.name, tags.macroName], color: "var(--syn-name)" },
+  { tag: [tags.propertyName, tags.attributeName], color: "var(--syn-op)" },
   {
-    tag: [tags.constant(tags.name), tags.standard(tags.name), tags.atom, tags.bool],
+    tag: [tags.function(tags.variableName), tags.definition(tags.variableName), tags.labelName],
+    color: "var(--syn-func)",
+  },
+  {
+    tag: [tags.constant(tags.name), tags.standard(tags.name), tags.atom, tags.bool, tags.self, tags.null],
     color: "var(--syn-const)",
   },
   {
@@ -86,12 +90,16 @@ export const codeHighlight = HighlightStyle.define([
     color: "var(--syn-op)",
   },
   {
+    tag: [tags.punctuation, tags.bracket],
+    color: "var(--text-muted)",
+  },
+  {
     tag: [tags.meta, tags.comment],
     color: "var(--syn-comment)",
     fontStyle: "italic",
   },
   { tag: [tags.string, tags.inserted], color: "var(--syn-string)" },
-  { tag: tags.invalid, color: "var(--syn-invalid)" },
+  { tag: [tags.invalid, tags.deleted], color: "var(--syn-invalid)" },
 ]);
 
 export const zhPhrases = EditorState.phrases.of({

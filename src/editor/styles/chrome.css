@@ -6,9 +6,9 @@
 :root {
   /* 界面壳层：系统 UI 字体，紧凑，不跟正文抢。英文在前，中文在后。 */
   --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
-  /* 正文：高 x-height 的英文在前，多字重黑体在后。汉字才会落到中文字体。 */
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Open Sans", "HarmonyOS Sans SC", "PingFang SC", "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
-  --font-serif: "Charter", "Georgia", "Cambria", "Times New Roman", "LXGW WenKai", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "SimSun", serif;
+  /* 正文：高 x-height 的英文在前，现代多字重中文黑体在后，优先避开发糊的旧字体。 */
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Roboto, "MiSans", "HarmonyOS Sans SC", "Alibaba PuHuiTi 3.0", "PingFang SC", "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --font-serif: "Charter", "Georgia", "Cambria", "Times New Roman", "LXGW WenKai Screen", "LXGW WenKai", "Source Han Serif SC", "Noto Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", serif;
   --font-body: var(--font-sans);
   --font-heading: var(--font-body);
   /* 等宽字体末尾必须接无衬线中文。否则 Windows 上的中文注释会落到新宋体。 */

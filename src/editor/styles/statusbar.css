@@ -170,14 +170,16 @@
 .cm-editor .cm-content {
   width: 100%;
   min-width: 0;
-  max-width: var(--content-width);
+  /* 放大字号时版心随 em 弹性延展，保持每行约 36–42 个汉字的黄金阅读宽度 */
+  max-width: max(var(--content-width), 42em);
   /* 横向留白不在这儿，见下面 .cm-line 的注释。
      底部 50vh 让最后一行可以停在屏幕中上部，不必贴着状态栏。 */
   padding: 54px 0 50vh;
   font-family: var(--font-body);
   font-size: var(--editor-font-size);
   line-height: var(--line-height);
-  letter-spacing: 0.015em;
+  letter-spacing: 0.01em;
+  text-wrap: pretty;
   font-feature-settings: "kern" 1, "liga" 1, "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
