@@ -1,76 +1,47 @@
 import { Decoration, EditorView, ViewPlugin } from '@codemirror/view';
-import { Prec, StateEffect, StateField } from '@codemirror/state';
+import { Prec } from '@codemirror/state';
 import { syntaxTree } from '@codemirror/language';
-import { buildOutline } from './outline.js';
 import { getCodeFences, isFenceDraft } from './code-fences.js';
 import { isCursorStrictlyInside } from './typing-ergonomics.js';
-import { computeBlockWindow, scanDetailsBlocks, scanStyledInlineHtml, shouldRefreshBlockWindow } from './extrasText.js';
+import { computeBlockWindow, scanStyledInlineHtml, shouldRefreshBlockWindow } from './extrasText.js';
+import { footnoteDef, imageBraceAfter, scanFrontMatter, scanInlineHtml, scanTables } from './rich-doc.js';
+import { FootnoteRefWidget } from './rich-widgets.js';
 import {
-  footnoteDef,
-  imageBraceAfter,
-  parseImageAttrs,
-  scanFrontMatter,
-  scanInlineHtml,
-  scanTables,
-} from './rich-doc.js';
-import { FootnoteDefWidget, FootnoteRefWidget, FrontMatterWidget, MermaidWidget } from './rich-widgets.js';
-import {
-  DetailsWidget,
   FenceChipWidget,
   FenceLangWidget,
-  HrWidget,
   ImageWidget,
   editingImageField,
-  setEditingImage,
   MathWidget,
-  TableWidget,
   TaskWidget,
   TextWidget,
-  TocWidget,
   currentDocBase,
   docBaseField,
 } from './widgets.js';
+import {
+  BLOCK_WINDOW_MARGIN,
+  activeLineSet,
+  blockDecorationStats,
+  blockDecorations,
+  blockViewportField,
+  inSourceMode,
+  isLargeDoc,
+  parseDest,
+  refreshDecorations,
+  setBlockViewport,
+  setSourceMode,
+  sourceModeField,
+} from './block-decorations.js';
 
-/** 用于在非文档变更时强制重算装饰（例如切换专注模式） */
-export const refreshDecorations = StateEffect.define();
-
-/**
- * 源代码模式：把实时预览整个关掉，只留 markdown 语法高亮。
- * 做成 StateField 而不是 body class —— 装饰计算发生在 state 层，
- * 只有 state 变了才会重算，靠 DOM class 得手动 dispatch 一次，容易漏。
- */
-export const setSourceMode = StateEffect.define();
-
-export const sourceModeField = StateField.define({
-  create: () => false,
-  update(value, tr) {
-    for (const e of tr.effects) if (e.is(setSourceMode)) return !!e.value;
-    return value;
-  },
-});
-
-const inSourceMode = (state) => !!state.field(sourceModeField, false);
-
-const LARGE_DOC_CHARS = 500000;
-const LARGE_DOC_LINES = 12000;
-const BLOCK_WINDOW_MARGIN = 200;
-
-export function isLargeDoc(doc) {
-  return !!doc && (doc.length > LARGE_DOC_CHARS || doc.lines > LARGE_DOC_LINES);
-}
-
-/** 超大文档视口窗口更新事件与状态字段（只对可见视口上下各 200 行做块级扫描）。 */
-export const setBlockViewport = StateEffect.define();
-
-export const blockViewportField = StateField.define({
-  create: () => ({ startLine: 1, endLine: 1 + BLOCK_WINDOW_MARGIN * 2 }),
-  update(value, tr) {
-    for (const e of tr.effects) {
-      if (e.is(setBlockViewport) && e.value) return e.value;
-    }
-    return value;
-  },
-});
+export {
+  refreshDecorations,
+  setSourceMode,
+  sourceModeField,
+  isLargeDoc,
+  setBlockViewport,
+  blockViewportField,
+  blockDecorationStats,
+  blockDecorations,
+};
 
 const CODE_NODES = new Set(['InlineCode', 'FencedCode', 'CodeText', 'CodeBlock', 'CodeInfo']);
 
@@ -97,17 +68,6 @@ function getReferenceDefs(doc) {
 }
 
 /* ---------------- 公共工具 ---------------- */
-
-function activeLineSet(state) {
-  const doc = state.doc;
-  const set = new Set();
-  for (const r of state.selection.ranges) {
-    const a = doc.lineAt(r.from).number;
-    const b = doc.lineAt(Math.min(r.to, doc.length)).number;
-    for (let n = a; n <= b; n++) set.add(n);
-  }
-  return set;
-}
 
 /** 空光标落在这一行。拖出的选区不算，避免整行加深和选区蓝叠在一起。 */
 function caretOnLine(state, lineNo) {
@@ -159,18 +119,6 @@ function eatSpace(doc, to, lineTo) {
   return to;
 }
 
-function parseDest(destRaw) {
-  let inner = String(destRaw || '').trim();
-  let title = '';
-  const tm = /\s+"([^"]*)"\s*$/.exec(inner);
-  if (tm) {
-    title = tm[1];
-    inner = inner.slice(0, tm.index).trim();
-  }
-  const src = inner.replace(/^</, '').replace(/>$/, '').trim();
-  return { src, title };
-}
-
 /**
  * 有序列表的显示编号——按层级重排，不看源码里那个数字。
  *
@@ -207,335 +155,6 @@ function orderedNumber(doc, lineNo, width, depth = 0) {
   }
   return n;
 }
-
-/* ---------------- 块级装饰（StateField：块装饰只能由 state 提供） ---------------- */
-
-// 只有这些行需要随光标显形/收起。普通正文之间移动光标时，块级装饰完全不变，
-// 不必把整篇文档重新扫一遍。缓存按不可变 Text 保存，文档一变自然失效。
-const blockActivityCache = new WeakMap();
-const largeDocNotified = new WeakSet();
-const blockDebug = { computed: 0, reused: 0 };
-
-export function blockDecorationStats() {
-  return { ...blockDebug };
-}
-
-function blockActivityKey(state) {
-  const sensitive = blockActivityCache.get(state.doc);
-  if (!sensitive) return '*';
-  const active = [];
-  for (const line of activeLineSet(state)) if (sensitive.has(line)) active.push(line);
-  return active.sort((a, b) => a - b).join(',');
-}
-
-function computeBlockDecos(state) {
-  const doc = state.doc;
-  blockDebug.computed++;
-  const sensitive = new Set();
-  blockActivityCache.set(doc, sensitive);
-  // 源代码模式：不渲染任何块，原文就是所见
-  if (inSourceMode(state)) return Decoration.none;
-  // 超大文档改为视口窗口渲染（可见视口上下各 200 行），兼顾流畅度与表格/公式/图片渲染
-  const large = isLargeDoc(doc);
-  let scanStart = 1;
-  let scanEnd = doc.lines;
-  if (large) {
-    if (!largeDocNotified.has(doc) && typeof document !== 'undefined') {
-      largeDocNotified.add(doc);
-      queueMicrotask(() => document.dispatchEvent(new CustomEvent('plume-large-doc-fallback')));
-    }
-    const win = state.field(blockViewportField, false);
-    if (win) {
-      scanStart = Math.max(1, Math.min(doc.lines, win.startLine));
-      scanEnd = Math.max(scanStart, Math.min(doc.lines, win.endLine));
-    } else {
-      scanEnd = Math.min(doc.lines, 1 + BLOCK_WINDOW_MARGIN * 2);
-    }
-  }
-  const active = activeLineSet(state);
-  const out = [];
-  const codeByLine = new Map();
-  for (const block of getCodeFences(state)) {
-    if (large && (block.endLineNo < scanStart || block.open.line.number > scanEnd)) continue;
-    codeByLine.set(block.open.line.number, block);
-  }
-  const tableByLine = new Map();
-  for (const table of scanTables(doc)) {
-    if (large && (table.endLine < scanStart || table.startLine > scanEnd)) continue;
-    tableByLine.set(table.startLine, table);
-  }
-
-  const tocRe = /^\s{0,3}\[toc\]\s*$/i;
-  // 目录条目和侧栏大纲共用一套标题解析，两处显示的层级/顺序才不会打架。
-  // 全文扫描比逐行判断贵，所以等真遇到 [toc] 再算。
-  let headingsCache = null;
-  const headingList = () => (headingsCache || (headingsCache = buildOutline(state)));
-
-  let i = scanStart;
-  const frontMatter = scanStart === 1 ? scanFrontMatter(doc) : null;
-  while (i <= scanEnd) {
-    const line = doc.line(i);
-    const text = line.text;
-
-    // 围栏代码块：内部不参与其它块级渲染，整段跳过。
-    // 区间与行内装饰、复制、空块删除共用同一个扫描器，多个代码块不会各配各的对。
-    const code = codeByLine.get(i);
-    if (code && !isFenceDraft(code)) {
-      const lang = (code.lang || '').trim().toLowerCase();
-      const cursorIn = state.selection.ranges.some((r) => r.from <= code.to && r.to >= code.from);
-      if (lang === 'mermaid') {
-        for (let n = code.open.line.number; n <= code.endLineNo; n++) sensitive.add(n);
-      }
-      if (lang === 'mermaid' && !cursorIn) {
-        out.push(
-          Decoration.replace({
-            block: true,
-            widget: new MermaidWidget(doc.sliceString(code.codeFrom, code.codeTo), code.from),
-          }).range(code.from, code.to)
-        );
-      }
-      i = code.endLineNo + 1;
-      continue;
-    }
-
-    if (i === 1 && frontMatter) {
-      const fm = frontMatter;
-      for (let n = fm.startLine; n <= fm.endLine; n++) sensitive.add(n);
-      if (fm) {
-        let inside = false;
-        for (let k = fm.startLine; k <= fm.endLine; k++) {
-          if (active.has(k)) inside = true;
-        }
-        if (!inside) {
-          out.push(
-            Decoration.replace({
-              block: true,
-              widget: new FrontMatterWidget(fm.fields, fm.from),
-            }).range(fm.from, fm.to)
-          );
-          i = fm.endLine + 1;
-          continue;
-        }
-      }
-    }
-
-    const fnLine = footnoteDef(text);
-    if (fnLine) sensitive.add(i);
-    if (fnLine && !active.has(i)) {
-      out.push(
-        Decoration.replace({
-          block: true,
-          widget: new FootnoteDefWidget(fnLine.id, fnLine.text, line.from),
-        }).range(line.from, line.to)
-      );
-      i++;
-      continue;
-    }
-
-    // 单行公式块 $$...$$
-    // 光标在块外：整行换成渲染结果。光标进来：源码留着，正下方再挂一张实时预览，高度不塌。
-    if (/^\s{0,3}\$\$.+\$\$\s*$/.test(text)) {
-      sensitive.add(i);
-      const inner = /^\s{0,3}\$\$([\s\S]+)\$\$\s*$/.exec(text)[1].trim();
-      if (!active.has(i)) {
-        out.push(
-          Decoration.replace({ block: true, widget: new MathWidget(inner, true, line.from) }).range(line.from, line.to)
-        );
-      } else {
-        out.push(
-          Decoration.widget({ block: true, side: 1, widget: new MathWidget(inner, true, line.from, true) }).range(line.to)
-        );
-      }
-      i++;
-      continue;
-    }
-
-    // 多行公式块
-    if (/^\s{0,3}\$\$\s*$/.test(text)) {
-      let j = i + 1;
-      while (j <= doc.lines && !/^\s{0,3}\$\$\s*$/.test(doc.line(j).text)) j++;
-      const endLine = Math.min(j, doc.lines);
-      for (let n = i; n <= endLine; n++) sensitive.add(n);
-      let anyActive = false;
-      for (let k = i; k <= endLine; k++) {
-        if (active.has(k)) {
-          anyActive = true;
-          break;
-        }
-      }
-      const tex = [];
-      for (let k = i + 1; k < endLine; k++) tex.push(doc.line(k).text);
-      const formula = tex.join('\n');
-      if (!anyActive) {
-        out.push(
-          Decoration.replace({ block: true, widget: new MathWidget(formula, true, line.from) }).range(
-            line.from,
-            doc.line(endLine).to
-          )
-        );
-      } else {
-        out.push(
-          Decoration.widget({
-            block: true,
-            side: 1,
-            widget: new MathWidget(formula, true, line.from, true),
-          }).range(doc.line(endLine).to)
-        );
-      }
-      i = endLine + 1;
-      continue;
-    }
-
-    // 目录：整行只有一个 [toc]（Typora 的写法）时渲染成可点击的目录块
-    if (tocRe.test(text)) {
-      sensitive.add(i);
-      if (!active.has(i)) {
-        out.push(
-          Decoration.replace({ block: true, widget: new TocWidget(headingList(), line.from) }).range(line.from, line.to)
-        );
-      }
-      i++;
-      continue;
-    }
-
-    // 表格：共享扫描器已经处理外侧管道省略、代码 span 内竖线和列数归一化。
-    const table = tableByLine.get(i);
-    if (table) {
-      for (let n = table.startLine; n <= table.endLine; n++) sensitive.add(n);
-      let anyActive = false;
-      for (let k = table.startLine; k <= table.endLine; k++) {
-        if (active.has(k)) {
-          anyActive = true;
-          break;
-        }
-      }
-      if (!anyActive) {
-        out.push(
-          Decoration.replace({
-            block: true,
-            widget: new TableWidget(table.rows, table.aligns, table.from, table.to, table.startLine),
-          }).range(table.from, table.to)
-        );
-      }
-      i = table.endLine + 1;
-      continue;
-    }
-
-    // 独占一行的图片用块级替换。行内 widget 塞一个块级 div 时，CM 只量到行盒上半截：
-    // 下半截点不中，点中上半截后又会在图前面多出一行才画出地址。
-    const loneImg = /^([ \t]*)(!\[[^\]]*\]\(([^)\n]*)\)(?:\{[^{}\n]*\})?)[ \t]*$/.exec(text);
-    if (loneImg && !/^\s*\|/.test(text)) {
-      sensitive.add(i);
-      const imgFrom = line.from + loneImg[1].length;
-      const imgSyntax = loneImg[2];
-      const imgTo = imgFrom + imgSyntax.length;
-      const { src, title } = parseDest(loneImg[3]);
-      const attr = /\{([^{}]*)\}\s*$/.exec(imgSyntax);
-      const spec = attr ? parseImageAttrs(attr[1]) : { width: '', align: '' };
-      if (src) {
-        const alt = /^!\[([^\]]*)\]/.exec(imgSyntax);
-        const editingNow = state.field(editingImageField, false);
-        const editing = !!editingNow && editingNow.from === imgFrom && editingNow.to === imgTo;
-        // 盲打 `![alt](a|)` 时光标在语法内部且未进入弹窗编辑态：保留源码，防止刚敲出首字符就被 ImageWidget 吞光标
-        if (!editing && isCursorStrictlyInside(state.selection.ranges, imgFrom, imgTo)) {
-          i++;
-          continue;
-        }
-        out.push(
-          Decoration.replace({
-            block: true,
-            widget: new ImageWidget(
-              src,
-              alt ? alt[1] : '',
-              title,
-              imgFrom,
-              imgTo,
-              false,
-              state.field(docBaseField, false) ?? currentDocBase(),
-              editing,
-              spec.width,
-              spec.align,
-              attr ? attr[0].trim() : ''
-            ),
-          }).range(line.from, line.to)
-        );
-        i++;
-        continue;
-      }
-    }
-
-    // 分割线（排除 setext 标题的二条横线）。文首信息里的 --- 不是分割线。
-    const inFront = frontMatter && i >= frontMatter.startLine && i <= frontMatter.endLine;
-    if (!inFront && /^\s{0,3}((-\s*){3,}|(\*\s*){3,}|(_\s*){3,})$/.test(text)) {
-      sensitive.add(i);
-    }
-    if (!inFront && /^\s{0,3}((-\s*){3,}|(\*\s*){3,}|(_\s*){3,})$/.test(text) && !active.has(i)) {
-      const prevBlank = i === 1 || !doc.line(i - 1).text.trim();
-      if (prevBlank) {
-        out.push(Decoration.replace({ block: true, widget: new HrWidget(line.from) }).range(line.from, line.to));
-      }
-    }
-    i++;
-  }
-  // <details><summary> 折叠块实时预览（超大文档只切视口窗口切片，不整篇 toString）
-  const sliceBase = large ? doc.line(scanStart).from : 0;
-  const sliceEnd = large ? doc.line(scanEnd).to : doc.length;
-  const docStr = large ? doc.sliceString(sliceBase, sliceEnd) : doc.toString();
-  if (docStr.includes('<details')) {
-    for (const blk of scanDetailsBlocks(docStr)) {
-      const absFrom = sliceBase + blk.from;
-      const absTo = sliceBase + blk.to;
-      if (absTo <= absFrom || absTo > doc.length) continue;
-      const startNo = doc.lineAt(absFrom).number;
-      const endNo = doc.lineAt(absTo).number;
-      let touched = false;
-      for (let ln = startNo; ln <= endNo; ln++) {
-        sensitive.add(ln);
-        if (active.has(ln)) touched = true;
-      }
-      if (!touched) {
-        out.push(
-          Decoration.replace({
-            block: true,
-            widget: new DetailsWidget(blk.summary, blk.body, blk.open, absFrom, absTo),
-          }).range(absFrom, absTo)
-        );
-      }
-    }
-  }
-  return Decoration.set(out, true);
-}
-
-export const blockDecorations = StateField.define({
-  create: (state) => {
-    try {
-      return computeBlockDecos(state);
-    } catch (e) {
-      console.warn('[block]', e);
-      return Decoration.none;
-    }
-  },
-  update(value, tr) {
-    // 切源代码模式、切专注模式都要重算：它们不改文档也不动选区
-    const forced = tr.effects.some((e) => e.is(setSourceMode) || e.is(setEditingImage) || e.is(refreshDecorations) || e.is(setBlockViewport));
-    if (!forced && !tr.docChanged && !tr.selection) return value.map(tr.changes);
-    if (!forced && !tr.docChanged && tr.selection) {
-      // 普通正文之间移动光标不会改变任何块级 widget。只有进入/离开表格、
-      // 公式、脚注、目录、Mermaid 等显形敏感行时才需要重新扫描。
-      if (blockActivityKey(tr.startState) === blockActivityKey(tr.state)) {
-        blockDebug.reused++;
-        return value;
-      }
-    }
-    try {
-      return computeBlockDecos(tr.state);
-    } catch (e) {
-      console.warn('[block]', e);
-      return Decoration.none;
-    }
-  },
-  provide: (f) => EditorView.decorations.from(f),
-});
 
 /* ---------------- 行内装饰（ViewPlugin：只在视口内计算） ---------------- */
 

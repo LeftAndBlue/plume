@@ -1,0 +1,280 @@
+import { EditorView, WidgetType } from '@codemirror/view';
+import { renderTex, isTexReady } from '../inline-text.js';
+import { blinkLine } from './widget-utils.js';
+
+/* ---------------- 纯文本替换件（列表圆点等） ---------------- */
+
+export class TextWidget extends WidgetType {
+  constructor(text, cls) {
+    super();
+    this.text = text;
+    this.cls = cls || '';
+  }
+  eq(other) {
+    return other.text === this.text && other.cls === this.cls;
+  }
+  toDOM() {
+    const el = document.createElement('span');
+    el.className = this.cls;
+    el.textContent = this.text;
+    el.style.userSelect = 'none';
+    return el;
+  }
+  ignoreEvent() {
+    // 列表序号是替换件。返回 false 时，点击会被吸回 ListMark 的起点，光标永远落在数字前面。
+    return true;
+  }
+}
+
+/* ---------------- 任务清单勾选框 ---------------- */
+
+export class TaskWidget extends WidgetType {
+  constructor(checked, pos) {
+    super();
+    this.checked = checked;
+    this.pos = pos;
+  }
+  eq(other) {
+    return other.checked === this.checked && other.pos === this.pos;
+  }
+  toDOM(view) {
+    const el = document.createElement('span');
+    el.className = 'cm-task' + (this.checked ? ' is-done' : '');
+    el.setAttribute('role', 'checkbox');
+    el.setAttribute('aria-checked', String(this.checked));
+    el.setAttribute('title', this.checked ? '标记为未完成' : '标记为已完成');
+    el.addEventListener('mousedown', (e) => e.preventDefault());
+    el.addEventListener('click', (e) => {
+      e.preventDefault();
+      view.dispatch({
+        changes: { from: this.pos, to: this.pos + 1, insert: this.checked ? ' ' : 'x' },
+      });
+    });
+    return el;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
+/* ---------------- 分割线 ---------------- */
+
+export class HrWidget extends WidgetType {
+  constructor(pos) {
+    super();
+    this.pos = pos;
+  }
+  eq(other) {
+    return other.pos === this.pos;
+  }
+  toDOM() {
+    const d = document.createElement('div');
+    d.className = 'cm-hr';
+    d.appendChild(document.createElement('hr'));
+    return d;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
+/* ---------------- 目录 ---------------- */
+
+/**
+ * `[toc]` 渲染成的目录块（Typora 的行为）。
+ * 条目点击只滚动、不动光标 —— 目录是用来跳着读的，跳一下就把光标搬走反而打断原来的输入位置。
+ */
+export class TocWidget extends WidgetType {
+  constructor(headings, from) {
+    super();
+    this.headings = headings;
+    this.from = from;
+  }
+  eq(other) {
+    // 标题变了目录就得重画，但标题正文在 headings 里，比引用更省事
+    return other.from === this.from && JSON.stringify(other.headings) === JSON.stringify(this.headings);
+  }
+  toDOM(view) {
+    const box = document.createElement('nav');
+    box.className = 'cm-toc';
+    box.setAttribute('aria-label', '目录');
+    const inner = document.createElement('div');
+    inner.className = 'cm-toc-box';
+    box.appendChild(inner);
+
+    const head = document.createElement('div');
+    head.className = 'cm-toc-head';
+    const title = document.createElement('span');
+    title.className = 'cm-toc-title';
+    title.textContent = '目录';
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'cm-toc-delete';
+    del.title = '删除目录';
+    del.setAttribute('aria-label', '删除目录');
+    del.innerHTML =
+      '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>';
+    del.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const line = view.state.doc.lineAt(this.from);
+      const to = line.number < view.state.doc.lines ? line.to + 1 : line.to;
+      view.dispatch({ changes: { from: line.from, to }, selection: { anchor: line.from } });
+      view.focus();
+    });
+    head.append(title, del);
+    inner.appendChild(head);
+
+    const list = document.createElement('div');
+    list.className = 'cm-toc-list';
+    inner.appendChild(list);
+
+    if (!this.headings.length) {
+      const empty = document.createElement('span');
+      empty.className = 'cm-toc-empty';
+      empty.textContent = '文档里还没有标题';
+      list.appendChild(empty);
+    } else {
+      const min = this.headings.reduce((n, h) => Math.min(n, h.level), 6);
+      for (const h of this.headings) {
+        const a = document.createElement('a');
+        a.className = 'cm-toc-item cm-toc-h' + h.level;
+        a.textContent = h.text;
+        a.title = h.text;
+        a.style.paddingLeft = (h.level - min) * 14 + 'px';
+        a.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const isFirst = h.pos === 0 || view.state.doc.lineAt(h.pos).number <= 3;
+          view.dispatch({
+            selection: { anchor: h.pos },
+            effects: EditorView.scrollIntoView(h.pos, { y: 'start', yMargin: isFirst ? 80 : 64 }),
+          });
+          if (isFirst) view.scrollDOM.scrollTop = 0;
+          view.contentDOM.focus({ preventScroll: true });
+          blinkLine(view, h.pos);
+        });
+        list.appendChild(a);
+      }
+    }
+
+    box.addEventListener('mousedown', (e) => {
+      if (e.target instanceof Element && e.target.closest('.cm-toc-head, .cm-toc-item')) return;
+      e.preventDefault();
+      view.dispatch({ selection: { anchor: this.from }, scrollIntoView: true });
+      view.focus();
+    });
+    return box;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
+/* ---------------- 数学 ---------------- */
+
+export class MathWidget extends WidgetType {
+  constructor(tex, display, from, companion = false) {
+    super();
+    this.tex = tex;
+    this.display = display;
+    this.from = from;
+    this.companion = !!companion;
+    // katex 懒加载就绪前后渲染结果不同，eq 要能区分，就绪后才会重建 DOM。
+    this.texReady = isTexReady();
+  }
+  eq(other) {
+    return other.tex === this.tex && other.display === this.display && other.companion === this.companion && other.texReady === this.texReady;
+  }
+  toDOM(view) {
+    const el = document.createElement(this.display ? 'div' : 'span');
+    el.className =
+      'cm-math' + (this.display ? ' is-display' : ' is-inline') + (this.companion ? ' is-companion' : '');
+    el.innerHTML = renderTex(this.tex, this.display);
+    el.title = this.companion ? '编辑上方源码，这里是实时预览' : '点击编辑公式';
+    el.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      if (this.companion) return;
+      view.dispatch({ selection: { anchor: this.from }, scrollIntoView: true });
+      view.focus();
+    });
+    return el;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
+/* ---------------- 内联 HTML <details> 折叠块 ---------------- */
+
+export class DetailsWidget extends WidgetType {
+  constructor(summary, body, open, from, to) {
+    super();
+    this.summary = summary;
+    this.body = body;
+    this.open = !!open;
+    this.from = from;
+    this.to = to;
+  }
+  eq(other) {
+    return (
+      other.summary === this.summary &&
+      other.body === this.body &&
+      other.open === this.open &&
+      other.from === this.from &&
+      other.to === this.to
+    );
+  }
+  toDOM(view) {
+    const details = document.createElement('details');
+    details.className = 'cm-html-details';
+    if (this.open) details.open = true;
+
+    const sum = document.createElement('summary');
+    sum.className = 'cm-html-summary';
+    sum.textContent = this.summary || '详细信息';
+
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'cm-html-details-edit';
+    editBtn.textContent = '源码';
+    editBtn.title = '编辑 HTML 源码';
+    editBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      view.dispatch({
+        selection: { anchor: this.from },
+        scrollIntoView: true,
+      });
+      view.focus();
+    });
+    sum.appendChild(editBtn);
+
+    const bodyEl = document.createElement('div');
+    bodyEl.className = 'cm-html-details-body';
+    const paras = String(this.body || '').split(/\n\s*\n/).filter(Boolean);
+    if (!paras.length) {
+      const p = document.createElement('p');
+      p.textContent = '（空）';
+      p.className = 'cm-html-details-empty';
+      bodyEl.appendChild(p);
+    } else {
+      for (const block of paras) {
+        const p = document.createElement('p');
+        p.textContent = block;
+        bodyEl.appendChild(p);
+      }
+    }
+
+    details.append(sum, bodyEl);
+    details.addEventListener('dblclick', (e) => {
+      if (e.target.closest && e.target.closest('summary')) return;
+      view.dispatch({ selection: { anchor: this.from }, scrollIntoView: true });
+      view.focus();
+    });
+    return details;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}

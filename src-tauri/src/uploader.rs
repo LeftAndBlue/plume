@@ -11,7 +11,20 @@ use crate::fs_ops::AnyErr;
 use base64::Engine as _;
 use serde::Deserialize;
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::Duration;
+
+/// 复用全局 reqwest::Client，避免每次探活/上传重复初始化 rustls 与连接池；
+/// 超时按具体请求单独设置。
+static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn http_client() -> Result<&'static reqwest::Client, AnyErr> {
+    if let Some(c) = HTTP_CLIENT.get() {
+        return Ok(c);
+    }
+    let client = reqwest::Client::builder().build()?;
+    Ok(HTTP_CLIENT.get_or_init(|| client))
+}
 
 /// 与 images.rs 的落盘上限保持一致：传大图在 PicGo 那头也会被拒。
 const MAX_UPLOAD: usize = 20 * 1024 * 1024;
@@ -39,10 +52,13 @@ fn mime_of(ext: &str) -> &'static str {
 /// 探活：PicGo Server 的 GET /heartbeat，用于设置面板「测试连接」。
 pub async fn ping(server: Option<&str>) -> bool {
     let url = format!("{}/heartbeat", picgo_base(server));
-    let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(3)).build() else {
+    let Ok(client) = http_client() else {
         return false;
     };
-    matches!(client.get(&url).send().await, Ok(resp) if resp.status().is_success())
+    matches!(
+        client.get(&url).timeout(Duration::from_secs(3)).send().await,
+        Ok(resp) if resp.status().is_success()
+    )
 }
 
 #[derive(Deserialize)]
@@ -72,9 +88,10 @@ pub async fn upload_picgo(abs_path: &str, server: Option<&str>) -> Result<String
     );
 
     let url = format!("{}/upload", picgo_base(server));
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(60)).build()?;
+    let client = http_client()?;
     let resp: PicgoResp = client
         .post(&url)
+        .timeout(Duration::from_secs(60))
         .json(&serde_json::json!({ "list": [data] }))
         .send()
         .await?
@@ -111,10 +128,13 @@ pub async fn ping_easyimage(base: &str) -> bool {
     if !b.starts_with("http://") && !b.starts_with("https://") {
         return false;
     }
-    let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(5)).build() else {
+    let Ok(client) = http_client() else {
         return false;
     };
-    matches!(client.get(b).send().await, Ok(resp) if resp.status().is_success())
+    matches!(
+        client.get(b).timeout(Duration::from_secs(5)).send().await,
+        Ok(resp) if resp.status().is_success()
+    )
 }
 
 /// EasyImage 2.0 API：POST {base}/api/index.php，multipart 带 image 文件 + token。
@@ -150,7 +170,7 @@ pub async fn upload_easyimage(abs_path: &str, base: &str, token: &str) -> Result
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
 
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(60)).build()?;
+    let client = http_client()?;
     // 标准端点是 /api/index.php；个别老部署在 /api.php，404 时退而尝试
     let mut last_err: AnyErr = "EasyImage 请求失败".into();
     for endpoint in ["/api/index.php", "/api.php"] {
@@ -162,6 +182,7 @@ pub async fn upload_easyimage(abs_path: &str, base: &str, token: &str) -> Result
             .part("image", part);
         let attempt = client
             .post(format!("{base}{endpoint}"))
+            .timeout(Duration::from_secs(60))
             .multipart(form)
             .send()
             .await;
@@ -232,4 +253,44 @@ pub async fn upload_easyimage(abs_path: &str, base: &str, token: &str) -> Result
         return Err(format!("EasyImage 上传失败：{reason}（code {code}，HTTP {status}）").into());
     }
     Err(last_err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picgo_base_trims_and_falls_back() {
+        assert_eq!(picgo_base(None), DEFAULT_PICGO_SERVER);
+        assert_eq!(picgo_base(Some("   ")), DEFAULT_PICGO_SERVER);
+        assert_eq!(picgo_base(Some("http://127.0.0.1:36677/")), "http://127.0.0.1:36677");
+        assert_eq!(picgo_base(Some(" http://localhost:8080/// ")), "http://localhost:8080");
+    }
+
+    #[test]
+    fn mime_of_maps_known_extensions() {
+        assert_eq!(mime_of("jpg"), "image/jpeg");
+        assert_eq!(mime_of("jpeg"), "image/jpeg");
+        assert_eq!(mime_of("gif"), "image/gif");
+        assert_eq!(mime_of("webp"), "image/webp");
+        assert_eq!(mime_of("svg"), "image/svg+xml");
+        assert_eq!(mime_of("png"), "image/png");
+        assert_eq!(mime_of("unknown"), "image/png");
+    }
+
+    #[test]
+    fn join_url_handles_absolute_and_relative_paths() {
+        assert_eq!(
+            join_url("https://img.example.com/", "https://cdn.example.com/a.png"),
+            "https://cdn.example.com/a.png"
+        );
+        assert_eq!(
+            join_url("https://img.example.com/", "/i/2026/a.png"),
+            "https://img.example.com/i/2026/a.png"
+        );
+        assert_eq!(
+            join_url("https://img.example.com", "i/2026/a.png"),
+            "https://img.example.com/i/2026/a.png"
+        );
+    }
 }

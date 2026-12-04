@@ -1,0 +1,392 @@
+import { WidgetType } from '@codemirror/view';
+import { cancelCellEditor, editTable, openCellEditor, tableCursorAt } from '../table-edit.js';
+import { renderInline, isTexReady } from '../inline-text.js';
+import { setAlignCols, setTableColumnWidth } from '../table-model.js';
+import {
+  bindTableSelectionDismiss,
+  getTableSelection,
+  paintTableSelection,
+  selectedCols,
+  setTableSelection,
+  tableSelectionBounds,
+} from '../table-selection.js';
+import { currentDocBase, docBaseField, resolveSrc } from './widget-utils.js';
+
+bindTableSelectionDismiss();
+
+/* ---------------- 表格 ---------------- */
+
+export class TableWidget extends WidgetType {
+  /**
+   * @param {Array<{cells: Array<{text: string, raw: string, from: number, to: number}>}>} rows
+   * @param {string[]} aligns
+   * @param {number} from 表格首行起点
+   * @param {number} to   表格末行终点
+   * @param {number} lineNo 表格首行行号（用于提交后按行号重新定位）
+   */
+  constructor(rows, aligns, from, to, lineNo) {
+    super();
+    this.rows = rows;
+    this.aligns = aligns;
+    this.from = from;
+    this.to = to;
+    this.lineNo = lineNo;
+    this.cols = rows.reduce((n, r) => Math.max(n, r.cells.length), 0);
+    // 单元格里的公式依赖 katex；懒加载就绪前后渲染结果不同，eq 要能区分。
+    this.texReady = isTexReady();
+  }
+  eq(other) {
+    return (
+      other.from === this.from &&
+      other.to === this.to &&
+      other.lineNo === this.lineNo &&
+      other.texReady === this.texReady &&
+      JSON.stringify(other.rows) === JSON.stringify(this.rows) &&
+      JSON.stringify(other.aligns) === JSON.stringify(this.aligns)
+    );
+  }
+  toDOM(view) {
+    const wrap = document.createElement('div');
+    wrap.className = 'cm-table-wrap';
+    wrap.title = '点击单元格编辑，Tab 切换，Shift+Enter 格内换行，拖动表头边缘调列宽';
+    wrap.dataset.line = String(this.lineNo);
+    wrap.dataset.from = String(this.from);
+    wrap.dataset.to = String(this.to);
+
+    // 光标位置随点击更新：工具条按钮必须作用于「刚点的那一格」，
+    // 而不是渲染 widget 时的快照（否则点第三行可能加到第二行上）。
+    let cursor = tableCursorAt(this.lineNo);
+    const bar = document.createElement('div');
+    bar.className = 'cm-table-toolbar';
+    bar.addEventListener('mousedown', (e) => e.stopPropagation());
+    const act = (mutate) => {
+      editTable(view, this.lineNo, mutate).catch(() => {});
+    };
+    const alignNow = this.aligns[cursor.col] || '';
+    const svg = (paths) => {
+      const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      el.setAttribute('width', '14');
+      el.setAttribute('height', '14');
+      el.setAttribute('viewBox', '0 0 24 24');
+      el.setAttribute('fill', 'none');
+      el.setAttribute('stroke', 'currentColor');
+      el.setAttribute('stroke-width', '1.8');
+      el.setAttribute('stroke-linecap', 'round');
+      el.setAttribute('stroke-linejoin', 'round');
+      el.setAttribute('aria-hidden', 'true');
+      el.innerHTML = paths;
+      return el;
+    };
+    const iconBtn = (icon, title, onClick, on) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'cm-table-btn' + (on ? ' is-on' : '');
+      b.title = title;
+      b.appendChild(icon);
+      b.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      b.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onClick();
+      });
+      return b;
+    };
+    const alignIcon = (mode) =>
+      svg(
+        mode === 'left'
+          ? '<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="13" y2="12"/><line x1="3" y1="18" x2="17" y2="18"/>'
+          : mode === 'center'
+            ? '<line x1="3" y1="6" x2="21" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="5" y1="18" x2="19" y2="18"/>'
+            : '<line x1="3" y1="6" x2="21" y2="6"/><line x1="11" y1="12" x2="21" y2="12"/><line x1="7" y1="18" x2="21" y2="18"/>',
+      );
+
+    // Typora 式表头工具条：左边当前列对齐，右边「更多」（整份表格菜单）与「删除表格」。
+    // 插入/移动/删除行列等条目统一收在菜单里，由 runtime 维护，避免两处各写一份。
+    const toolsLeft = document.createElement('div');
+    toolsLeft.className = 'cm-table-tools';
+    const targetCols = () => {
+      const cols = selectedCols(this.lineNo);
+      return cols.length ? cols : [cursor.col];
+    };
+    const alignLeft = iconBtn(
+      alignIcon('left'),
+      '左对齐（支持多选列）',
+      () => act((rows) => setAlignCols(rows, targetCols(), 'left')),
+      !alignNow,
+    );
+    const alignCenter = iconBtn(
+      alignIcon('center'),
+      '居中对齐（支持多选列）',
+      () => act((rows) => setAlignCols(rows, targetCols(), 'center')),
+      alignNow === 'center',
+    );
+    const alignRight = iconBtn(
+      alignIcon('right'),
+      '右对齐（支持多选列）',
+      () => act((rows) => setAlignCols(rows, targetCols(), 'right')),
+      alignNow === 'right',
+    );
+    toolsLeft.append(alignLeft, alignCenter, alignRight);
+
+    /** 点击不同列或拖选多列后，对齐按钮的高亮与提示跟着目标列同步。 */
+    const refreshAlign = () => {
+      const cols = targetCols();
+      const allLeft = cols.every((c) => !this.aligns[c] || this.aligns[c] === 'left');
+      const allCenter = cols.every((c) => this.aligns[c] === 'center');
+      const allRight = cols.every((c) => this.aligns[c] === 'right');
+      alignLeft.classList.toggle('is-on', allLeft);
+      alignCenter.classList.toggle('is-on', allCenter);
+      alignRight.classList.toggle('is-on', allRight);
+      const prefix = cols.length > 1 ? `选中的 ${cols.length} 列` : '当前列';
+      alignLeft.title = `${prefix}左对齐`;
+      alignCenter.title = `${prefix}居中`;
+      alignRight.title = `${prefix}右对齐`;
+    };
+    refreshAlign();
+    const moreBtn = iconBtn(
+      svg('<circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/>'),
+      '更多表格操作',
+      () => {
+        // 把 contextmenu 派发到光标所在单元格，复用编辑区的表格菜单
+        const trs = wrap.querySelectorAll('tr');
+        const tr = trs[Math.min(cursor.row, trs.length - 1)];
+        const target =
+          (tr && tr.children[Math.min(cursor.col, tr.children.length - 1)]) || wrap.querySelector('th, td');
+        if (!target) return;
+        const rect = moreBtn.getBoundingClientRect();
+        target.dispatchEvent(
+          new MouseEvent('contextmenu', {
+            bubbles: true,
+            cancelable: true,
+            button: 2,
+            clientX: rect.left + 6,
+            clientY: rect.bottom + 10,
+          }),
+        );
+      },
+    );
+    const trashBtn = iconBtn(
+      svg(
+        '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
+      ),
+      '删除表格',
+      () => {
+        const from = Number(wrap.dataset.from);
+        const to = Number(wrap.dataset.to);
+        view.dispatch({ changes: { from, to, insert: '' }, selection: { anchor: from } });
+      },
+    );
+    const toolsRight = document.createElement('div');
+    toolsRight.className = 'cm-table-tools';
+    toolsRight.append(moreBtn, trashBtn);
+    bar.append(toolsLeft, toolsRight);
+    wrap.appendChild(bar);
+
+    const scroll = document.createElement('div');
+    scroll.className = 'cm-table-scroll';
+    const table = document.createElement('table');
+    const colgroup = document.createElement('colgroup');
+    const colElements = [];
+    for (let c = 0; c < this.cols; c++) {
+      const col = document.createElement('col');
+      const spec = this.rows[1]?.cells[c]?.raw || '---';
+      const dashes = (spec.match(/-/g) || []).length;
+      col.style.width = Math.max(48, Math.min(480, dashes * 8)) + 'px';
+      colgroup.appendChild(col);
+      colElements.push(col);
+    }
+    table.appendChild(colgroup);
+    const thead = document.createElement('thead');
+    const tbody = document.createElement('tbody');
+    const selBounds = tableSelectionBounds(this.lineNo);
+    const base = view?.state?.field?.(docBaseField, false) ?? currentDocBase();
+
+    const buildRow = (r, cells, tag) => {
+      const tr = document.createElement('tr');
+      cells.forEach((c, i) => {
+        const cell = document.createElement(tag);
+        // 格子里的 `**粗**`、`` `code` ``、`$x^2$` 要渲染出来，不是把源码糊在脸上。
+        // 点进格子时浮层编辑器仍然拿到原始 markdown（c.text），所见即所改。
+        cell.appendChild(renderInline(c.text, { resolve: (s) => resolveSrc(s, base) }));
+        // 空格子没有任何行盒，会塌成「只有 padding」的一小条，和填了内容的行
+        // 差出一整行的高度。打个标记，交给 CSS 用伪元素补一行（见 base.css）。
+        if (!c.text) cell.classList.add('is-empty');
+        if (selBounds && r >= selBounds.r1 && r <= selBounds.r2 && i >= selBounds.c1 && i <= selBounds.c2) {
+          cell.classList.add('is-selected');
+        }
+        // 行首把手：点一下选整行，按住拖动选连续多行。绝对定位在第一列左边缘，
+        // 不新增表格列，列宽/对齐/复制逻辑都不用改。
+        if (i === 0) {
+          const rowsel = document.createElement('span');
+          rowsel.className = 'cm-table-rowsel';
+          rowsel.dataset.rowsel = String(r);
+          rowsel.title = '点击选中整行，按住拖动可连续选中多行';
+          cell.appendChild(rowsel);
+        }
+        cell.dataset.col = String(i);
+        // 交付给浮层编辑器：源码区间 + 表格上下文
+        cell._cell = {
+          row: r,
+          col: i,
+          from: c.from,
+          to: c.to,
+          text: c.text,
+          raw: c.raw,
+          tableLine: this.lineNo,
+          tableTo: this.to,
+          rows: this.rows.length,
+          cols: this.cols,
+        };
+        if (this.aligns[i]) cell.style.textAlign = this.aligns[i];
+        if (tag === 'th') {
+          const handle = document.createElement('span');
+          handle.className = 'cm-table-resize';
+          handle.title = '拖动调整列宽';
+          handle.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const startX = e.clientX;
+            const startWidth = cell.getBoundingClientRect().width;
+            let width = startWidth;
+            const move = (ev) => {
+              // 其他列按当前实际渲染宽度计：拖拽列不允许把列宽总和顶出容器宽度，
+              // 否则表格会横向溢出、冒出滚动条，视觉上把最后一行压窄。
+              // clientWidth 取不到（未布局）时不施加容器约束，退回原来 48~480 的范围。
+              const others = colElements.reduce(
+                (sum, col, idx) => (idx === i ? sum : sum + col.getBoundingClientRect().width),
+                0,
+              );
+              const avail = scroll.clientWidth;
+              const limit = avail > 0 ? Math.max(48, avail - others) : 480;
+              width = Math.max(48, Math.min(480, limit, startWidth + ev.clientX - startX));
+              colElements[i].style.width = width + 'px';
+            };
+            const up = () => {
+              window.removeEventListener('mousemove', move);
+              window.removeEventListener('mouseup', up);
+              act((rows) => setTableColumnWidth(rows, i, width, this.aligns[i]));
+            };
+            window.addEventListener('mousemove', move);
+            window.addEventListener('mouseup', up, { once: true });
+          });
+          cell.appendChild(handle);
+        }
+        tr.appendChild(cell);
+      });
+      return tr;
+    };
+
+    if (this.rows.length) {
+      thead.appendChild(buildRow(0, this.rows[0].cells, 'th'));
+      for (let i = 1; i < this.rows.length; i++) tbody.appendChild(buildRow(i, this.rows[i].cells, 'td'));
+    }
+    table.appendChild(thead);
+    table.appendChild(tbody);
+    scroll.appendChild(table);
+    wrap.appendChild(scroll);
+
+    // 历史文档里可能存了过宽的列宽（总和 > 容器宽度），渲染后会横向溢出、
+    // 冒出滚动条把最后一行挤窄。挂载后按比例压回容器宽度（只影响显示，不改写 markdown）。
+    requestAnimationFrame(() => {
+      if (!scroll.isConnected) return;
+      const avail = scroll.clientWidth;
+      if (!avail) return;
+      const widths = colElements.map((c) => parseFloat(c.style.width) || 48);
+      const total = widths.reduce((a, b) => a + b, 0);
+      if (total <= avail) return;
+      const scale = avail / total;
+      colElements.forEach((c, idx) => {
+        c.style.width = Math.max(48, Math.round(widths[idx] * scale)) + 'px';
+      });
+    });
+
+    const lineNo = this.lineNo;
+    const paint = () => paintTableSelection(wrap, lineNo);
+    let drag = null;
+
+    /** 拖选时按坐标找格子；只认当前这张表，越过表格边界就忽略 */
+    const cellFromPoint = (x, y) => {
+      const el = document.elementFromPoint(x, y);
+      const c = el instanceof Element ? el.closest('td, th') : null;
+      return c && wrap.contains(c) && c._cell ? c : null;
+    };
+    const stopDrag = () => {
+      document.removeEventListener('mousemove', onMove, true);
+      document.removeEventListener('mouseup', onUp, true);
+    };
+    const onMove = (ev) => {
+      if (!drag) return;
+      const c = cellFromPoint(ev.clientX, ev.clientY);
+      if (!c) return;
+      const pos = { row: c._cell.row, col: c._cell.col };
+      // 同一格里的轻微抖动不算拖动，仍保留已经打开的就地编辑器
+      if (drag.mode === 'cell' && !drag.moved) {
+        if (pos.row === drag.start.row && pos.col === drag.start.col) return;
+        drag.moved = true;
+        // mousedown 时已经打开了这一格的编辑器；确认是拖动就丢掉它（内容未改），转为选区
+        cancelCellEditor();
+      }
+      if (drag.mode === 'row') {
+        setTableSelection(lineNo, { row: drag.anchorRow, col: 0 }, { row: pos.row, col: this.cols - 1 });
+      } else {
+        setTableSelection(lineNo, drag.start, pos);
+      }
+      paint();
+      refreshAlign();
+    };
+    const onUp = () => {
+      stopDrag();
+      drag = null;
+    };
+
+    wrap.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      if (e.target instanceof Element && e.target.closest('.cm-table-toolbar')) return;
+      e.preventDefault();
+      const hit = e.target instanceof Element ? e.target.closest('td, th') : null;
+      if (!hit || !hit._cell) return; // 点在边框或留白上不退回源码
+      cursor = { row: hit._cell.row, col: hit._cell.col };
+      refreshAlign();
+
+      // 行选择只认明确的把手元素。不要用 clientX 猜「左边缘」：
+      // 合成事件（自检）不带坐标，clientX=0 会把每个第一列格子都误判成把手。
+      const onHandle = e.target instanceof Element && e.target.classList.contains('cm-table-rowsel');
+      const prev = getTableSelection(lineNo);
+
+      if (onHandle) {
+        // 行首：一下选中整行；Shift 从上次锚点扩到这一行；按住拖动跨行选多行
+        const anchorRow = e.shiftKey && prev ? prev.anchor.row : hit._cell.row;
+        setTableSelection(lineNo, { row: anchorRow, col: 0 }, { row: hit._cell.row, col: this.cols - 1 });
+        paint();
+        refreshAlign();
+        drag = { mode: 'row', anchorRow };
+      } else if (e.shiftKey && prev) {
+        setTableSelection(lineNo, prev.anchor, { row: hit._cell.row, col: hit._cell.col });
+        paint();
+        refreshAlign();
+        drag = null;
+      } else {
+        drag = {
+          mode: 'cell',
+          start: { row: hit._cell.row, col: hit._cell.col },
+          moved: false,
+        };
+        // 单击语义不变：按下就打开就地编辑器（自检与外部驱动只发 mousedown）
+        Promise.resolve(openCellEditor(view, hit)).catch((err) => {
+          window.__cellErr = String((err && err.stack) || err);
+        });
+      }
+      if (drag) {
+        document.addEventListener('mousemove', onMove, true);
+        document.addEventListener('mouseup', onUp, true);
+      }
+    });
+    return wrap;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}

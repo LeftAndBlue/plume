@@ -138,23 +138,40 @@ export function scanTables(doc) {
   while (i <= doc.lines) {
     const line = doc.line(i);
     const text = line.text;
-    const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(text);
-    if (marker) {
-      const char = marker[1][0];
-      const size = marker[1].length;
-      if (!fence) fence = { char, size };
-      else if (char === fence.char && size >= fence.size && /^\s{0,3}`*\s*$|^\s{0,3}~*\s*$/.test(text)) fence = null;
-      i++;
-      continue;
+    if (text.includes('```') || text.includes('~~~')) {
+      const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(text);
+      if (marker) {
+        const char = marker[1][0];
+        const size = marker[1].length;
+        if (!fence) fence = { char, size };
+        else if (char === fence.char && size >= fence.size && /^\s{0,3}`*\s*$|^\s{0,3}~*\s*$/.test(text)) fence = null;
+        i++;
+        continue;
+      }
     }
     if (fence || i >= doc.lines) {
       i++;
       continue;
     }
 
+    // 快速跳过：至少 2 列的表格，表头必须含 `|`，分隔行必须同时含 `|` 与 `-`。
+    // 普通正文行直接 O(1) 跳过，避免对整篇文档逐行调用 splitTableRow。
+    if (!text.includes('|')) {
+      i++;
+      continue;
+    }
     const delimiter = doc.line(i + 1).text;
-    const delimiterCols = splitTableRow(delimiter).length;
-    if (!isTableDelimiterRow(delimiter) || !isTableRow(text, delimiterCols)) {
+    if (!delimiter.includes('|') || !delimiter.includes('-')) {
+      i++;
+      continue;
+    }
+    const delimiterCells = splitTableRow(delimiter);
+    const delimiterCols = delimiterCells.length;
+    if (
+      delimiterCols < 2 ||
+      !delimiterCells.every((cell) => /^:?-+:?$/.test(cell.raw.replace(/\s/g, ''))) ||
+      !isTableRow(text, delimiterCols)
+    ) {
       i++;
       continue;
     }
@@ -187,7 +204,7 @@ export function scanTables(doc) {
       while (cells.length < cols) cells.push({ text: '', raw: '', from: rowLine.to, to: rowLine.to });
       rows.push({ cells });
     }
-    const aligns = splitTableRow(delimiter).map((cell) => {
+    const aligns = delimiterCells.map((cell) => {
       const spec = cell.raw.trim();
       if (spec.startsWith(':') && spec.endsWith(':')) return 'center';
       if (spec.endsWith(':')) return 'right';

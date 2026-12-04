@@ -333,3 +333,55 @@ pub fn trash_image(source: &str, doc_path: &str) -> Result<(), AnyErr> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_image_folder_rejects_traversal_and_absolute() {
+        assert_eq!(safe_image_folder(None), "assets");
+        assert_eq!(safe_image_folder(Some("")), "assets");
+        assert_eq!(safe_image_folder(Some("..")), "assets");
+        assert_eq!(safe_image_folder(Some("../secret")), "assets");
+        assert_eq!(safe_image_folder(Some("a/../../b")), "assets");
+        assert_eq!(safe_image_folder(Some("C:\\temp")), "assets");
+        assert_eq!(safe_image_folder(Some("/etc/passwd")), "etc/passwd");
+        assert_eq!(safe_image_folder(Some("doc.assets")), "doc.assets");
+        assert_eq!(safe_image_folder(Some("images/sub")), "images/sub");
+    }
+
+    #[test]
+    fn percent_decode_decodes_utf8_and_spaces() {
+        assert_eq!(percent_decode("my%20pic.png"), "my pic.png");
+        assert_eq!(percent_decode("%E5%9B%BE%E7%89%87.png"), "图片.png");
+        assert_eq!(percent_decode("bad%ZZname"), "bad%ZZname");
+    }
+
+    #[test]
+    fn decode_image_source_filters_remote_and_resolves_local() {
+        let doc_dir = Path::new(r"C:\docs\note");
+        assert!(decode_image_source(doc_dir, "https://example.com/a.png").is_none());
+        assert!(decode_image_source(doc_dir, "data:image/png;base64,AAA").is_none());
+        assert_eq!(
+            decode_image_source(doc_dir, "assets/a.png?v=1"),
+            Some(doc_dir.join("assets/a.png"))
+        );
+        assert_eq!(
+            decode_image_source(doc_dir, "http://asset.localhost/C%3A%2Fdocs%2Fmy%20pic.png"),
+            Some(PathBuf::from(r"C:\docs\my pic.png"))
+        );
+    }
+
+    #[test]
+    fn relative_to_computes_nested_and_sibling_paths() {
+        let doc_dir = Path::new(r"C:\docs\note");
+        let target = Path::new(r"C:\docs\note\assets\a.png");
+        assert_eq!(relative_to(doc_dir, target), "assets/a.png");
+    }
+
+    #[test]
+    fn save_image_bytes_rejects_empty_payload() {
+        assert!(save_image_bytes(&[], "png", None, None).is_err());
+    }
+}

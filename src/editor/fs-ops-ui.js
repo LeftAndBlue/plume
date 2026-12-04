@@ -31,27 +31,109 @@ export function createFsOpsUI({
   closeSettings,
   flash,
 }) {
-  async function askText(title, initial = '', fieldLabel = '名称', placeholder = '') {
+  async function askText(title, initial = '', fieldLabel = '名称', placeholder = '', { suffix = '' } = {}) {
     return new Promise((resolve) => {
-      const ph = placeholder ? ` placeholder="${String(placeholder).replace(/"/g, '&quot;')}"` : '';
-      openSheet(
-        title,
-        `<label class="settings-row"><span>${String(fieldLabel).replace(/</g, '&lt;')}</span><input id="ask-text-value" type="text"${ph} value="${String(initial).replace(/"/g, '&quot;')}"></label>` +
-          `<div class="settings-actions"><button id="ask-text-ok" class="settings-btn">确定</button><button id="ask-text-cancel" class="settings-btn">取消</button></div>`,
-      );
-      const input = document.getElementById('ask-text-value');
-      const finish = (value) => {
-        closeSettings();
+      let settled = false;
+      const done = (value) => {
+        if (settled) return;
+        settled = true;
         resolve(value);
       };
-      document.getElementById('ask-text-ok')?.addEventListener('click', () => finish(input ? input.value.trim() : null), { once: true });
-      document.getElementById('ask-text-cancel')?.addEventListener('click', () => finish(null), { once: true });
-      input?.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') finish(input ? input.value.trim() : null);
-        if (e.key === 'Escape') finish(null);
-      });
-      input?.focus();
-      input?.select();
+      const submit = (input) => {
+        const raw = input ? input.value.trim() : '';
+        if (!raw) return;
+        let out = raw;
+        if (suffix) {
+          // 防止用户仍习惯性手打后缀导致 foo.md.md
+          if (out.toLowerCase().endsWith(suffix.toLowerCase())) {
+            out = out.slice(0, -suffix.length).trim();
+          }
+          if (!out) return;
+          out += suffix;
+        }
+        closeSettings();
+        done(out);
+      };
+
+      let inputEl = null;
+      openSheet(
+        title,
+        (body) => {
+          const field = document.createElement('label');
+          field.className = 'ask-field';
+
+          const label = document.createElement('span');
+          label.className = 'ask-field-label';
+          label.textContent = String(fieldLabel);
+
+          const wrap = document.createElement('div');
+          wrap.className = 'ask-input-wrap' + (suffix ? ' has-suffix' : '');
+
+          const input = document.createElement('input');
+          input.id = 'ask-text-value';
+          input.type = 'text';
+          input.value = String(initial ?? '');
+          if (placeholder) input.placeholder = String(placeholder);
+          input.spellcheck = false;
+          inputEl = input;
+          wrap.appendChild(input);
+
+          if (suffix) {
+            const ext = document.createElement('span');
+            ext.className = 'ask-input-suffix';
+            ext.textContent = suffix;
+            ext.setAttribute('aria-hidden', 'true');
+            wrap.appendChild(ext);
+          }
+
+          field.append(label, wrap);
+
+          const actions = document.createElement('div');
+          actions.className = 'ask-actions is-end';
+
+          const cancelBtn = document.createElement('button');
+          cancelBtn.id = 'ask-text-cancel';
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'btn-ghost';
+          cancelBtn.textContent = '取消';
+
+          const okBtn = document.createElement('button');
+          okBtn.id = 'ask-text-ok';
+          okBtn.type = 'button';
+          okBtn.className = 'btn-primary';
+          okBtn.textContent = '确定';
+
+          actions.append(cancelBtn, okBtn);
+          body.append(field, actions);
+
+          const syncOk = () => {
+            okBtn.disabled = !input.value.trim();
+          };
+          syncOk();
+          input.addEventListener('input', syncOk);
+          okBtn.addEventListener('click', () => submit(input));
+          cancelBtn.addEventListener('click', () => {
+            closeSettings();
+            done(null);
+          });
+          input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              submit(input);
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              closeSettings();
+              done(null);
+            }
+          });
+        },
+        { onClose: () => done(null) },
+      );
+
+      if (inputEl) {
+        inputEl.focus();
+        inputEl.select();
+      }
     });
   }
 
@@ -75,7 +157,9 @@ export function createFsOpsUI({
   async function createFsEntry(dir, directory) {
     const rootDir = state.dir || shell.dir;
     if (!rootDir || !window.studio?.createFsEntry) return flash('请先打开一个文档目录');
-    const name = await askText(directory ? '新建文件夹' : '新建 Markdown 文档', directory ? '新建文件夹' : '未命名.md');
+    const name = directory
+      ? await askText('新建文件夹', '新建文件夹', '文件夹名称')
+      : await askText('新建 Markdown 文档', '未命名', '文档名称', '输入文档名称', { suffix: '.md' });
     if (!name) return;
     try {
       const created = await window.studio.createFsEntry(rootDir, dir || rootDir, name, directory);
@@ -104,7 +188,16 @@ export function createFsOpsUI({
   async function renameFsEntry(entry) {
     const splitState = getSplitState();
     const splitView = getSplitView();
-    const name = await askText('重命名', entry.name);
+    let initial = entry.name;
+    let suffix = '';
+    if (!entry.dir) {
+      const dot = entry.name.lastIndexOf('.');
+      if (dot > 0) {
+        initial = entry.name.slice(0, dot);
+        suffix = entry.name.slice(dot);
+      }
+    }
+    const name = await askText('重命名', initial, entry.dir ? '文件夹名称' : '文档名称', '', { suffix });
     if (!name || name === entry.name) return;
     if (currentInsideEntry(entry) && !(await settleCurrentDocument())) return;
     if (pathInsideEntry(splitState.path, entry) && !(await settleSplitDocument())) return;

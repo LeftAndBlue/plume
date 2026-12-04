@@ -377,32 +377,46 @@ async function fillSpellList() {
     host.appendChild(note);
     return;
   }
-  host.innerHTML = (status.dictionaries || [])
-    .map((item) => {
-      const ready = item.installed
-        ? `<span class="spell-ready">${item.systemOnly ? "系统已安装" : "已下载"}</span>`
-        : item.systemOnly
-          ? `<span>系统未安装</span>`
-          : `<button type="button" class="settings-btn" data-dict="${item.id}">下载</button>`;
-      return `<div class="spell-row"><span>${item.label}</span>${ready}</div>`;
-    })
-    .join("");
-  host.querySelectorAll("[data-dict]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const lang = btn.dataset.dict;
-      btn.disabled = true;
-      btn.innerHTML = '<span class="motion-loading" aria-hidden="true"><i></i><i></i><i></i></span>';
-      try {
-        await window.studio.downloadSpell(lang);
-        await fillSpellList();
-        flash("词典已下载");
-      } catch (err) {
-        btn.disabled = false;
-        btn.textContent = "重试";
-        flash("下载失败：" + (err && err.message ? err.message : err));
-      }
-    });
-  });
+  host.replaceChildren();
+  for (const item of status.dictionaries || []) {
+    const row = document.createElement("div");
+    row.className = "spell-row";
+    const label = document.createElement("span");
+    label.textContent = item.label ?? "";
+    row.appendChild(label);
+    if (item.installed) {
+      const ready = document.createElement("span");
+      ready.className = "spell-ready";
+      ready.textContent = item.systemOnly ? "系统已安装" : "已下载";
+      row.appendChild(ready);
+    } else if (item.systemOnly) {
+      const missing = document.createElement("span");
+      missing.textContent = "系统未安装";
+      row.appendChild(missing);
+    } else {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "settings-btn";
+      btn.dataset.dict = item.id ?? "";
+      btn.textContent = "下载";
+      btn.addEventListener("click", async () => {
+        const lang = btn.dataset.dict;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="motion-loading" aria-hidden="true"><i></i><i></i><i></i></span>';
+        try {
+          await window.studio.downloadSpell(lang);
+          await fillSpellList();
+          flash("词典已下载");
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = "重试";
+          flash("下载失败：" + (err && err.message ? err.message : err));
+        }
+      });
+      row.appendChild(btn);
+    }
+    host.appendChild(row);
+  }
 }
 
 function closeSettings() {

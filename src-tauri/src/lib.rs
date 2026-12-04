@@ -206,8 +206,10 @@ async fn folder_open(app: AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-fn file_read(p: String) -> Result<fs_ops::Doc, String> {
-    fs_ops::read_doc(&p).map_err(cmd_err)
+async fn file_read(p: String) -> Result<fs_ops::Doc, String> {
+    tauri::async_runtime::spawn_blocking(move || fs_ops::read_doc(&p).map_err(cmd_err))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// 设置导入：挑一个 JSON 文件并读回文本（设置备份统一 UTF-8）。
@@ -238,18 +240,25 @@ async fn settings_import_pick(app: AppHandle) -> Result<Option<String>, String> 
 }
 
 #[tauri::command]
-fn file_read_bytes(p: String) -> Result<Vec<u8>, String> {
-    std::fs::read(p).map_err(|e| e.to_string())
+async fn file_read_bytes(p: String) -> Result<Vec<u8>, String> {
+    tauri::async_runtime::spawn_blocking(move || std::fs::read(p).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn file_save(app: AppHandle, p: String, c: String, enc: Option<String>) -> Result<String, String> {
-    // 按读取时判定的原编码写回（缺省 UTF-8）；无法表示的字符报错而不是静默替换。
-    let bytes = fs_ops::encode_for_save(&c, enc.as_deref().unwrap_or("utf-8")).map_err(cmd_err)?;
-    let out = fs_ops::write_bytes_atomic(&p, &bytes).map_err(cmd_err)?;
-    // 登记自写指纹，目录监听据此过滤自己保存产生的事件，避免误报外部修改。
-    watch::note_self_write(&app, &p);
-    Ok(out)
+async fn file_save(app: AppHandle, p: String, c: String, enc: Option<String>) -> Result<String, String> {
+    // 原子写含 fsync，且 note_self_write 会读盘算内容指纹，统一放线程池避免慢盘阻塞 UI。
+    tauri::async_runtime::spawn_blocking(move || {
+        // 按读取时判定的原编码写回（缺省 UTF-8）；无法表示的字符报错而不是静默替换。
+        let bytes = fs_ops::encode_for_save(&c, enc.as_deref().unwrap_or("utf-8")).map_err(cmd_err)?;
+        let out = fs_ops::write_bytes_atomic(&p, &bytes).map_err(cmd_err)?;
+        // 登记自写指纹，目录监听据此过滤自己保存产生的事件，避免误报外部修改。
+        watch::note_self_write(&app, &p);
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -330,30 +339,50 @@ async fn fs_replace(
 }
 
 #[tauri::command]
-fn fs_create(root: String, dir: String, name: String, directory: bool) -> Result<String, String> {
-    fs_ops::create_entry(&root, &dir, &name, directory).map_err(cmd_err)
+async fn fs_create(root: String, dir: String, name: String, directory: bool) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fs_ops::create_entry(&root, &dir, &name, directory).map_err(cmd_err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn fs_rename(root: String, source: String, name: String) -> Result<String, String> {
-    fs_ops::rename_entry(&root, &source, &name).map_err(cmd_err)
+async fn fs_rename(root: String, source: String, name: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fs_ops::rename_entry(&root, &source, &name).map_err(cmd_err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn fs_trash(root: String, source: String) -> Result<bool, String> {
-    fs_ops::trash_entry(&root, &source).map_err(cmd_err)?;
-    Ok(true)
+async fn fs_trash(root: String, source: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fs_ops::trash_entry(&root, &source).map_err(cmd_err)?;
+        Ok(true)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn fs_move(root: String, source: String, dest_dir: String) -> Result<String, String> {
-    fs_ops::move_entry(&root, &source, &dest_dir).map_err(cmd_err)
+async fn fs_move(root: String, source: String, dest_dir: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fs_ops::move_entry(&root, &source, &dest_dir).map_err(cmd_err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn fs_show(root: String, source: String) -> Result<bool, String> {
-    fs_ops::show_entry(&root, &source).map_err(cmd_err)?;
-    Ok(true)
+async fn fs_show(root: String, source: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fs_ops::show_entry(&root, &source).map_err(cmd_err)?;
+        Ok(true)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -364,46 +393,66 @@ fn doc_watch(app: AppHandle, p: Option<String>) -> Result<(), String> {
 /* ---------------- 图片 ---------------- */
 
 #[tauri::command]
-fn image_save(
+async fn image_save(
     buf: Vec<u8>,
     ext: String,
     doc_path: Option<String>,
     folder: Option<String>,
 ) -> Result<images::SavedImage, String> {
-    images::save_image_bytes(&buf, &ext, doc_path.as_deref(), folder.as_deref()).map_err(cmd_err)
+    tauri::async_runtime::spawn_blocking(move || {
+        images::save_image_bytes(&buf, &ext, doc_path.as_deref(), folder.as_deref()).map_err(cmd_err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn image_adopt(
+async fn image_adopt(
     abs_path: String,
     doc_path: String,
     folder: Option<String>,
 ) -> Result<images::SavedImage, String> {
-    images::adopt_image(&abs_path, &doc_path, folder.as_deref()).map_err(cmd_err)
+    tauri::async_runtime::spawn_blocking(move || {
+        images::adopt_image(&abs_path, &doc_path, folder.as_deref()).map_err(cmd_err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn image_collect(
+async fn image_collect(
     sources: Vec<String>,
     doc_path: String,
     folder: Option<String>,
 ) -> Result<HashMap<String, images::SavedImage>, String> {
-    images::collect_images(sources, &doc_path, folder.as_deref()).map_err(cmd_err)
+    tauri::async_runtime::spawn_blocking(move || {
+        images::collect_images(sources, &doc_path, folder.as_deref()).map_err(cmd_err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn image_move(
+async fn image_move(
     sources: Vec<String>,
     doc_path: String,
     folder: Option<String>,
 ) -> Result<HashMap<String, images::SavedImage>, String> {
-    images::move_images(sources, &doc_path, folder.as_deref()).map_err(cmd_err)
+    tauri::async_runtime::spawn_blocking(move || {
+        images::move_images(sources, &doc_path, folder.as_deref()).map_err(cmd_err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn image_trash(source: String, doc_path: String) -> Result<bool, String> {
-    images::trash_image(&source, &doc_path).map_err(cmd_err)?;
-    Ok(true)
+async fn image_trash(source: String, doc_path: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        images::trash_image(&source, &doc_path).map_err(cmd_err)?;
+        Ok(true)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /* ---------------- 图床上传（PicGo Server） ---------------- */

@@ -193,3 +193,24 @@ pub fn watch_document(app: &AppHandle, p: Option<String>) -> Result<(), String> 
     });
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_path_normalizes_separators() {
+        let a = Path::new(r"C:\Docs\Note.md");
+        let b = Path::new("C:/Docs/Note.md");
+        assert!(same_path(a, b));
+        #[cfg(windows)]
+        assert!(same_path(a, Path::new(r"c:\docs\note.md")));
+        assert!(!same_path(a, Path::new(r"C:\Docs\Other.md")));
+    }
+
+    #[test]
+    fn hash_bytes_detects_content_difference() {
+        assert_eq!(hash_bytes(b"hello"), hash_bytes(b"hello"));
+        assert_ne!(hash_bytes(b"hello"), hash_bytes(b"world"));
+    }
+}

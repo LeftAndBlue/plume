@@ -9,7 +9,14 @@ const OPEN_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
 const REMNANT_RE = /^ {0,3}(`{1,2}|~{1,2})\s*$/;
 
 function parseFence(line) {
-  const m = OPEN_RE.exec(line.text);
+  const text = line.text;
+  // 快速跳过：围栏行长度至少为 3，且去掉最多 3 个前导空格后首字符必为 ` 或 ~。
+  if (text.length < 3) return null;
+  let i = 0;
+  while (i < 3 && text.charCodeAt(i) === 32) i++;
+  const ch = text.charCodeAt(i);
+  if (ch !== 96 && ch !== 126) return null;
+  const m = OPEN_RE.exec(text);
   if (!m) return null;
   // CommonMark：反引号围栏的 info 里不能再含反引号。
   if (m[2][0] === '`' && m[3].includes('`')) return null;
