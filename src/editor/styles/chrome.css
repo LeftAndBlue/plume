@@ -25,13 +25,13 @@
   --gutter-x: 44px;
   --para-indent: 0em;
   --sidebar-width: 252px;
-  --toolbar-height: 40px;
-  --status-height: 36px;
-  /* 菜单栏 / 侧栏 / 底栏共用一块更实的底，和正文纸色拉开。 */
-  --chrome-bg: #e6ebf2;
-  --chrome-hover: #d9e0ea;
-  --chrome-active: #d0d8e4;
-  --chrome-border: #c5ceda;
+  --toolbar-height: 38px;
+  --status-height: 30px;
+  /* 菜单栏 / 侧栏 / 底栏共用一块克制的浅底，与正文纸面拉开层次又不抢焦点。 */
+  --chrome-bg: #f3f5f8;
+  --chrome-hover: #e7ebf2;
+  --chrome-active: #dce2ec;
+  --chrome-border: #e2e7ef;
 
   --radius-sm: 4px;
   --radius-md: 8px;
@@ -552,9 +552,11 @@ body.alt-mode .mb-mnemonic {
 }
 
 #document-tabs {
-  flex: 0 0 30px;
+  flex: 0 0 34px;
   display: flex;
-  align-items: stretch;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 4px 8px 0;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -566,23 +568,271 @@ body.alt-mode .mb-mnemonic {
 
 #document-tabs[hidden] { display: none; }
 
-.document-tab { display: flex; align-items: center; min-width: 0; max-width: 220px; border-right: 1px solid var(--chrome-border); color: var(--text-muted); }
-.document-tab.is-active { color: var(--text); background: var(--bg); box-shadow: inset 0 2px var(--accent); }
-.document-tab.is-split { color: var(--text); background: color-mix(in srgb, var(--bg) 65%, var(--chrome-bg)); box-shadow: inset 0 -2px var(--accent); }
-.document-tab-open { flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 12px; border: 0; background: transparent; color: inherit; display: inline-flex; align-items: center; gap: 5px; overflow: hidden; cursor: pointer; }
+.document-tab {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 224px;
+  height: 29px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 7px 7px 0 0;
+  color: var(--text-muted);
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+.document-tab:hover:not(.is-active):not(.is-split) {
+  background: color-mix(in srgb, var(--chrome-hover) 72%, transparent);
+  color: var(--text);
+}
+.document-tab.is-active {
+  position: relative;
+  color: var(--text);
+  font-weight: 500;
+  background: var(--bg);
+  border-color: var(--chrome-border);
+  box-shadow: 0 -1px 4px rgba(15, 23, 42, 0.04);
+}
+.document-tab.is-active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: var(--bg);
+}
+.document-tab.is-split {
+  color: var(--text);
+  background: color-mix(in srgb, var(--bg) 68%, var(--chrome-bg));
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--chrome-border));
+}
+.document-tab-open {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 11px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  cursor: pointer;
+}
 .document-tab-split-icon { flex: 0 0 auto; color: var(--accent); opacity: 0.9; }
 .document-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .document-tab-dirty { flex: 0 0 auto; font-size: 9px; line-height: 1; color: var(--accent); }
-.document-tab-close { flex: 0 0 26px; height: 100%; border: 0; background: transparent; color: inherit; cursor: pointer; opacity: 0.6; }
-.document-tab-close:hover { opacity: 1; color: var(--accent); }
-.document-tab-add { flex: 0 0 30px; height: 100%; border: 0; background: transparent; color: var(--text-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background-color 0.12s ease, color 0.12s ease; }
+.document-tab-close {
+  flex: 0 0 22px;
+  height: 22px;
+  margin-right: 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.45;
+  transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+.document-tab:hover .document-tab-close,
+.document-tab.is-active .document-tab-close { opacity: 0.72; }
+.document-tab-close:hover { opacity: 1 !important; background: var(--chrome-hover); color: var(--text); }
+.document-tab-add {
+  flex: 0 0 26px;
+  height: 26px;
+  margin-bottom: 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
 .document-tab-add:hover { background: var(--chrome-hover); color: var(--text); }
 
 #editor-area {
+  position: relative;
   flex: 1 1 auto;
   display: flex;
   min-height: 0;
   min-width: 0;
+}
+
+#main {
+  position: relative;
+}
+
+/* ---------------- 阅读辅助层：进度条 / 悬浮迷你大纲 / 回到顶部 ---------------- */
+
+.reading-progress {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 12;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.reading-progress.is-visible {
+  opacity: 1;
+}
+
+.reading-progress-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  background: var(--accent);
+  opacity: 0.72;
+}
+
+.floating-toc {
+  position: absolute;
+  top: 50%;
+  right: 14px;
+  transform: translateY(-50%);
+  z-index: 15;
+  display: flex;
+  align-items: center;
+}
+
+.floating-toc-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 10px 6px;
+  cursor: pointer;
+}
+
+.floating-toc-tick {
+  display: block;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--border-strong);
+  opacity: 0.7;
+  transition: background-color 0.16s ease, opacity 0.16s ease, transform 0.16s ease;
+}
+
+.floating-toc-tick.is-current {
+  background: var(--accent);
+  opacity: 1;
+  transform: scaleX(1.25);
+  transform-origin: right center;
+}
+
+.floating-toc-card {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%) translateX(8px);
+  width: 224px;
+  max-height: min(62vh, 420px);
+  display: flex;
+  flex-direction: column;
+  padding: 8px 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel-bg) 90%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12), 0 2px 8px rgba(15, 23, 42, 0.05);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.floating-toc.is-open .floating-toc-card {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(-50%) translateX(0);
+}
+
+.floating-toc-head {
+  padding: 2px 10px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-faint);
+}
+
+.floating-toc-list {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.floating-toc-item {
+  width: 100%;
+  padding: 5px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.floating-toc-item:hover {
+  background: var(--hover-bg);
+  color: var(--text);
+}
+
+.floating-toc-item.is-current {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.back-to-top {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  z-index: 14;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--panel-bg) 88%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--text-muted);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.1);
+  cursor: pointer;
+  transition: transform 0.15s ease, color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.back-to-top:hover {
+  transform: translateY(-2px);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: var(--panel-bg);
+}
+
+@media (max-width: 960px) {
+  .floating-toc {
+    display: none;
+  }
 }
 
 #editor-area.is-split {

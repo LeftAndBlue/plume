@@ -18,14 +18,14 @@
 
 /* 左下角的侧栏开关：常态几乎隐形，悬停才显形，不抢正文的注意力 */
 .st-tool {
-  width: 30px;
-  height: 28px;
+  width: 26px;
+  height: 24px;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 0;
   border: none;
-  border-radius: 4px;
+  border-radius: 5px;
   background: transparent;
   color: var(--text-faint);
   font-size: 12px;
@@ -55,6 +55,16 @@
 .st-tool.is-on {
   background: var(--chrome-active);
   color: var(--text);
+}
+
+.st-read-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
 }
 
 .st-spacer {

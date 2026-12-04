@@ -6,6 +6,7 @@ import TitleBar from './components/TitleBar.vue';
 import Sidebar from './components/Sidebar.vue';
 import DocumentTabs from './components/DocumentTabs.vue';
 import StatusBar from './components/StatusBar.vue';
+import ReadingOverlay from './components/ReadingOverlay.vue';
 import { initRuntime } from './editor/runtime.js';
 import { t } from './i18n.js';
 
@@ -38,6 +39,7 @@ onMounted(() => {
             <span v-if="shell.dirty" class="split-pane-dirty" :title="t('chrome.unsaved')">●</span>
           </div>
           <div id="editor-host"></div>
+          <ReadingOverlay />
         </main>
         <div
           v-if="shell.splitPath"

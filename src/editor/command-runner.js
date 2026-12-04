@@ -74,6 +74,7 @@ export function createCommandRunner({
   insertAtCursor,
   readRecent,
   openRecent,
+  toggleReadMode,
 }) {
   async function openFolder() {
     if (!window.studio?.openFolderDialog) return;
@@ -348,6 +349,7 @@ export function createCommandRunner({
       flash(on ? "源代码模式：开" : "源代码模式：关");
       activeView().focus();
     },
+    "read-mode": () => toggleReadMode?.(),
     focus: () => {
       const on = document.body.classList.toggle("focus-mode");
       view.dispatch({ effects: refreshDecorations.of(null) });

@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue';
-import { Code, PanelLeft, PanelTop } from 'lucide-vue-next';
+import { BookOpen, Code, PanelLeft, PanelTop } from 'lucide-vue-next';
 import { useShellStore } from '../stores/shell.js';
 import { computeWordGoalProgress } from '../editor/extrasText.js';
 import { t } from '../i18n.js';
@@ -9,6 +9,7 @@ const shell = useShellStore();
 const run = (cmd) => shell.runtime?.run(cmd);
 
 const goalInfo = computed(() => computeWordGoalProgress(shell.words, shell.wordGoal));
+const readMins = computed(() => (shell.words <= 0 ? 0 : Math.max(1, Math.ceil(shell.words / 400))));
 const formatBadge = computed(() => {
   const enc = String(shell.encoding || 'utf-8').toUpperCase();
   const eol = shell.eol === '\r\n' ? 'CRLF' : 'LF';
@@ -51,6 +52,18 @@ const formatBadge = computed(() => {
     >
       <PanelTop :size="14" :stroke-width="1.8" />
     </button>
+    <button
+      id="st-read"
+      class="st-tool"
+      :class="{ 'is-on': shell.readMode }"
+      title="阅读模式（只读防误触）"
+      aria-label="切换阅读模式"
+      :aria-pressed="shell.readMode"
+      @click="run('read-mode')"
+    >
+      <BookOpen :size="14" :stroke-width="1.8" />
+    </button>
+    <span v-if="shell.readMode" class="st-read-pill">阅读模式</span>
     <span class="st-spacer"></span>
     <button
       v-if="shell.saveError"
@@ -68,6 +81,7 @@ const formatBadge = computed(() => {
       </template>
       <template v-else>{{ t('status.words', { n: shell.words.toLocaleString() }) }}</template>
     </span>
+    <span v-if="readMins > 0" class="st-meta" title="按每分钟约 400 字估算阅读时长">约 {{ readMins }} 分钟</span>
     <span id="st-lines">{{ t('status.lines', { n: shell.lines.toLocaleString() }) }}</span>
     <span id="st-cursor" class="st-meta" :title="t('status.cursorTitle')">{{ t('status.cursor', { line: shell.cursorLine, col: shell.cursorCol }) }}</span>
     <span id="st-format" class="st-meta" :title="t('status.formatTitle')">{{ formatBadge }}</span>

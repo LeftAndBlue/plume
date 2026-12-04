@@ -6,10 +6,10 @@
   --h1-align: left;
   --bg: #ffffff;
   --bg-soft: #f4f6f8;
-  --chrome-bg: #e6ebf2;
-  --chrome-hover: #d9e0ea;
-  --chrome-active: #d0d8e4;
-  --chrome-border: #c5ceda;
+  --chrome-bg: #f3f5f8;
+  --chrome-hover: #e7ebf2;
+  --chrome-active: #dce2ec;
+  --chrome-border: #e2e7ef;
   --text: #2c3440;
   --text-muted: #57606a;
   --text-faint: #8c959f;
@@ -31,9 +31,9 @@
   --match-border: #e5c352;
   --match-bg-strong: #ffd76e;
 
-  --code-bg: #f6f8fa;
-  --code-text: #b3266d;
-  --code-border: #ecedf2;
+  --code-bg: #f5f7fa;
+  --code-text: #9e2a62;
+  --code-border: #e7eaf0;
   --chip-bg: #f1f3f6;
 
   --quote-bar: #cfd8e5;

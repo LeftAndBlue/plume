@@ -51,6 +51,7 @@ export const useShellStore = defineStore('shell', {
     side: 'files',
     sidebarOpen: true,
     sourceMode: false,
+    readMode: false,
     focusMode: false,
     typewriter: false,
 
@@ -126,6 +127,9 @@ export const useShellStore = defineStore('shell', {
     },
     setSourceMode(v) {
       this.sourceMode = v;
+    },
+    setReadMode(v) {
+      this.readMode = !!v;
     },
     setFocusMode(v) {
       this.focusMode = v;

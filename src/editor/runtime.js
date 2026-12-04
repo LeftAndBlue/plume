@@ -108,6 +108,8 @@ const state = {
 // 撤销历史挂在这一份编辑器状态上，不挂在文件上。换文档时先卸掉再装上，
 // 让字段按新状态重新创建，旧文件的记录才不会跟着映射进新文件。
 const historySlot = new Compartment();
+// 纯阅读模式开关：只读 + 禁用编辑，防误触展开源码
+const readOnlySlot = new Compartment();
 
 let splitPane = null;
 const splitStateProxy = () => splitPane?.splitState || { path: null, dir: null, dirty: false, eol: "\n", bom: false, encoding: "utf-8" };
@@ -157,36 +159,54 @@ const view = new EditorView({
   parent: host,
   state: EditorState.create({
     doc: "",
-    extensions: createEditorExtensions({
-      historySlot,
-      getDocState: () => state,
-      getDocView: () => view,
-      onFocus: () => focusPane("primary"),
-      onUpdate: (u) => {
-        if (u.docChanged) {
-          setDirty(true);
-          scheduleAutosave();
-          if (shell.activePane === "primary") scheduleOutline();
-        }
-        if ((u.docChanged || u.selectionSet) && shell.activePane === "primary") scheduleStatus();
-        if (u.selectionSet) {
-          trackCursorJump(u);
-          maybeTypewriter();
-          if (shell.activePane === "primary") {
-            // 光标一动，大纲里的「当前章节」也该跟着换
-            requestAnimationFrame(() => syncOutlineCurrent());
+    extensions: [
+      readOnlySlot.of([]),
+      ...createEditorExtensions({
+        historySlot,
+        getDocState: () => state,
+        getDocView: () => view,
+        onFocus: () => focusPane("primary"),
+        onUpdate: (u) => {
+          if (u.docChanged) {
+            setDirty(true);
+            scheduleAutosave();
+            if (shell.activePane === "primary") scheduleOutline();
           }
-          const fmt = document.getElementById("fmt-pop");
-          if (u.view.state.selection.main.empty) {
-            if (fmt) fmt.hidden = true;
-          } else if (fmt && !fmt.hidden) {
-            requestAnimationFrame(() => placeFmtPop(u.view));
+          if ((u.docChanged || u.selectionSet) && shell.activePane === "primary") scheduleStatus();
+          if (u.selectionSet) {
+            trackCursorJump(u);
+            maybeTypewriter();
+            if (shell.activePane === "primary") {
+              // 光标一动，大纲里的「当前章节」也该跟着换
+              requestAnimationFrame(() => syncOutlineCurrent());
+            }
+            const fmt = document.getElementById("fmt-pop");
+            if (u.view.state.selection.main.empty) {
+              if (fmt) fmt.hidden = true;
+            } else if (fmt && !fmt.hidden) {
+              requestAnimationFrame(() => placeFmtPop(u.view));
+            }
           }
-        }
-      },
-    }),
+        },
+      }),
+    ],
   }),
 });
+
+function toggleReadMode(force) {
+  const on = typeof force === "boolean" ? force : !shell.readMode;
+  const exts = on ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [];
+  view.dispatch({ effects: readOnlySlot.reconfigure(exts) });
+  document.body.classList.toggle("read-mode", on);
+  shell.setReadMode(on);
+  if (on) {
+    const fmt = document.getElementById("fmt-pop");
+    if (fmt) fmt.hidden = true;
+  } else {
+    view.focus();
+  }
+  flash(on ? "阅读模式：开（只读防误触）" : "阅读模式：关");
+}
 
 // 调试/自检探针：外部（CDP、控制台）可直接驱动编辑器状态，验证输入触发行为。
 window.__plume = view;
@@ -935,6 +955,7 @@ const { run, commands, openFolder, copyMarkdownSelection } = createCommandRunner
   insertAtCursor,
   readRecent,
   openRecent,
+  toggleReadMode,
 });
 
 document.querySelectorAll("[data-cmd]").forEach((el) => {

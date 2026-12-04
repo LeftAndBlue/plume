@@ -155,6 +155,11 @@ async function openSettings() {
         `<select id="locale-select">${LOCALES.map((l) => opt(l.id, l.label, i18n.locale)).join("")}</select>`,
       ) +
       `<p class="settings-group">${t("settings.appearance")}</p>` +
+      `<div class="appearance-presets" role="group" aria-label="排版预设">` +
+      `<button type="button" class="preset-chip" data-preset="note"><b>现代笔记</b><span>无衬线 · 16px · 760px</span></button>` +
+      `<button type="button" class="preset-chip" data-preset="book"><b>书籍精读</b><span>衬线 · 17px · 680px</span></button>` +
+      `<button type="button" class="preset-chip" data-preset="tech"><b>技术文档</b><span>宽版心 · 15px · 880px</span></button>` +
+      `</div>` +
       field(t("settings.theme"), `<select data-k="theme">${THEMES.map((th) => opt(th.id, th.label, prefs.theme)).join("")}</select>`) +
       field(
         t("settings.density"),
@@ -255,6 +260,20 @@ async function openSettings() {
     resetAppearance();
     flash(t("settings.appearanceReset"));
     openSettings();
+  });
+  const PRESETS = {
+    note: { label: "现代笔记", patch: { fontStyle: "sans", fontSize: 16, density: "comfortable", lineHeight: 1.75, paraEm: 0.85, blockPx: 18, pageWidth: "standard", contentPx: 760, firstLineIndent: false } },
+    book: { label: "书籍精读", patch: { fontStyle: "serif", fontSize: 17, density: "loose", lineHeight: 1.9, paraEm: 1.0, blockPx: 22, pageWidth: "narrow", contentPx: 680, firstLineIndent: true } },
+    tech: { label: "技术文档", patch: { fontStyle: "sans", fontSize: 15, density: "compact", lineHeight: 1.65, paraEm: 0.7, blockPx: 14, pageWidth: "wide", contentPx: 880, firstLineIndent: false } },
+  };
+  body.querySelectorAll("[data-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const p = PRESETS[btn.dataset.preset];
+      if (!p) return;
+      updateAppearance(p.patch);
+      openSettings();
+      flash(`已应用排版预设：${p.label}`);
+    });
   });
   // 切换语言：持久化 + 通知菜单栏，再按新语言重画面板
   document.getElementById("locale-select")?.addEventListener("change", (e) => {

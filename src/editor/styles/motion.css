@@ -488,8 +488,10 @@ body.sidebar-dragging #workspace {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: rgba(20, 24, 32, 0.28);
-  animation: sheet-fade 0.5s ease;
+  background: rgba(15, 23, 42, 0.24);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: sheet-fade 0.2s ease;
 }
 
 .settings[hidden] {
@@ -500,12 +502,13 @@ body.sidebar-dragging #workspace {
   width: min(520px, 100%);
   max-height: 100%;
   overflow: auto;
-  padding: 18px 20px 16px;
+  padding: 20px 22px 18px;
+  border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--panel-bg);
   color: var(--text);
-  box-shadow: 0 18px 50px rgba(8, 12, 20, 0.24);
-  animation: sheet-rise 0.3s ease;
+  box-shadow: 0 20px 56px rgba(8, 12, 20, 0.2), 0 4px 14px rgba(8, 12, 20, 0.08);
+  animation: sheet-rise 0.22s ease;
 }
 
 .settings-card.is-wide {
@@ -612,11 +615,24 @@ body.sidebar-dragging #workspace {
 }
 
 #settings-close {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: none;
+  border-radius: 6px;
   background: transparent;
   color: var(--text-muted);
-  font-size: 22px;
+  font-size: 20px;
+  line-height: 1;
   cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+#settings-close:hover {
+  background: var(--hover-bg);
+  color: var(--text);
 }
 
 .settings-row {
@@ -832,6 +848,59 @@ body.sidebar-dragging #workspace {
   font-size: 12px;
   letter-spacing: 0.04em;
   color: var(--text-faint);
+}
+
+/* 外观设置：一键排版预设卡片 */
+.appearance-presets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+
+.preset-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-soft);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.12s ease;
+}
+
+.preset-chip b {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.preset-chip span {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.preset-chip:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  transform: translateY(-1px);
+}
+
+/* 纯阅读模式：隐藏编辑态辅助控件与光标，让正文像精排文章 */
+body.read-mode .cm-cursor,
+body.read-mode .cm-table-toolbar,
+body.read-mode .cm-table-resize,
+body.read-mode .cm-table-rowsel,
+body.read-mode .cm-image-resize,
+body.read-mode .cm-heading-badge {
+  display: none !important;
+}
+
+body.read-mode .cm-content {
+  cursor: default;
 }
 
 .theme-grid {
