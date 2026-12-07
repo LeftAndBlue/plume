@@ -1,5 +1,6 @@
 import { WidgetType } from '@codemirror/view';
 import { footnoteDef } from './rich-doc.js';
+import { mountInteractiveMermaid } from './widgets/mermaid-viewer.js';
 
 let mermaidPromise = null;
 function loadMermaid() {
@@ -14,6 +15,7 @@ function loadMermaid() {
 }
 
 let mermaidSeq = 0;
+const mermaidCleanups = new WeakMap();
 
 export class MermaidWidget extends WidgetType {
   constructor(code, from) {
@@ -29,6 +31,17 @@ export class MermaidWidget extends WidgetType {
     const el = document.createElement('div');
     el.className = 'cm-mermaid';
     el.textContent = '正在绘制图表…';
+    const enterEdit = () => {
+      view.dispatch({ selection: { anchor: this.from }, scrollIntoView: true });
+      view.focus();
+    };
+    const onFallbackMouseDown = (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      enterEdit();
+    };
+    el.addEventListener('mousedown', onFallbackMouseDown);
+
     const dark = document.body.dataset.mode === 'dark';
     const id = 'mmd-' + ++mermaidSeq;
     loadMermaid()
@@ -38,13 +51,20 @@ export class MermaidWidget extends WidgetType {
           securityLevel: 'strict',
           theme: dark ? 'dark' : 'default',
           fontFamily: 'inherit',
+          flowchart: { useMaxWidth: false },
+          sequence: { useMaxWidth: false },
+          gantt: { useMaxWidth: false },
+          class: { useMaxWidth: false },
+          state: { useMaxWidth: false },
+          er: { useMaxWidth: false },
+          journey: { useMaxWidth: false },
         });
         // 必须传入离屏容器：否则 Mermaid 会在 body 下自行创建一个 div 来渲染。
         // body 是 flex 列容器，那个临时 div 会占据文档流、压缩 #app，
         // 表现为滚动经过流程图时状态栏上移、窗口底部多出一块空白。
         const scratch = document.createElement('div');
         scratch.style.cssText =
-          'position:fixed;left:-10000px;top:0;width:1000px;visibility:hidden;pointer-events:none;';
+          'position:fixed;left:-10000px;top:0;width:1200px;visibility:hidden;pointer-events:none;';
         document.body.appendChild(scratch);
         return mermaid
           .render(id, this.code, scratch)
@@ -52,18 +72,27 @@ export class MermaidWidget extends WidgetType {
       })
       .then(({ svg }) => {
         if (!el.isConnected) return;
-        el.innerHTML = svg;
+        el.removeEventListener('mousedown', onFallbackMouseDown);
+        const cleanup = mountInteractiveMermaid(el, svg, {
+          onEditSource: enterEdit,
+          onLayoutChange: () => view.requestMeasure?.(),
+        });
+        mermaidCleanups.set(el, cleanup);
       })
       .catch((err) => {
+        if (!el.isConnected) return;
         el.classList.add('is-broken');
-        el.textContent = '图表没有画出来：' + (err && err.message ? err.message : err);
+        el.textContent = '图表没有画出来（点击编辑源码）：' + (err && err.message ? err.message : err);
+        view.requestMeasure?.();
       });
-    el.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      view.dispatch({ selection: { anchor: this.from }, scrollIntoView: true });
-      view.focus();
-    });
     return el;
+  }
+  destroy(dom) {
+    const cleanup = mermaidCleanups.get(dom);
+    if (cleanup) {
+      cleanup();
+      mermaidCleanups.delete(dom);
+    }
   }
   ignoreEvent() {
     return true;

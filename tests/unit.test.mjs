@@ -9,6 +9,13 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { EditorView } from '@codemirror/view';
 import { highlightSelectionMatches, search } from '@codemirror/search';
 import { THEMES, DARK_THEME_IDS } from '../src/editor/theme-catalog.js';
+import {
+  clampPan,
+  computeFitTransform,
+  computeInitialMermaidLayout,
+  parseViewBox,
+  zoomAroundPoint,
+} from '../src/editor/widgets/mermaid-viewer.js';
 import { buildInline, blockViewportField, livePreview, sourceModeField } from '../src/editor/live-preview.js';
 import { slugify } from '../src/editor/slugify.js';
 import {
@@ -1032,4 +1039,53 @@ test('粗体包裹行内代码时装饰分层稳定且单字符选区不触发�
   );
   // highlightSelectionMatches + searchHighlighter + livePreview（Prec.low 与 Prec.lowest 两层）共 4 个装饰提供方
   assert.equal(state.facet(EditorView.decorations).length, 4);
+});
+
+test('Mermaid 交互查看器：viewBox 解析、超宽图保底可读缩放、定点缩放与平移边界', () => {
+  assert.deepEqual(parseViewBox('0 0 1840.5 320'), { x: 0, y: 0, width: 1840.5, height: 320 });
+  assert.deepEqual(parseViewBox('-8, -4, 600, 200'), { x: -8, y: -4, width: 600, height: 200 });
+  assert.equal(parseViewBox('0 0 0 100'), null);
+  assert.equal(parseViewBox('invalid'), null);
+
+  // 普通小图：保持 100% 原始尺寸并居中
+  const small = computeInitialMermaidLayout({ svgWidth: 400, svgHeight: 160, containerWidth: 720 });
+  assert.equal(small.scale, 1);
+  assert.equal(small.overflowX, false);
+  assert.equal(small.tx, (720 - 400) / 2);
+
+  // 略宽图：温和适应容器宽度
+  const medium = computeInitialMermaidLayout({ svgWidth: 800, svgHeight: 240, containerWidth: 720 });
+  assert.equal(medium.overflowX, false);
+  assert.ok(medium.scale >= 0.78 && medium.scale < 1);
+
+  // 超宽横向流程图：不压成芝麻字，按保底可读比例展示并从左端起排以供拖拽
+  const wide = computeInitialMermaidLayout({ svgWidth: 2000, svgHeight: 320, containerWidth: 720 });
+  assert.equal(wide.scale, 0.78);
+  assert.equal(wide.overflowX, true);
+  assert.equal(wide.tx, 16);
+  assert.ok(wide.stageHeight >= Math.ceil(320 * 0.78));
+
+  // 全屏适应窗口居中计算
+  const fit = computeFitTransform({ svgWidth: 2000, svgHeight: 400, viewWidth: 1200, viewHeight: 800 });
+  assert.ok(fit.scale > 0.5 && fit.scale < 0.65);
+  assert.ok(Math.abs(fit.tx - (1200 - 2000 * fit.scale) / 2) < 1e-6);
+
+  // 定点缩放：指针所在画布点在缩放后屏幕坐标保持不变
+  const z = zoomAroundPoint({ scale: 1, tx: 100, ty: 50, nextScale: 2, originX: 300, originY: 150 });
+  assert.equal(z.scale, 2);
+  assert.equal(z.tx, -100);
+  assert.equal(z.ty, -50);
+
+  // 边界钳制：避免被拖丢出可视区
+  const clamped = clampPan({
+    tx: -99999,
+    ty: 99999,
+    scale: 1,
+    svgWidth: 1000,
+    svgHeight: 300,
+    viewWidth: 700,
+    viewHeight: 320,
+  });
+  assert.ok(clamped.tx > -1000 && clamped.tx < 0);
+  assert.ok(clamped.ty < 320 && clamped.ty > 0);
 });

@@ -748,12 +748,170 @@
 }
 
 .cm-mermaid {
-  overflow-x: auto;
+  position: relative;
+  overflow: hidden;
+}
+
+.cm-mermaid.is-ready {
+  padding: 0;
 }
 
 .cm-mermaid.is-broken {
   color: var(--danger);
   font-size: 13px;
+  cursor: pointer;
+}
+
+.cm-mermaid-stage {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.cm-mermaid-stage.is-dragging {
+  cursor: grabbing;
+}
+
+.cm-mermaid-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.cm-mermaid-canvas svg {
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 超宽流程图初始状态在右侧显示柔和渐变提示，暗示可拖拽继续向右浏览 */
+.cm-mermaid.is-overflow:not(.is-transformed)::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 28px;
+  background: linear-gradient(to right, transparent, var(--bg-soft));
+  pointer-events: none;
+  z-index: 1;
+}
+
+.cm-mermaid-toolbar {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  background: color-mix(in srgb, var(--panel-bg) 90%, transparent);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+
+.cm-mermaid.is-overflow .cm-mermaid-toolbar,
+.cm-mermaid.is-transformed .cm-mermaid-toolbar {
+  opacity: 0.78;
+  pointer-events: auto;
+}
+
+.cm-mermaid:hover .cm-mermaid-toolbar,
+.cm-mermaid:focus-within .cm-mermaid-toolbar {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.cm-mermaid-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.cm-mermaid-btn:hover {
+  background: var(--hover-bg);
+  color: var(--text);
+}
+
+.cm-mermaid-btn:active {
+  background: var(--active-bg);
+}
+
+.cm-mermaid-btn.is-pct {
+  min-width: 40px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cm-mermaid-btn.is-text {
+  padding: 0 7px;
+}
+
+.cm-mermaid-btn svg {
+  display: block;
+}
+
+.cm-mermaid-sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: var(--border);
+}
+
+.cm-mermaid-hint {
+  position: absolute;
+  right: 10px;
+  bottom: 7px;
+  z-index: 2;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel-bg) 82%, transparent);
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1.45;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.cm-mermaid.is-overflow:not(.is-transformed) .cm-mermaid-hint {
+  opacity: 0.88;
+}
+
+.cm-mermaid:hover .cm-mermaid-hint {
+  opacity: 1;
+}
+
+.cm-mermaid:has(.is-dragging) .cm-mermaid-hint {
+  opacity: 0;
 }
 
 .cm-frontmatter-title {
