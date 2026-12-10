@@ -31,7 +31,13 @@ export function createFsOpsUI({
   closeSettings,
   flash,
 }) {
-  async function askText(title, initial = '', fieldLabel = '名称', placeholder = '', { suffix = '' } = {}) {
+  async function askText(
+    title,
+    initial = '',
+    fieldLabel = '名称',
+    placeholder = '',
+    { suffix = '', hint = '' } = {},
+  ) {
     return new Promise((resolve) => {
       let settled = false;
       const done = (value) => {
@@ -51,8 +57,9 @@ export function createFsOpsUI({
           if (!out) return;
           out += suffix;
         }
-        closeSettings();
+        // 必须先 resolve 用户输入，再关闭面板；否则 closeSettings() 的 onClose 会抢先以 null 结束 Promise
         done(out);
+        closeSettings();
       };
 
       let inputEl = null;
@@ -104,7 +111,14 @@ export function createFsOpsUI({
           okBtn.textContent = '确定';
 
           actions.append(cancelBtn, okBtn);
-          body.append(field, actions);
+          if (hint) {
+            const note = document.createElement('p');
+            note.className = 'settings-note';
+            note.textContent = String(hint);
+            body.append(note, field, actions);
+          } else {
+            body.append(field, actions);
+          }
 
           const syncOk = () => {
             okBtn.disabled = !input.value.trim();
@@ -113,8 +127,8 @@ export function createFsOpsUI({
           input.addEventListener('input', syncOk);
           okBtn.addEventListener('click', () => submit(input));
           cancelBtn.addEventListener('click', () => {
-            closeSettings();
             done(null);
+            closeSettings();
           });
           input.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') {
@@ -122,8 +136,8 @@ export function createFsOpsUI({
               submit(input);
             } else if (e.key === 'Escape') {
               e.preventDefault();
-              closeSettings();
               done(null);
+              closeSettings();
             }
           });
         },
@@ -157,17 +171,19 @@ export function createFsOpsUI({
   async function createFsEntry(dir, directory) {
     const rootDir = state.dir || shell.dir;
     if (!rootDir || !window.studio?.createFsEntry) return flash('请先打开一个文档目录');
+    const targetDir = dir || rootDir;
+    const hint = `保存位置：${targetDir}`;
     const name = directory
-      ? await askText('新建文件夹', '新建文件夹', '文件夹名称')
-      : await askText('新建 Markdown 文档', '未命名', '文档名称', '输入文档名称', { suffix: '.md' });
+      ? await askText('新建文件夹', '新建文件夹', '文件夹名称', '', { hint })
+      : await askText('新建 Markdown 文档', '未命名', '文档名称', '输入文档名称', { suffix: '.md', hint });
     if (!name) return;
     try {
-      const created = await window.studio.createFsEntry(rootDir, dir || rootDir, name, directory);
+      const created = await window.studio.createFsEntry(rootDir, targetDir, name, directory);
       shell.bumpFileTree();
       if (!directory && created) {
         await openTreePath(created);
       }
-      flash(directory ? '文件夹已创建' : '文档已创建');
+      flash(directory ? `文件夹已创建：${created}` : `文档已创建：${created}`);
     } catch (err) {
       flash('创建失败：' + (err?.message || err));
     }

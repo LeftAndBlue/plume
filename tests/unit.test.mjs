@@ -8,6 +8,7 @@ import { EditorState, RangeSet } from '@codemirror/state';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { EditorView } from '@codemirror/view';
 import { highlightSelectionMatches, search } from '@codemirror/search';
+import { createFsOpsUI } from '../src/editor/fs-ops-ui.js';
 import { THEMES, DARK_THEME_IDS } from '../src/editor/theme-catalog.js';
 import {
   clampPan,
@@ -1088,4 +1089,123 @@ test('Mermaid 交互查看器：viewBox 解析、超宽图保底可读缩放、�
   });
   assert.ok(clamped.tx > -1000 && clamped.tx < 0);
   assert.ok(clamped.ty < 320 && clamped.ty > 0);
+});
+
+test('createFsEntry 提交弹窗时先确认结果再关闭面板，并展示保存位置后自动打开新建文档', async () => {
+  const makeEl = (tag) => {
+    const el = {
+      tagName: tag.toUpperCase(),
+      id: '',
+      className: '',
+      textContent: '',
+      value: '',
+      type: '',
+      placeholder: '',
+      spellcheck: true,
+      disabled: false,
+      children: [],
+      listeners: new Map(),
+      append(...nodes) {
+        this.children.push(...nodes);
+      },
+      appendChild(node) {
+        this.children.push(node);
+        return node;
+      },
+      setAttribute() {},
+      addEventListener(evt, fn) {
+        if (!this.listeners.has(evt)) this.listeners.set(evt, []);
+        this.listeners.get(evt).push(fn);
+      },
+      trigger(evt, payload = {}) {
+        for (const fn of this.listeners.get(evt) || []) fn({ preventDefault() {}, ...payload });
+      },
+      focus() {},
+      select() {},
+    };
+    return el;
+  };
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  let sheetBody = null;
+  let sheetOnClose = null;
+  const createdCalls = [];
+  const openedDocs = [];
+  const flashes = [];
+  let bumped = 0;
+
+  globalThis.document = { createElement: makeEl };
+  globalThis.window = {
+    studio: {
+      async createFsEntry(root, dir, name, directory) {
+        createdCalls.push({ root, dir, name, directory });
+        return `${dir}/${name}`;
+      },
+      async readFile(p) {
+        return { path: p, content: '', encoding: 'utf-8' };
+      },
+    },
+  };
+
+  try {
+    const ui = createFsOpsUI({
+      state: { dir: '/notes', path: '/notes/old.md' },
+      shell: { dir: '/notes', bumpFileTree: () => { bumped++; } },
+      getPrimaryView: () => null,
+      getSplitState: () => ({ path: null }),
+      getSplitView: () => null,
+      setDirty: () => {},
+      syncWindowChrome: () => {},
+      settleCurrentDocument: async () => true,
+      settleSplitDocument: async () => true,
+      closeSplit: async () => {},
+      loadDoc: () => {},
+      openDiskDoc: (r) => openedDocs.push(r),
+      focusPane: () => {},
+      recordJumpOrigin: () => {},
+      remapDocumentTabs: () => {},
+      removeDocumentTabsUnder: () => {},
+      syncTabs: () => {},
+      openSheet: (_title, render, opts) => {
+        sheetBody = makeEl('div');
+        sheetOnClose = opts?.onClose || null;
+        render(sheetBody);
+      },
+      closeSettings: () => {
+        const hook = sheetOnClose;
+        sheetOnClose = null;
+        hook?.();
+      },
+      flash: (msg) => flashes.push(msg),
+    });
+
+    const task = ui.createFsEntry('/notes', false);
+    const findById = (node, id) => {
+      if (!node) return null;
+      if (node.id === id) return node;
+      for (const child of node.children || []) {
+        const hit = findById(child, id);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    const note = (sheetBody.children || []).find((c) => c.className === 'settings-note');
+    assert.ok(note && note.textContent.includes('/notes'), '弹窗应提示目标保存目录');
+
+    const input = findById(sheetBody, 'ask-text-value');
+    const okBtn = findById(sheetBody, 'ask-text-ok');
+    input.value = 'daily-note';
+    okBtn.trigger('click');
+    await task;
+
+    assert.deepEqual(createdCalls, [{ root: '/notes', dir: '/notes', name: 'daily-note.md', directory: false }]);
+    assert.equal(bumped, 1);
+    assert.equal(openedDocs.length, 1);
+    assert.equal(openedDocs[0].path, '/notes/daily-note.md');
+    assert.ok(flashes.at(-1)?.includes('/notes/daily-note.md'), '创建成功后应提示保存路径');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
 });
