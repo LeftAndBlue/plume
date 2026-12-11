@@ -92,12 +92,14 @@ export function createUpdater({ openSheet, settle }) {
   }
 
   function promptInstall(update) {
+    const notes = String(update.body ?? "").trim();
     openSheet(t("update.title"), (body, close) => {
       body.innerHTML = `
         <div class="settings-group">
           <h3>${esc(t("update.available", { v: update.version }))}</h3>
           <p class="settings-note">${esc(t("update.current", { v: update.currentVersion }))}</p>
-          ${update.body ? `<pre class="license-copy">${esc(update.body)}</pre>` : ""}
+          <p class="update-notes-title">${esc(t("update.notesTitle"))}</p>
+          <pre class="license-copy update-notes">${esc(notes || t("update.noNotes"))}</pre>
           <p class="settings-note update-wait" id="update-status" hidden></p>
           <div class="settings-actions">
             <button type="button" id="update-install" class="settings-btn">${esc(t("update.install"))}</button>

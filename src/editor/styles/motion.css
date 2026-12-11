@@ -964,6 +964,22 @@ body.read-mode .cm-content {
   font-size: 13px;
 }
 
+.update-notes-title {
+  margin: 12px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.update-notes {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-soft, rgba(127, 127, 127, 0.06));
+}
+
 .cm-cursor-primary {
   transition: left 60ms ease-out, top 60ms ease-out;
 }
