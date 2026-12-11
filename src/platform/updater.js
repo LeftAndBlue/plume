@@ -7,6 +7,7 @@
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { invoke } from "@tauri-apps/api/core";
+import { renderMarkdown } from "../editor/markdown-render.js";
 import { isTauri } from "./studio.js";
 import { t } from "../i18n.js";
 
@@ -93,13 +94,16 @@ export function createUpdater({ openSheet, settle }) {
 
   function promptInstall(update) {
     const notes = String(update.body ?? "").trim();
+    const notesHtml = notes
+      ? renderMarkdown(notes)
+      : `<p class="settings-note">${esc(t("update.noNotes"))}</p>`;
     openSheet(t("update.title"), (body, close) => {
       body.innerHTML = `
         <div class="settings-group">
           <h3>${esc(t("update.available", { v: update.version }))}</h3>
           <p class="settings-note">${esc(t("update.current", { v: update.currentVersion }))}</p>
           <p class="update-notes-title">${esc(t("update.notesTitle"))}</p>
-          <pre class="license-copy update-notes">${esc(notes || t("update.noNotes"))}</pre>
+          <div class="update-notes update-notes-md">${notesHtml}</div>
           <p class="settings-note update-wait" id="update-status" hidden></p>
           <div class="settings-actions">
             <button type="button" id="update-install" class="settings-btn">${esc(t("update.install"))}</button>

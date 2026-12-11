@@ -1209,3 +1209,12 @@ test('createFsEntry 提交弹窗时先确认结果再关闭面板，并展示保
     globalThis.window = prevWin;
   }
 });
+
+test('updater.js 使用 renderMarkdown 渲染更新说明而非纯文本 pre', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'src', 'platform', 'updater.js'), 'utf8');
+  assert.match(src, /import\s+\{\s*renderMarkdown\s*\}\s+from\s+['"]\.\.\/editor\/markdown-render\.js['"]/);
+  assert.match(src, /renderMarkdown\(notes\)/);
+  const html = renderMarkdown('### 修复\n- 修复 `onClose` 覆盖问题');
+  assert.match(html, /<h3[^>]*>修复<\/h3>/);
+  assert.match(html, /<ul><li>修复 <code>onClose<\/code> 覆盖问题<\/li><\/ul>/);
+});
