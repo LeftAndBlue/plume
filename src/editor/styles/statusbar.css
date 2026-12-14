@@ -163,7 +163,8 @@
   background: var(--scrollbar);
 }
 .cm-scroller:hover::-webkit-scrollbar-thumb:hover,
-.cm-scroller.is-scrolling::-webkit-scrollbar-thumb:hover {
+.cm-scroller.is-scrolling::-webkit-scrollbar-thumb:hover,
+.cm-scroller::-webkit-scrollbar-thumb:active {
   background: var(--scrollbar-hover);
 }
 

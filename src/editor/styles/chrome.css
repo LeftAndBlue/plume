@@ -60,6 +60,38 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+body[data-mode="dark"] {
+  color-scheme: dark;
+}
+
+body[data-mode="light"] {
+  color-scheme: light;
+}
+
+/* 统一全应用滚动条样式，跟随当前主题的 --scrollbar / --scrollbar-hover 变量，
+   避免侧栏、弹层、菜单等容器回退为系统原生亮色滚动条。 */
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--scrollbar);
+  border-radius: 6px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-hover);
+}
+
 button,
 select {
   font-family: inherit;
@@ -674,7 +706,7 @@ body.alt-mode .mb-mnemonic {
 
 .reading-progress {
   position: absolute;
-  top: 0;
+  top: -2px;
   left: 0;
   right: 0;
   height: 2px;
@@ -977,6 +1009,7 @@ body.menu-open #sidebar-split {
 }
 
 .sidebar-head {
+  flex: 0 0 auto;
   display: flex;
   align-items: stretch;
   height: var(--toolbar-height);
@@ -1000,6 +1033,7 @@ body.menu-open #sidebar-split {
   font-size: 13px;
   font-weight: 500;
   padding: 0;
+  margin-bottom: -1px;
   border-radius: 0;
   border-bottom: 2px solid transparent;
   text-align: center;
@@ -1031,7 +1065,21 @@ body.menu-open #sidebar-split {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 6px 8px 24px;
+}
+
+.sb-panel::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+
+.sb-panel:hover::-webkit-scrollbar-thumb {
+  background: var(--scrollbar);
+}
+
+.sb-panel:hover::-webkit-scrollbar-thumb:hover,
+.sb-panel::-webkit-scrollbar-thumb:active {
+  background: var(--scrollbar-hover);
 }
 
 body[data-side="files"] #file-tree,

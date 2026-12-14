@@ -172,10 +172,12 @@ function applyAppearance() {
   const root = document.documentElement;
   const p = currentPrefs;
 
+  const mode = isDarkTheme(p.theme) ? 'dark' : 'light';
   root.dataset.theme = p.theme;
   root.dataset.codeLn = p.codeLineNumbers ? '1' : '0';
+  root.style.colorScheme = mode;
   document.body.dataset.theme = p.theme;
-  document.body.dataset.mode = isDarkTheme(p.theme) ? 'dark' : 'light';
+  document.body.dataset.mode = mode;
 
   root.style.setProperty('--editor-font-size', `${p.fontSize}px`);
   root.style.setProperty('--content-width', p.pageWidth === 'full' ? '100%' : `${p.contentPx || 750}px`);
