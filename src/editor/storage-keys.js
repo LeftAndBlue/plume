@@ -5,6 +5,8 @@
 
 export const DRAFT_KEY = "plume.recovery.v1";
 export const DRAFT_LIST_KEY = "plume.recovery.list.v1";
+export const DRAFT_INDEX_KEY = "plume.recovery.index.v2";
+export const DRAFT_BODY_PREFIX = "plume.recovery.body.v2.";
 export const WORD_GOAL_KEY = "plume.wordGoals.v1";
 export const SIDE_KEY = "plume.side";
 export const SIDE_OPEN_KEY = "plume.sidebar";
@@ -33,10 +35,10 @@ export const SETTINGS_KEYS = [
   IMAGE_UPLOAD_PROVIDER_KEY,
   PICGO_URL_KEY,
   EASYIMAGE_URL_KEY,
-  EASYIMAGE_TOKEN_KEY,
   SIDE_KEY,
   SIDE_OPEN_KEY,
   SIDEBAR_WIDTH_KEY,
+  SPLIT_RATIO_KEY,
   TABS_VISIBLE_KEY,
   RECENT_KEY,
   LOCALE_KEY,

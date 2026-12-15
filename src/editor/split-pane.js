@@ -45,7 +45,15 @@ export function createSplitPane({
   };
   let splitView = null;
   let splitHistorySlot = null;
+  let splitReadOnlySlot = null;
   let splitAutosaveTimer = null;
+  let suppressSplitDirty = false;
+
+  function setSplitReadOnly(on) {
+    if (!splitView || !splitReadOnlySlot) return;
+    const exts = on ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [];
+    splitView.dispatch({ effects: splitReadOnlySlot.reconfigure(exts) });
+  }
 
   function focusPane(pane) {
     const next = pane === 'split' && splitState.path ? 'split' : 'primary';
@@ -58,7 +66,10 @@ export function createSplitPane({
 
   function setSplitDirty(v) {
     splitState.dirty = !!v;
-    if (!splitState.dirty) clearTimeout(splitAutosaveTimer);
+    if (!splitState.dirty) {
+      clearTimeout(splitAutosaveTimer);
+      shell.setSaveError('');
+    }
     shell.setSplitDirty(splitState.dirty);
     syncWindowChrome();
   }
@@ -105,7 +116,7 @@ export function createSplitPane({
 
   async function settleSplitDocument() {
     if (!splitState.path || !splitState.dirty) return true;
-    if (!splitView || !splitView.state.doc.toString().trim()) return true;
+    if (!splitView) return true;
     let choice = 'cancel';
     if (window.studio?.unsaved) choice = await window.studio.unsaved();
     else if (window.confirm('右侧分栏文档有未保存的更改。确定先保存并继续吗？')) choice = 'save';
@@ -160,9 +171,11 @@ export function createSplitPane({
         }
         window.removeEventListener('mousemove', move);
         window.removeEventListener('mouseup', up);
+        window.removeEventListener('blur', up);
       };
       window.addEventListener('mousemove', move);
       window.addEventListener('mouseup', up);
+      window.addEventListener('blur', up);
     });
   }
 
@@ -179,35 +192,40 @@ export function createSplitPane({
     if (!splitHost) return false;
     if (!splitView) {
       splitHistorySlot = new Compartment();
+      splitReadOnlySlot = new Compartment();
+      const readOnlyExts = shell.readMode ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [];
       splitView = new EditorView({
         parent: splitHost,
         state: EditorState.create({
           doc: text,
-          extensions: createEditorExtensions({
-            historySlot: splitHistorySlot,
-            getDocState: () => splitState,
-            getDocView: () => splitView,
-            onFocus: () => focusPane('split'),
-            onUpdate: (u) => {
-              if (u.docChanged) {
-                setSplitDirty(true);
-                scheduleSplitAutosave();
-                if (shell.activePane === 'split') scheduleOutline();
-              }
-              if ((u.docChanged || u.selectionSet) && shell.activePane === 'split') scheduleStatus();
-              if (u.selectionSet) {
-                if (shell.activePane === 'split') {
-                  requestAnimationFrame(() => syncOutlineCurrent());
+          extensions: [
+            splitReadOnlySlot.of(readOnlyExts),
+            ...createEditorExtensions({
+              historySlot: splitHistorySlot,
+              getDocState: () => splitState,
+              getDocView: () => splitView,
+              onFocus: () => focusPane('split'),
+              onUpdate: (u) => {
+                if (u.docChanged && !suppressSplitDirty) {
+                  setSplitDirty(true);
+                  scheduleSplitAutosave();
+                  if (shell.activePane === 'split') scheduleOutline();
                 }
-                const fmt = document.getElementById('fmt-pop');
-                if (u.view.state.selection.main.empty) {
-                  if (fmt) fmt.hidden = true;
-                } else if (fmt && !fmt.hidden) {
-                  requestAnimationFrame(() => placeFmtPop(u.view));
+                if ((u.docChanged || u.selectionSet) && shell.activePane === 'split') scheduleStatus();
+                if (u.selectionSet) {
+                  if (shell.activePane === 'split') {
+                    requestAnimationFrame(() => syncOutlineCurrent());
+                  }
+                  const fmt = document.getElementById('fmt-pop');
+                  if (u.view.state.selection.main.empty) {
+                    if (fmt) fmt.hidden = true;
+                  } else if (fmt && !fmt.hidden) {
+                    requestAnimationFrame(() => placeFmtPop(u.view));
+                  }
                 }
-              }
-            },
-          }),
+              },
+            }),
+          ],
         }),
       });
       splitView.dispatch({
@@ -217,18 +235,23 @@ export function createSplitPane({
       bindViewInteractions(splitView, 'split');
       bindThemeEditorView(splitView);
     } else {
-      splitView.dispatch({ effects: splitHistorySlot.reconfigure([]) });
-      splitView.dispatch({
-        changes: { from: 0, to: splitView.state.doc.length, insert: text },
-        selection: { anchor: 0 },
-        scrollIntoView: true,
-        effects: [
-          splitHistorySlot.reconfigure(history()),
-          setDocBaseEffect.of(nextBase),
-          setSourceMode.of(sourceOn),
-        ],
-        annotations: Transaction.addToHistory.of(false),
-      });
+      suppressSplitDirty = true;
+      try {
+        splitView.dispatch({ effects: splitHistorySlot.reconfigure([]) });
+        splitView.dispatch({
+          changes: { from: 0, to: splitView.state.doc.length, insert: text },
+          selection: { anchor: 0 },
+          scrollIntoView: true,
+          effects: [
+            splitHistorySlot.reconfigure(history()),
+            setDocBaseEffect.of(nextBase),
+            setSourceMode.of(sourceOn),
+          ],
+          annotations: Transaction.addToHistory.of(false),
+        });
+      } finally {
+        suppressSplitDirty = false;
+      }
     }
     if (splitView.contentDOM) splitView.contentDOM.spellcheck = !!getAppearance().spellcheck;
     bindSplitDivider();
@@ -293,6 +316,7 @@ export function createSplitPane({
       splitView = null;
     }
     splitHistorySlot = null;
+    splitReadOnlySlot = null;
     splitState.path = null;
     splitState.dir = null;
     splitState.dirty = false;
@@ -406,16 +430,23 @@ export function createSplitPane({
     if (!Array.isArray(paths) || !paths.length || !splitState.path || !splitView || !window.studio?.readFile) return;
     const hit = paths.some((p) => samePath(p, splitState.path));
     if (hit && !splitState.dirty) {
+      const targetPath = splitState.path;
       try {
-        const doc = await window.studio.readFile(splitState.path);
-        if (doc && typeof doc.content === 'string') {
+        const doc = await window.studio.readFile(targetPath);
+        if (doc && typeof doc.content === 'string' && splitView && samePath(splitState.path, targetPath) && !splitState.dirty) {
           const text = withTrailingBlank(normalizeMarkdownText(doc.content));
           Object.assign(splitState, detectDocFormat(doc.content));
           splitState.encoding = String(doc.encoding || 'utf-8').toLowerCase();
-          splitView.dispatch({
-            changes: { from: 0, to: splitView.state.doc.length, insert: text },
-            effects: refreshDecorations.of(null),
-          });
+          suppressSplitDirty = true;
+          try {
+            splitView.dispatch({
+              changes: { from: 0, to: splitView.state.doc.length, insert: text },
+              effects: refreshDecorations.of(null),
+              annotations: Transaction.addToHistory.of(false),
+            });
+          } finally {
+            suppressSplitDirty = false;
+          }
           setSplitDirty(false);
         }
       } catch {
@@ -435,5 +466,6 @@ export function createSplitPane({
     promoteSplitToPrimary,
     swapSplit,
     reloadSplitIfNeeded,
+    setSplitReadOnly,
   };
 }

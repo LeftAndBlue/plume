@@ -11,6 +11,7 @@ import {
 import { refreshDecorations, setSourceMode, sourceModeField } from "./live-preview.js";
 import { panguSpacing } from "./extrasText.js";
 import { renderSelectionForClipboard, resolveImageForClipboard } from "./clipboard.js";
+import { ensureKatex } from "./inline-text.js";
 import { renderWeChatHtml } from "./wechat-html.js";
 import { shortcutGroups, shortcutNotes } from "./shortcuts.js";
 import { THEMES, applyAppearanceCommand, applyTheme, currentThemeId } from "./theme.js";
@@ -167,6 +168,7 @@ export function createCommandRunner({
     }
     const themeId = currentThemeId();
     const themeMeta = THEMES.find((it) => it.id === themeId);
+    await ensureKatex();
     const { html, plain } = await renderWeChatHtml(md, {
       themeId,
       imageResolver: (srcUrl) => resolveImageForClipboard(srcUrl, targetDir),
@@ -395,8 +397,16 @@ export function createCommandRunner({
       }
     },
     "save-then-close": async () => {
-      const ok = await save();
-      if (ok) window.studio.quit();
+      const okPrimary = await save();
+      if (!okPrimary) return;
+      if (typeof getSplitView === "function" && getSplitView()) {
+        const ctx = activeDocContext();
+        if (ctx.pane === "split") {
+          const okSplit = await ctx.save();
+          if (!okSplit) return;
+        }
+      }
+      window.studio?.quit?.();
     },
     "theme-folder": async () => {
       const ok = await window.studio?.openThemeFolder?.();
@@ -409,7 +419,7 @@ export function createCommandRunner({
       showInfo({
         icon: true,
         title: "关于 Plume",
-        message: `Plume ${info.version || "0.1.0"}`,
+        message: `Plume ${info.version || "0.2.10"}`,
         detail:
           "Tauri + Rust + Vue + CodeMirror 6 的所见即所得 Markdown 编辑器。\n" +
           "编辑器内核是 CodeMirror 6，文件服务与目录监听由 Rust 提供。\n\n" +
@@ -419,8 +429,20 @@ export function createCommandRunner({
     },
   };
 
+  const EDIT_ONLY_COMMANDS = new Set([
+    "bold", "italic", "strike", "highlight", "code", "link", "image",
+    "upload-document-images", "table", "toc", "fence", "math", "hr",
+    "quote", "ul", "ol", "task", "clear-format", "format-spacing",
+    "undo", "redo", "h1", "h2", "h3", "h4", "h5", "h6", "p",
+    "cut", "paste", "paste-plain",
+  ]);
+
   function run(cmd) {
     if (!cmd) return;
+    if (EDIT_ONLY_COMMANDS.has(cmd) && activeView()?.state?.readOnly) {
+      flash("当前处于阅读模式（只读）");
+      return;
+    }
     if (cmd.startsWith("theme:")) {
       applyTheme(cmd.slice(6));
       return;

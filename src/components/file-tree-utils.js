@@ -1,14 +1,16 @@
-/** 文件列表的相对时间与摘要（与原 Electron 版同一套展示规则）。 */
+import { t } from '../i18n.js';
+
+/** 相对时间与摘要（支持中英文切换）。 */
 export function relTime(ms) {
   if (!ms) return '';
   const diff = Date.now() - ms;
   const min = 60000;
   const hour = 60 * min;
   const day = 24 * hour;
-  if (diff < min) return '刚刚';
-  if (diff < hour) return Math.floor(diff / min) + ' 分钟前';
-  if (diff < day) return Math.floor(diff / hour) + ' 小时前';
-  if (diff < 7 * day) return Math.floor(diff / day) + ' 天前';
+  if (diff < min) return t('time.justNow');
+  if (diff < hour) return t('time.minsAgo', { n: Math.floor(diff / min) });
+  if (diff < day) return t('time.hoursAgo', { n: Math.floor(diff / hour) });
+  if (diff < 7 * day) return t('time.daysAgo', { n: Math.floor(diff / day) });
   const d = new Date(ms);
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const dd = String(d.getDate()).padStart(2, '0');

@@ -235,9 +235,14 @@ export function protectFenceDelete(view) {
 const HEADING_MARK = /^(#{1,6})([ \t]+)/;
 
 function dropEmptyHeading(state, line) {
-  const from = line.number > 1 ? line.from - 1 : line.from;
-  const to = line.number < state.doc.lines ? line.to + 1 : line.to;
-  return { from, to, anchor: from };
+  // 中间行空标题只删掉本行和其中一个换行，避免把上下两段正文拼在一起。
+  if (line.number > 1) {
+    return { from: line.from - 1, to: line.to, anchor: line.from - 1 };
+  }
+  if (line.number < state.doc.lines) {
+    return { from: line.from, to: line.to + 1, anchor: line.from };
+  }
+  return { from: line.from, to: line.to, anchor: line.from };
 }
 
 /**
@@ -251,6 +256,7 @@ export function exitHeadingOnBackspace(view) {
   const changes = [];
   let anchor = null;
   for (const range of state.selection.ranges) {
+    if (inBlockCode(state, range.head)) return false;
     const line = state.doc.lineAt(range.head);
     const matched = HEADING_MARK.exec(line.text);
     if (!matched) return false;
@@ -284,6 +290,7 @@ export function exitHeadingOnDelete(view) {
   const changes = [];
   let anchor = null;
   for (const range of state.selection.ranges) {
+    if (inBlockCode(state, range.head)) return false;
     const line = state.doc.lineAt(range.head);
     const matched = HEADING_MARK.exec(line.text);
     if (matched && !line.text.slice(matched[0].length).trim()) {
@@ -324,6 +331,7 @@ export function exitQuoteOnBackspace(view) {
   const changes = [];
   let anchor = null;
   for (const range of state.selection.ranges) {
+    if (inBlockCode(state, range.head)) return false;
     const line = state.doc.lineAt(range.head);
     const matched = QUOTE_PREFIX.exec(line.text);
     if (!matched) return false;
@@ -364,6 +372,7 @@ export function exitListOnBackspace(view) {
   if (state.selection.ranges.some((r) => !r.empty)) return false;
   const changes = [];
   for (const range of state.selection.ranges) {
+    if (inBlockCode(state, range.head)) return false;
     const line = state.doc.lineAt(range.head);
     const before = line.text.slice(0, range.head - line.from);
     // 引用里的列表先保留 > 前缀，再按普通列表处理缩进和标记。
@@ -549,6 +558,8 @@ export const fenceDeletionGuard = EditorState.transactionFilter.of((tr) => {
       if (fromA === 0 && toA === tr.startState.doc.length) return;
       for (const block of blocks) {
         if (!(block.close || block.implicit)) continue; // 正在输入的首围栏仍可编辑
+        // 选区完整覆盖整个代码块时允许整块删除/剪切/替换，与 protectFenceDeletion 保持一致。
+        if (fromA <= block.from && toA >= block.to) continue;
         const markerRanges = [];
         for (const fence of [block.open, block.close]) {
           if (!fence || !fence.mark) continue;
@@ -648,7 +659,7 @@ export function deletePair(view) {
 export function deletePairForward(view) {
   const { state } = view;
   const sel = state.selection.main;
-  if (!sel.empty) return false;
+  if (!sel.empty || sel.from === 0 || inBlockCode(state, sel.from)) return false;
   const left = state.doc.sliceString(sel.from - 1, sel.from);
   const right = state.doc.sliceString(sel.from, sel.from + 1);
   if (!SINGLE[left] || SINGLE[left] !== right) return false;

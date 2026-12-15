@@ -34,15 +34,29 @@ async function loadRoot() {
     rootEntries.value = [];
     return;
   }
-  const entries = await window.studio.listDir(dir);
+  let entries = [];
+  try {
+    entries = await window.studio.listDir(dir);
+  } catch {
+    if (seq !== loadSeq) return;
+    rootEntries.value = [];
+    return;
+  }
   if (seq !== loadSeq) return; // 更新的一轮刷新已在路上，丢弃本轮结果
   rootEntries.value = entries;
   const dirs = [...openDirs];
   if (!dirs.length) return;
-  const lists = await Promise.all(dirs.map((p) => window.studio.listDir(p)));
+  const results = await Promise.allSettled(dirs.map((p) => window.studio.listDir(p)));
   if (seq !== loadSeq) return;
   dirs.forEach((p, i) => {
-    children[p] = lists[i];
+    const res = results[i];
+    if (res.status === 'fulfilled') {
+      children[p] = res.value;
+    } else {
+      // 目录已删除或不可访问：清理死键，避免每次刷新持续发无效 IPC
+      openDirs.delete(p);
+      delete children[p];
+    }
   });
 }
 
@@ -52,19 +66,58 @@ watch(
   { immediate: true },
 );
 
-// Rust 目录监听到工作区文件变化时刷新（编辑器保存/外部改动都会触发）
-const stopFsWatch = window.studio?.onFsChanged?.(() => {
-  if (shell.dir) loadRoot();
+async function refreshSingleDir(targetDir) {
+  if (!shell.dir || !window.studio?.listDir) return;
+  const startDir = shell.dir;
+  if (samePath(targetDir, shell.dir)) {
+    try {
+      const entries = await window.studio.listDir(shell.dir);
+      if (shell.dir === startDir) rootEntries.value = entries;
+    } catch {
+      /* ignore */
+    }
+    return;
+  }
+  const matchedOpen = [...openDirs].find((p) => samePath(p, targetDir));
+  if (matchedOpen) {
+    try {
+      const list = await window.studio.listDir(matchedOpen);
+      if (shell.dir === startDir && openDirs.has(matchedOpen)) {
+        children[matchedOpen] = list;
+      }
+    } catch {
+      openDirs.delete(matchedOpen);
+      delete children[matchedOpen];
+    }
+  }
+}
+
+// Rust 目录监听到工作区文件变化时优先按变更目录局部刷新，避免每次保存全量重拉全部展开子目录
+const stopFsWatch = window.studio?.onFsChanged?.((changedDir) => {
+  if (!shell.dir) return;
+  if (typeof changedDir === 'string' && changedDir) refreshSingleDir(changedDir);
+  else loadRoot();
 });
 onUnmounted(() => {
   stopFsWatch?.();
 });
 
 async function toggle(path) {
-  if (openDirs.has(path)) openDirs.delete(path);
-  else {
-    openDirs.add(path);
-    if (!children[path]) children[path] = await window.studio.listDir(path);
+  if (openDirs.has(path)) {
+    openDirs.delete(path);
+    return;
+  }
+  openDirs.add(path);
+  if (!children[path] && window.studio?.listDir) {
+    const startDir = shell.dir;
+    try {
+      const list = await window.studio.listDir(path);
+      if (shell.dir === startDir && openDirs.has(path)) {
+        children[path] = list;
+      }
+    } catch {
+      openDirs.delete(path);
+    }
   }
 }
 const childrenOf = (path) => children[path];
@@ -157,7 +210,13 @@ provide('fileTree', {
         </span>
       </p>
       <template v-else>
-        <div class="ft-root" :title="shell.dir">{{ shell.dir.split(/[\\/]/).pop() || shell.dir }}</div>
+        <div
+          class="ft-root"
+          :title="shell.dir"
+          @dragover="($event) => { if ($event.dataTransfer?.types.includes('application/x-plume-path')) { $event.preventDefault(); $event.currentTarget.classList.add('is-drop-target'); } }"
+          @dragleave="$event.currentTarget.classList.remove('is-drop-target')"
+          @drop="($event) => { $event.preventDefault(); $event.currentTarget.classList.remove('is-drop-target'); const src = $event.dataTransfer?.getData('application/x-plume-path'); if (src && shell.dir) shell.runtime?.fileOps.move(src, shell.dir); }"
+        >{{ shell.dir.split(/[\\/]/).pop() || shell.dir }}</div>
         <p v-if="rootEntries === null" class="ft-empty">{{ t('tree.loading') }}</p>
         <template v-else>
           <FileTreeEntry v-for="entry in rootEntries" :key="entry.path" :entry="entry" :depth="0" />

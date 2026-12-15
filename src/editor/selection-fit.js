@@ -299,6 +299,7 @@ function fitWidget(marker, block) {
 }
 
 function fitSelectionMarkers(view) {
+  if (view.state.selection.ranges.every((r) => r.empty)) return [];
   const { blocks, codeBands } = collect(view);
   const sides = globalSides(view);
   const pieces = [];
@@ -342,6 +343,9 @@ export const codeSelectionFit = layer({
     }
   },
   update(update) {
+    const hadSelection = update.startState.selection.ranges.some((r) => !r.empty);
+    const hasSelection = update.state.selection.ranges.some((r) => !r.empty);
+    if (!hadSelection && !hasSelection) return false;
     return (
       update.docChanged ||
       update.viewportChanged ||

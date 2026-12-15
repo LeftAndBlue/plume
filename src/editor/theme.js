@@ -197,9 +197,14 @@ function applyAppearance() {
   const themeUser = document.getElementById('theme_user_css');
   if (userUrls && baseUser && themeUser) {
     baseUser.disabled = false;
-    themeUser.disabled = false;
     baseUser.href = userUrls.base;
-    if (userUrls[p.theme]) themeUser.href = userUrls[p.theme];
+    if (userUrls[p.theme]) {
+      themeUser.disabled = false;
+      themeUser.href = userUrls[p.theme];
+    } else {
+      themeUser.disabled = true;
+      themeUser.removeAttribute('href');
+    }
   }
 
   syncNativeChrome(p.theme);

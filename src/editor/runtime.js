@@ -197,13 +197,14 @@ function toggleReadMode(force) {
   const on = typeof force === "boolean" ? force : !shell.readMode;
   const exts = on ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [];
   view.dispatch({ effects: readOnlySlot.reconfigure(exts) });
+  splitPane?.setSplitReadOnly?.(on);
   document.body.classList.toggle("read-mode", on);
   shell.setReadMode(on);
   if (on) {
     const fmt = document.getElementById("fmt-pop");
     if (fmt) fmt.hidden = true;
   } else {
-    view.focus();
+    activeView().focus();
   }
   flash(on ? "阅读模式：开（只读防误触）" : "阅读模式：关");
 }
@@ -236,32 +237,50 @@ function bindViewScrollSync(targetView) {
   );
 
   // 代码块不跟着整页折行。滚动其中一行时，同一块里的其它行跟着走，只在最后一行露出滚动条。
+  // 加重入锁与 rAF 合并，防止给兄弟行赋 scrollLeft 触发 O(L²) 级联 scroll 事件。
+  let syncingCodeScroll = false;
+  let pendingCodeLine = null;
   targetView.dom.addEventListener(
     "scroll",
     (event) => {
+      if (syncingCodeScroll) return;
       const line = event.target;
       if (!(line instanceof Element) || !line.classList.contains("cm-code-line")) return;
       if (line.classList.contains("cm-fence-open") || line.classList.contains("cm-fence-close")) return;
-      const group = [line];
-      let node = line;
-      while (
-        (node = node.previousElementSibling) &&
-        node.classList.contains("cm-code-line") &&
-        !node.classList.contains("cm-fence-open")
-      ) {
-        group.push(node);
-      }
-      node = line;
-      while (
-        (node = node.nextElementSibling) &&
-        node.classList.contains("cm-code-line") &&
-        !node.classList.contains("cm-fence-close")
-      ) {
-        group.push(node);
-      }
-      for (const other of group) {
-        if (other !== line && other.scrollLeft !== line.scrollLeft) other.scrollLeft = line.scrollLeft;
-      }
+      pendingCodeLine = line;
+      requestAnimationFrame(() => {
+        const src = pendingCodeLine;
+        pendingCodeLine = null;
+        if (!src || !src.isConnected) return;
+        const left = src.scrollLeft;
+        const group = [];
+        let node = src;
+        while (
+          (node = node.previousElementSibling) &&
+          node.classList.contains("cm-code-line") &&
+          !node.classList.contains("cm-fence-open")
+        ) {
+          group.push(node);
+        }
+        node = src;
+        while (
+          (node = node.nextElementSibling) &&
+          node.classList.contains("cm-code-line") &&
+          !node.classList.contains("cm-fence-close")
+        ) {
+          group.push(node);
+        }
+        syncingCodeScroll = true;
+        try {
+          for (const other of group) {
+            if (other.scrollLeft !== left) other.scrollLeft = left;
+          }
+        } finally {
+          requestAnimationFrame(() => {
+            syncingCodeScroll = false;
+          });
+        }
+      });
     },
     true,
   );
@@ -291,6 +310,7 @@ window.addEventListener(
   "wheel",
   (e) => {
     if (!e.ctrlKey && !e.metaKey) return;
+    if (e.target instanceof Element && e.target.closest(".mmd-lightbox, .img-lightbox")) return;
     e.preventDefault();
     adjustFontSize(e.deltaY < 0 ? 1 : -1);
     document.body.classList.add("on-zoom");
@@ -421,7 +441,7 @@ function setDirty(v, { preserveDraft = false } = {}) {
 /** 打开另一篇文档前的统一出口：保存、明确放弃或取消，绝不静默覆盖。 */
 async function settleCurrentDocument() {
   if (!state.dirty) return true;
-  if (!view.state.doc.toString().trim()) {
+  if (!state.path && !view.state.doc.toString().trim()) {
     clearDraft();
     return true;
   }
@@ -452,7 +472,7 @@ function sideView() {
 
 function setSideView(v, { persist = true } = {}) {
   document.body.dataset.side = v;
-  shell.setSide(v);
+  shell.setSide(v, { persist });
   if (v === "files") shell.bumpFileTree();
 }
 
@@ -740,7 +760,13 @@ const {
 let exportCommandsPromise = null;
 function loadExportCommands() {
   return (exportCommandsPromise ??= import("./export-commands.js").then((m) =>
-    m.createExportCommands({ state, view, flash, browserDownload }),
+    m.createExportCommands({
+      state,
+      view,
+      getActiveDoc: activeDocContext,
+      flash,
+      browserDownload,
+    }),
   ));
 }
 const doExportHtml = async () => (await loadExportCommands()).doExportHtml();
@@ -770,6 +796,7 @@ const {
 
 const quickOpen = createQuickOpen({
   state,
+  getRootDir: () => shell.dir || state.dir,
   openSheet,
   flash,
   settleCurrentDocument,
@@ -791,7 +818,6 @@ const { exportSettings, importSettings } = createSettingsBackup({
 
 /* ---------------- 提示 ---------------- */
 
-let flashTimer = null;
 function flash(msg) {
   shell.setHint(msg);
 }
@@ -808,8 +834,9 @@ function maybeTypewriter() {
   typewriterRaf = requestAnimationFrame(() => {
     typewriterRaf = 0;
     if (!state.typewriter) return;
-    const head = view.state.selection.main.head;
-    view.dispatch({
+    const av = activeView();
+    const head = av.state.selection.main.head;
+    av.dispatch({
       effects: EditorView.scrollIntoView(head, { y: "center" }),
     });
   });
@@ -886,9 +913,11 @@ function bindSidebarSplit() {
       }
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
+      window.removeEventListener("blur", up);
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
+    window.addEventListener("blur", up);
   });
 }
 
@@ -897,7 +926,7 @@ function bindSidebarSplit() {
 const updater = createUpdater({
   openSheet,
   flash,
-  settle: settleCurrentDocument,
+  settle: async () => (await settleCurrentDocument()) && (await settleSplitDocument()),
 });
 
 const { run, commands, openFolder, copyMarkdownSelection } = createCommandRunner({
@@ -983,7 +1012,58 @@ const menubar = createMenubar({
   pop: document.getElementById("menu-pop"),
   menus: MENUS,
   run: (cmd) => run(cmd),
-  backLabel: t("menu.back"),
+  backLabel: () => t("menu.back"),
+});
+
+// 窗口级全局应用快捷键：当焦点在侧栏/标签栏/状态栏或处于阅读模式（编辑区不可聚焦）时，
+// 保证应用级命令仍可触发，并拦截 WebView2 原生打印/保存网页/页面缩放。
+window.addEventListener("keydown", (e) => {
+  if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+  const target = e.target;
+  const inEditor = target instanceof Element && !!target.closest(".cm-editor");
+  const inEditableField =
+    !inEditor &&
+    target instanceof Element &&
+    !!target.closest("input, textarea, select, [contenteditable='true']");
+  const mod = e.ctrlKey || e.metaKey;
+  const key = e.key.toLowerCase();
+
+  // 编辑器已聚焦且非只读阅读模式时，交给 CodeMirror keymap 自身处理，避免重复触发
+  if (inEditor && !shell.readMode) return;
+
+  let cmd = null;
+  if (mod && !e.altKey) {
+    if (!e.shiftKey) {
+      if (key === "s") cmd = "save";
+      else if (key === "o") cmd = "open";
+      else if (key === "n") cmd = "new";
+      else if (key === "p") cmd = "export-pdf";
+      else if (key === "," ) cmd = "settings";
+      else if (key === "/") cmd = "source-mode";
+      else if (key === "=" || key === "+") cmd = "zoom-in";
+      else if (key === "-") cmd = "zoom-out";
+      else if (key === "0") cmd = "zoom-reset";
+      else if (key === "f" && !inEditableField) cmd = "find";
+    } else {
+      if (key === "s") cmd = "save-as";
+      else if (key === "p") cmd = "quick-open";
+      else if (key === "e") cmd = "export-html";
+      else if (key === "f") cmd = "search-files";
+      else if (key === "l") cmd = "toggle-sidebar";
+      else if (key === "1") cmd = "view-outline";
+      else if (key === "2") cmd = "view-files";
+    }
+  } else if (!mod && !e.altKey && !e.shiftKey && !inEditableField) {
+    if (e.key === "F1") cmd = "shortcuts";
+    else if (e.key === "F8") cmd = "focus";
+    else if (e.key === "F9") cmd = "typewriter";
+  }
+
+  if (cmd) {
+    e.preventDefault();
+    e.stopPropagation();
+    run(cmd);
+  }
 });
 
 // 菜单收起后把焦点还给编辑器，和原生菜单一致
@@ -1017,15 +1097,24 @@ bindSidebarSplit();
 
   // 恢复上次的侧栏状态；URL 里可以直接指定 ?side=files|outline|none
   const sideParam = qs.get("side");
+  let savedSide = "outline";
+  try {
+    const raw = localStorage.getItem(SIDE_KEY);
+    if (raw === "files" || raw === "outline") savedSide = raw;
+  } catch {
+    /* ignore */
+  }
   setSideView(
-    sideParam === "files" || sideParam === "outline" ? sideParam : sideView(),
+    sideParam === "files" || sideParam === "outline" ? sideParam : savedSide,
     { persist: !sideParam },
   );
-  setSidebar(
-    sideParam
-      ? sideParam !== "none"
-      : localStorage.getItem(SIDE_OPEN_KEY) !== "0",
-  );
+  let savedSideOpen = true;
+  try {
+    savedSideOpen = localStorage.getItem(SIDE_OPEN_KEY) !== "0";
+  } catch {
+    /* ignore */
+  }
+  setSidebar(sideParam ? sideParam !== "none" : savedSideOpen);
 
   setDirty(false, { preserveDraft: true });
   requestAnimationFrame(() => {
@@ -1332,8 +1421,10 @@ async function reloadAllModifiedFiles(paths) {
 
 return {
   run,
+  flash,
   openPath: openTreePath,
   openFolder,
+  settleAllDocuments: async () => (await settleCurrentDocument()) && (await settleSplitDocument()),
   reloadModifiedFiles: reloadAllModifiedFiles,
   openSearchHit: openSearchedFile,
   openTab,

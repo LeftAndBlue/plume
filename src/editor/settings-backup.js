@@ -46,6 +46,7 @@ export function createSettingsBackup({ flash, browserDownload, openSettings, upd
         input.type = "file";
         input.accept = ".json,application/json";
         input.onchange = () => resolve(input.files[0] ? input.files[0].text() : null);
+        input.addEventListener("cancel", () => resolve(null), { once: true });
         input.click();
       });
     }

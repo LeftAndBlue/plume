@@ -11,7 +11,19 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
 export const isTauri = typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
 
-const toBytes = (buf) => Array.from(new Uint8Array(buf));
+const toUint8 = (buf) => {
+  if (buf instanceof Uint8Array) return buf;
+  if (ArrayBuffer.isView(buf)) return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  return new Uint8Array(buf);
+};
+
+/** 把小体量 JSON 元数据编码进 ASCII HTTP 头，配合 Tauri 2 Raw Body 零膨胀传大二进制。 */
+function encodeMetaHeader(meta) {
+  const bytes = new TextEncoder().encode(JSON.stringify(meta));
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
 
 /**
  * 文档基址：Tauri 下本地资源走 asset protocol（Windows 为 http://asset.localhost）。
@@ -83,7 +95,9 @@ function createStudio() {
     watchDocument: (p) => invoke('doc_watch', { p }),
 
     saveImage: (buf, ext, docPath, folder) =>
-      invoke('image_save', { buf: toBytes(buf), ext, docPath, folder }),
+      invoke('image_save', toUint8(buf), {
+        headers: { 'x-plume-meta': encodeMetaHeader({ ext, docPath, folder }) },
+      }),
     adoptImage: (absPath, docPath, folder) => invoke('image_adopt', { absPath, docPath, folder }),
     collectImages: (sources, docPath, folder) => invoke('image_collect', { sources, docPath, folder }),
     moveImages: (sources, docPath, folder) => invoke('image_move', { sources, docPath, folder }),
@@ -96,9 +110,19 @@ function createStudio() {
     exportHtml: (html, s, docDir) => invoke('export_html', { html, s, docDir }),
     exportPdf: (html, s, docDir) => invoke('export_pdf', { html, s, docDir }),
     exportPng: (html, s, docDir) => invoke('export_png', { html, s, docDir }),
-    exportDocx: (bytes, s) => invoke('export_docx', { bytes: toBytes(bytes), s }),
-    exportFile: (payload) =>
-      invoke('export_file', { payload: { ...payload, bytes: payload.bytes ? toBytes(payload.bytes) : undefined } }),
+    exportDocx: (bytes, s) =>
+      invoke('export_docx', toUint8(bytes), {
+        headers: { 'x-plume-meta': encodeMetaHeader({ s }) },
+      }),
+    exportFile: (payload) => {
+      if (payload?.bytes) {
+        const { bytes, ...meta } = payload;
+        return invoke('export_file', toUint8(bytes), {
+          headers: { 'x-plume-meta': encodeMetaHeader(meta) },
+        });
+      }
+      return invoke('export_file', { payload });
+    },
 
     confirm: (m) => invoke('dialog_confirm', { m }),
     // 三态「保存/不保存/取消」由应用内面板实现（系统对话框的 YesNoCancel 无法区分后两者）

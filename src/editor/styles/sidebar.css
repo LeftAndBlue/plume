@@ -295,6 +295,11 @@
   box-shadow: inset 2px 0 0 var(--text);
 }
 
+.ft-row.is-split {
+  background: var(--hover-bg, rgba(128, 128, 128, 0.08));
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
 .ft-row.is-active .ft-name {
   color: var(--text);
   font-weight: 600;

@@ -8,7 +8,7 @@ const describe = (name, load, alias = []) => LanguageDescription.of({ name, alia
 export const codeLanguages = [
   describe('JavaScript', () => import('@codemirror/lang-javascript').then((m) => m.javascript()), ['ecmascript', 'js', 'node']),
   describe('TypeScript', () => import('@codemirror/lang-javascript').then((m) => m.typescript()), ['ts']),
-  describe('Python', () => import('@codemirror/lang-python').then((m) => m.python())),
+  describe('Python', () => import('@codemirror/lang-python').then((m) => m.python()), ['py']),
   describe('Java', () => import('@codemirror/lang-java').then((m) => m.java())),
   describe('C', () => import('@codemirror/lang-cpp').then((m) => m.cpp())),
   describe('C++', () => import('@codemirror/lang-cpp').then((m) => m.cpp()), ['cpp']),

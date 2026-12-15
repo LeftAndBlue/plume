@@ -9,6 +9,7 @@ import { setDocBaseEffect, setEditingImage } from './widgets.js';
 import { clearTableSelection } from './table-selection.js';
 import { detectDocFormat, serializeForDisk, withTrailingBlank } from './doc-format.js';
 import { normalizeMarkdownText } from './rich-doc.js';
+import { removeDraftEntry } from './draft-recovery.js';
 import { RECENT_KEY } from './storage-keys.js';
 import { docBaseUrl } from '../platform/studio.js';
 
@@ -64,7 +65,8 @@ export function createFileIO({
     }
   }
 
-  function loadDoc(content, pathOrName, { keepHistory = false, snapshotOld = true } = {}) {
+  function loadDoc(content, pathOrName, { keepHistory = false, snapshotOld = true, preserveDraft = false } = {}) {
+    clearTimeout(autosaveTimer);
     Object.assign(state, detectDocFormat(content));
     shell.setWordGoal(getWordGoal(typeof pathOrName === 'string' ? pathOrName : null));
     state.encoding = 'utf-8';
@@ -105,7 +107,7 @@ export function createFileIO({
         annotations: Transaction.addToHistory.of(false),
       });
     }
-    setDirty(false);
+    setDirty(false, { preserveDraft });
     if (isFullPath) {
       if (keepHistory) tabs.replaceTabPath(oldPath, pathOrName);
       else tabs.snapshotDocumentTab(pathOrName);
@@ -120,6 +122,7 @@ export function createFileIO({
   function openDiskDoc(r, opts) {
     loadDoc(r.content, r.path, opts);
     state.encoding = String(r.encoding || 'utf-8').toLowerCase();
+    updateStatus('');
     if (state.encoding !== 'utf-8') {
       flash(`已按 ${state.encoding.toUpperCase()} 编码打开，保存时保持原编码`);
     }
@@ -185,6 +188,7 @@ export function createFileIO({
 
   async function saveAs() {
     const content = view.state.doc.toString();
+    const oldPath = state.path;
     if (!window.studio) {
       browserDownload('未命名.md', serializeForDisk(content, state), 'text/markdown');
       setDirty(false);
@@ -195,9 +199,11 @@ export function createFileIO({
     const settled = await settlePastedImages(content, p);
     if (settled !== content) await window.studio.saveFile(p, serializeForDisk(settled, state), 'utf-8');
     const { eol, bom } = state;
+    removeDraftEntry(oldPath);
     loadDoc(settled, p, { keepHistory: true });
     state.eol = eol;
     state.bom = bom;
+    updateStatus('');
     flash('已另存为 ' + p.split(/[\\/]/).pop());
     return true;
   }
@@ -212,11 +218,16 @@ export function createFileIO({
     }
     if (state.path) {
       const targetPath = state.path;
+      const beforeSettle = content;
       content = await settlePastedImages(content, targetPath);
-      if (content !== view.state.doc.toString()) {
-        view.dispatch({
-          changes: { from: 0, to: view.state.doc.length, insert: content },
-        });
+      // 仅当 settlePastedImages 确实改写了图片引用，且异步等待期间用户未编辑/未切文档时回写编辑器，
+      // 避免拿旧快照覆盖用户正在输入的新内容。
+      if (content !== beforeSettle) {
+        if (state.path === targetPath && view.state.doc.toString() === beforeSettle) {
+          view.dispatch({
+            changes: { from: 0, to: view.state.doc.length, insert: content },
+          });
+        }
         forgetMissingPastes(content);
       }
       try {
@@ -397,11 +408,14 @@ export function createFileIO({
     const curNorm = String(state.path).replace(/\\/g, '/').toLowerCase();
     const hit = paths.some((p) => String(p).replace(/\\/g, '/').toLowerCase() === curNorm);
     if (hit && !state.dirty) {
+      const targetPath = state.path;
       try {
-        const doc = await window.studio.readFile(state.path);
-        if (doc && typeof doc.content === 'string') {
-          loadDoc(doc.content, state.path, { keepHistory: true });
+        const doc = await window.studio.readFile(targetPath);
+        if (doc && typeof doc.content === 'string' && samePath(state.path, targetPath) && !state.dirty) {
+          loadDoc(doc.content, targetPath, { keepHistory: true });
+          state.encoding = String(doc.encoding || 'utf-8').toLowerCase();
           setDirty(false);
+          updateStatus('');
         }
       } catch {
         /* ignore */

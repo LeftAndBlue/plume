@@ -146,9 +146,50 @@ function computeBlockDecos(state) {
   let headingsCache = null;
   const headingList = () => (headingsCache || (headingsCache = buildOutline(state)));
 
+  // 预扫描 <details> 折叠块区间，并在主循环跳过其内部块级装饰，防止嵌套 Decoration.replace 重叠导致全文档块渲染崩塌。
+  const sliceBase = large ? doc.line(scanStart).from : 0;
+  const sliceEnd = large ? doc.line(scanEnd).to : doc.length;
+  const docStr = large ? doc.sliceString(sliceBase, sliceEnd) : doc.toString();
+  const detailsByLine = new Map();
+  if (docStr.includes('<details')) {
+    for (const blk of scanDetailsBlocks(docStr)) {
+      const absFrom = sliceBase + blk.from;
+      const absTo = sliceBase + blk.to;
+      if (absTo <= absFrom || absTo > doc.length) continue;
+      const startNo = doc.lineAt(absFrom).number;
+      const endNo = doc.lineAt(absTo).number;
+      let touched = false;
+      for (let ln = startNo; ln <= endNo; ln++) {
+        sensitive.add(ln);
+        if (active.has(ln)) touched = true;
+      }
+      if (!touched) {
+        detailsByLine.set(startNo, { blk, absFrom, absTo, endNo });
+      }
+    }
+  }
+
   let i = scanStart;
   const frontMatter = scanStart === 1 ? scanFrontMatter(doc) : null;
   while (i <= scanEnd) {
+    const detailsHit = detailsByLine.get(i);
+    if (detailsHit) {
+      out.push(
+        Decoration.replace({
+          block: true,
+          widget: new DetailsWidget(
+            detailsHit.blk.summary,
+            detailsHit.blk.body,
+            detailsHit.blk.open,
+            detailsHit.absFrom,
+            detailsHit.absTo,
+          ),
+        }).range(detailsHit.absFrom, detailsHit.absTo),
+      );
+      i = detailsHit.endNo + 1;
+      continue;
+    }
+
     const line = doc.line(i);
     const text = line.text;
 
@@ -228,8 +269,19 @@ function computeBlockDecos(state) {
     // 多行公式块
     if (/^\s{0,3}\$\$\s*$/.test(text)) {
       let j = i + 1;
-      while (j <= doc.lines && !/^\s{0,3}\$\$\s*$/.test(doc.line(j).text)) j++;
-      const endLine = Math.min(j, doc.lines);
+      while (j <= doc.lines && !/^\s{0,3}\$\$\s*$/.test(doc.line(j).text)) {
+        if (codeByLine.has(j)) {
+          j = doc.lines + 1;
+          break;
+        }
+        j++;
+      }
+      // 未闭合的 $$ 不折叠整篇文档尾部，按普通源码保留
+      if (j > doc.lines) {
+        i++;
+        continue;
+      }
+      const endLine = j;
       for (let n = i; n <= endLine; n++) sensitive.add(n);
       let anyActive = false;
       for (let k = i; k <= endLine; k++) {
@@ -351,32 +403,6 @@ function computeBlockDecos(state) {
       }
     }
     i++;
-  }
-  // <details><summary> 折叠块实时预览（超大文档只切视口窗口切片，不整篇 toString）
-  const sliceBase = large ? doc.line(scanStart).from : 0;
-  const sliceEnd = large ? doc.line(scanEnd).to : doc.length;
-  const docStr = large ? doc.sliceString(sliceBase, sliceEnd) : doc.toString();
-  if (docStr.includes('<details')) {
-    for (const blk of scanDetailsBlocks(docStr)) {
-      const absFrom = sliceBase + blk.from;
-      const absTo = sliceBase + blk.to;
-      if (absTo <= absFrom || absTo > doc.length) continue;
-      const startNo = doc.lineAt(absFrom).number;
-      const endNo = doc.lineAt(absTo).number;
-      let touched = false;
-      for (let ln = startNo; ln <= endNo; ln++) {
-        sensitive.add(ln);
-        if (active.has(ln)) touched = true;
-      }
-      if (!touched) {
-        out.push(
-          Decoration.replace({
-            block: true,
-            widget: new DetailsWidget(blk.summary, blk.body, blk.open, absFrom, absTo),
-          }).range(absFrom, absTo)
-        );
-      }
-    }
   }
   return Decoration.set(out, true);
 }

@@ -356,7 +356,11 @@ body.menu-open .menu-toggle {
 
 body.alt-mode .mb-mnemonic {
   text-decoration: underline;
-  color: var(--text);
+  color: inherit;
+}
+
+body.alt-mode .menu-side .mb-mnemonic {
+  color: #f3f5f8;
 }
 
 /* ---------------- 下拉菜单 ---------------- */

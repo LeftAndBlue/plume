@@ -90,6 +90,7 @@ pre.code {
   border: 1px solid var(--code-border, var(--border, #e5e7eb));
   border-radius: 8px;
   background: var(--code-bg, #f6f8fa);
+  overflow-x: auto;
 }
 pre.code code {
   padding: 0;
@@ -114,9 +115,11 @@ blockquote {
   border-radius: 6px;
   background: var(--accent-soft, rgba(37, 99, 235, 0.07));
 }
+.callout-note { border-left-color: #2563eb; background: rgba(37, 99, 235, 0.08) }
+.callout-tip { border-left-color: #1a9b5c; background: rgba(26, 155, 92, 0.08) }
+.callout-important { border-left-color: #8b5cf6; background: rgba(139, 92, 246, 0.08) }
 .callout-warning { border-left-color: #d99a00; background: rgba(217, 154, 0, 0.08) }
-.callout-error, .callout-danger { border-left-color: #d44; background: rgba(221, 68, 68, 0.07) }
-.callout-tip, .callout-note { border-left-color: #1a9b5c; background: rgba(26, 155, 92, 0.08) }
+.callout-caution, .callout-error, .callout-danger { border-left-color: #d44; background: rgba(221, 68, 68, 0.07) }
 .callout-title { font-weight: 650; margin-bottom: 0.22em }
 .callout-body > :first-child { margin-top: 0 }
 .callout-body > :last-child { margin-bottom: 0 }

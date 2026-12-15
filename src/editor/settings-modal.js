@@ -55,6 +55,7 @@ Copyright (c) 2026 LeftAndBlue. All rights reserved.
 
 /** 打开设置面板：content 可以是 HTML 字符串，也可以是 (body, close) 回调（用于需要绑事件的询问面板）。 */
 let sheetOnClose = null;
+let sheetClosable = true;
 let lastFocusedEl = null;
 let sheetKeyHandler = null;
 
@@ -65,7 +66,7 @@ function bindSheetKeys(panel) {
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      closeSettings();
+      if (sheetClosable) closeSettings();
       return;
     }
     if (e.key === "Tab") {
@@ -93,17 +94,36 @@ function openSheet(title, content, options) {
   const body = document.getElementById("settings-body");
   const heading = document.getElementById("settings-title");
   if (!panel || !body) return;
+  // 若当前已有未关闭的询问弹窗被新弹窗覆盖，先结算旧 onClose，避免 Promise 永挂死锁。
+  const prevHook = sheetOnClose;
+  sheetOnClose = null;
+  if (prevHook) prevHook();
   if (panel.hidden) {
     lastFocusedEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }
   if (heading) heading.textContent = title;
-  panel.querySelector('.settings-card')?.classList.toggle("is-wide", !!options?.wide);
+  const card = panel.querySelector(".settings-card");
+  card?.classList.toggle("is-wide", !!options?.wide);
+  sheetClosable = options?.closable !== false;
+  const closeBtn = panel.querySelector(".settings-close");
+  if (closeBtn) closeBtn.disabled = !sheetClosable;
   sheetOnClose = typeof options?.onClose === "function" ? options.onClose : null;
+  body.className = "";
   body.replaceChildren();
   if (typeof content === "function") content(body, closeSettings);
   else body.innerHTML = content ?? "";
   panel.hidden = false;
   bindSheetKeys(panel);
+  requestAnimationFrame(() => {
+    if (panel.hidden) return;
+    if (card && card.contains(document.activeElement)) return;
+    const target = body.querySelector('input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)');
+    if (target instanceof HTMLElement) target.focus();
+    else if (card instanceof HTMLElement) {
+      if (!card.hasAttribute("tabindex")) card.setAttribute("tabindex", "-1");
+      card.focus();
+    }
+  });
 }
 
 function showLicense() {
@@ -155,10 +175,10 @@ async function openSettings() {
         `<select id="locale-select">${LOCALES.map((l) => opt(l.id, l.label, i18n.locale)).join("")}</select>`,
       ) +
       `<p class="settings-group">${t("settings.appearance")}</p>` +
-      `<div class="appearance-presets" role="group" aria-label="排版预设">` +
-      `<button type="button" class="preset-chip" data-preset="note"><b>现代笔记</b><span>无衬线 · 16px · 760px</span></button>` +
-      `<button type="button" class="preset-chip" data-preset="book"><b>书籍精读</b><span>衬线 · 17px · 680px</span></button>` +
-      `<button type="button" class="preset-chip" data-preset="tech"><b>技术文档</b><span>宽版心 · 15px · 880px</span></button>` +
+      `<div class="appearance-presets" role="group" aria-label="${t("preset.aria")}">` +
+      `<button type="button" class="preset-chip" data-preset="note"><b>${t("preset.note")}</b><span>${t("preset.noteSub")}</span></button>` +
+      `<button type="button" class="preset-chip" data-preset="book"><b>${t("preset.book")}</b><span>${t("preset.bookSub")}</span></button>` +
+      `<button type="button" class="preset-chip" data-preset="tech"><b>${t("preset.tech")}</b><span>${t("preset.techSub")}</span></button>` +
       `</div>` +
       field(t("settings.theme"), `<select data-k="theme">${THEMES.map((th) => opt(th.id, th.label, prefs.theme)).join("")}</select>`) +
       field(
@@ -229,21 +249,28 @@ async function openSettings() {
     if (key === "fontSize" || key === "blockPx" || key === "codePx" || key === "contentPx") {
       const n = Number(el.value);
       const patch = { [key]: n };
-      if (key === "contentPx") patch.pageWidth = "custom";
+      if (key === "contentPx") {
+        patch.pageWidth = "custom";
+        const fullChk = body.querySelector('[data-k="pageFull"]');
+        if (fullChk instanceof HTMLInputElement) fullChk.checked = false;
+      }
       updateAppearance(patch);
     } else if (key === "lineHeight" || key === "paraEm") {
       updateAppearance({ [key]: Number(el.value) });
     } else if (key === "density") {
       applyAppearanceCommand("density:" + el.value);
     } else if (key === "fontFamily") {
-      updateAppearance({ fontFamily: el.value, fontStyle: el.value ? "custom" : getAppearance().fontStyle });
+      const nextStyle = el.value ? "custom" : getAppearance().fontStyle;
+      updateAppearance({ fontFamily: el.value, fontStyle: nextStyle });
+      const styleSel = body.querySelector('[data-k="fontStyle"]');
+      if (styleSel instanceof HTMLSelectElement) styleSel.value = nextStyle;
     } else updateAppearance({ [key]: el.type === "number" ? Number(el.value) : el.value });
     const out = body.querySelector(`[data-for="${key}"]`);
     if (out) out.textContent = el.value + (el.dataset.suffix || "");
   };
   body.querySelectorAll("[data-k]").forEach((el) => {
-    el.addEventListener("input", () => write(el));
-    el.addEventListener("change", () => write(el));
+    const evt = el.tagName === "SELECT" || el.type === "checkbox" ? "change" : "input";
+    el.addEventListener(evt, () => write(el));
   });
   document.getElementById("settings-clear-recent")?.addEventListener("click", () => {
     localStorage.removeItem(RECENT_KEY);
@@ -438,10 +465,14 @@ async function fillSpellList() {
   }
 }
 
-function closeSettings() {
+function closeSettings({ force = false } = {}) {
+  if (!force && !sheetClosable) return;
   const panel = document.getElementById("settings");
   const hook = sheetOnClose;
   sheetOnClose = null;
+  sheetClosable = true;
+  const closeBtn = panel?.querySelector(".settings-close");
+  if (closeBtn) closeBtn.disabled = false;
   if (sheetKeyHandler) {
     document.removeEventListener("keydown", sheetKeyHandler, true);
     sheetKeyHandler = null;

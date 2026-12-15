@@ -19,7 +19,7 @@ use webview2_com::{
 };
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::HGLOBAL;
-use windows::Win32::System::Com::IStream;
+use windows::Win32::System::Com::{IStream, STREAM_SEEK_SET};
 use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE,
@@ -111,11 +111,20 @@ fn build_export_window(app: &AppHandle, html: &str) -> Result<(WebviewWindow, St
         .insert(key.clone(), html.to_string());
     let url = format!("http://export.localhost/{key}");
     let label = format!("export-{}", key);
-    let window = tauri::WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url.parse()?))
+    let window = match tauri::WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url.parse()?))
         .title("Plume 导出")
         .inner_size(900.0, 1200.0)
         .visible(false)
-        .build()?;
+        .build()
+    {
+        Ok(w) => w,
+        Err(e) => {
+            if let Ok(mut map) = pages().lock() {
+                map.remove(&key);
+            }
+            return Err(Box::new(e));
+        }
+    };
     Ok((window, key))
 }
 
@@ -239,9 +248,9 @@ pub fn capture_png(app: &AppHandle, html: &str, out: &Path) -> Result<(), AnyErr
         .and_then(|s| s.trim().parse::<f64>().ok())
         .unwrap_or(1200.0)
         .clamp(600.0, 14000.0);
-    guard.window.set_size(tauri::Size::Physical(tauri::PhysicalSize {
-        width: 900,
-        height: height as u32,
+    guard.window.set_size(tauri::Size::Logical(tauri::LogicalSize {
+        width: 900.0,
+        height,
     }))?;
     wait(300);
 
@@ -274,6 +283,8 @@ pub fn capture_png(app: &AppHandle, html: &str, out: &Path) -> Result<(), AnyErr
     let mut data = Vec::new();
     let mut buf = [0u8; 16384];
     unsafe {
+        // 确保流指针位于起始位置再读取（不同版本 WebView2 写完后指针位置不保证在 0）
+        let _ = stream.Seek(0, STREAM_SEEK_SET, None);
         loop {
             let mut read = 0u32;
             let hr = stream.Read(

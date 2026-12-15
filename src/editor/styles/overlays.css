@@ -371,14 +371,14 @@ body > div[id^="dmermaid"] {
   padding: 2px 7px;
   border-radius: 4px;
   font-size: 11px;
-  font-family: var(--mono, monospace);
+  font-family: var(--font-mono, monospace);
   background: rgba(15, 23, 42, 0.82);
   color: #fff;
   pointer-events: none;
   z-index: 5;
 }
 .settings-preview {
-  font-family: var(--mono, monospace);
+  font-family: var(--font-mono, monospace);
   color: var(--accent, #2563eb);
 }
 
@@ -394,7 +394,7 @@ body > div[id^="dmermaid"] {
   width: 14px;
   text-align: center;
   font-size: 11px;
-  color: var(--muted, #888);
+  color: var(--text-muted, #888);
   cursor: pointer;
   opacity: 0;
   transition: opacity 0.14s ease, color 0.14s ease;
@@ -415,8 +415,8 @@ body > div[id^="dmermaid"] {
   border-radius: 999px;
   font-size: 11px;
   font-weight: 500;
-  color: var(--muted, #666);
-  background: var(--hover, rgba(128, 128, 128, 0.12));
+  color: var(--text-muted, #666);
+  background: var(--hover-bg, rgba(128, 128, 128, 0.12));
   cursor: pointer;
   vertical-align: middle;
 }
@@ -433,7 +433,7 @@ body > div[id^="dmermaid"] {
   padding: 8px 12px;
   border: 1px solid var(--border, rgba(128, 128, 128, 0.25));
   border-radius: 6px;
-  background: var(--surface, rgba(128, 128, 128, 0.04));
+  background: var(--bg-soft, rgba(128, 128, 128, 0.04));
 }
 .cm-html-summary {
   display: flex;
@@ -454,7 +454,7 @@ body > div[id^="dmermaid"] {
   border: 1px solid var(--border, rgba(128, 128, 128, 0.25));
   border-radius: 4px;
   background: transparent;
-  color: var(--muted, #888);
+  color: var(--text-muted, #888);
   font-size: 11px;
   cursor: pointer;
   opacity: 0;
@@ -472,7 +472,7 @@ body > div[id^="dmermaid"] {
   white-space: pre-wrap;
 }
 .cm-html-details-empty {
-  color: var(--muted, #888);
+  color: var(--text-muted, #888);
   font-style: italic;
 }
 
@@ -486,7 +486,7 @@ body > div[id^="dmermaid"] {
 .outline-filter-icon {
   position: absolute;
   left: 8px;
-  color: var(--muted, #888);
+  color: var(--text-muted, #888);
   pointer-events: none;
 }
 .outline-filter-input {
@@ -513,7 +513,7 @@ body > div[id^="dmermaid"] {
   height: 18px;
   border: 0;
   background: transparent;
-  color: var(--muted, #888);
+  color: var(--text-muted, #888);
   cursor: pointer;
 }
 
@@ -545,7 +545,7 @@ body > div[id^="dmermaid"] {
   padding: 0 8px;
   border: 1px solid var(--border, rgba(128, 128, 128, 0.25));
   border-radius: 5px;
-  background: var(--surface, transparent);
+  background: var(--bg-soft, transparent);
   color: inherit;
   font-size: 11px;
   cursor: pointer;
@@ -580,7 +580,7 @@ body > div[id^="dmermaid"] {
 .ft-hit-snippet {
   padding-left: 20px;
   font-size: 11px;
-  color: var(--muted, #888);
+  color: var(--text-muted, #888);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -639,7 +639,7 @@ body > div[id^="dmermaid"] {
   display: flex;
   justify-content: space-between;
   font-size: 11px;
-  color: var(--muted, #888);
+  color: var(--text-muted, #888);
   margin-bottom: 5px;
 }
 .stats-goal-track {
@@ -668,7 +668,7 @@ body > div[id^="dmermaid"] {
   padding: 8px 10px;
   border: 1px solid var(--border, rgba(128, 128, 128, 0.24));
   border-radius: 6px;
-  background: var(--surface, rgba(128, 128, 128, 0.04));
+  background: var(--bg-soft, rgba(128, 128, 128, 0.04));
 }
 .draft-head {
   display: flex;
@@ -679,13 +679,13 @@ body > div[id^="dmermaid"] {
 }
 .draft-meta {
   font-size: 11px;
-  color: var(--muted, #888);
+  color: var(--text-muted, #888);
   white-space: nowrap;
 }
 .draft-path {
   margin-top: 2px;
   font-size: 11px;
-  color: var(--muted, #888);
+  color: var(--text-muted, #888);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

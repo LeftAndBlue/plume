@@ -10,6 +10,7 @@ export { filterPaletteCommands };
 
 export function createQuickOpen({
   state,
+  getRootDir = null,
   openSheet,
   flash,
   settleCurrentDocument,
@@ -43,7 +44,7 @@ export function createQuickOpen({
   }
 
   return function quickOpen({ initialValue = "" } = {}) {
-    const root = state.dir;
+    const root = (typeof getRootDir === "function" ? getRootDir() : null) || state.dir;
     const hasFileSearch = !!(window.studio && root);
     const fallbackFiles = buildFallbackFiles();
     const startValue = initialValue || (hasFileSearch || fallbackFiles.length ? "" : "> ");

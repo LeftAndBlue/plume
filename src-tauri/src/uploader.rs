@@ -70,10 +70,15 @@ struct PicgoResp {
 /// 读本地图片 → data URL → POST {server}/upload（PicGo 约定的 JSON 格式），返回远程 URL。
 pub async fn upload_picgo(abs_path: &str, server: Option<&str>) -> Result<String, AnyErr> {
     let src = Path::new(abs_path);
-    if !src.is_file() {
-        return Err("图片文件不存在".into());
-    }
-    let buf = std::fs::read(src)?;
+    let src_owned = src.to_path_buf();
+    let buf = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, AnyErr> {
+        if !src_owned.is_file() {
+            return Err("图片文件不存在".into());
+        }
+        Ok(std::fs::read(&src_owned)?)
+    })
+    .await
+    .map_err(|e| -> AnyErr { e.to_string().into() })??;
     if buf.is_empty() || buf.len() > MAX_UPLOAD {
         return Err("图片为空或超过 20MiB 上限".into());
     }
@@ -133,7 +138,7 @@ pub async fn ping_easyimage(base: &str) -> bool {
     };
     matches!(
         client.get(b).timeout(Duration::from_secs(5)).send().await,
-        Ok(resp) if resp.status().is_success()
+        Ok(resp) if resp.status().is_success() || resp.status().is_redirection() || resp.status().as_u16() == 401 || resp.status().as_u16() == 403
     )
 }
 
@@ -154,10 +159,15 @@ pub async fn upload_easyimage(abs_path: &str, base: &str, token: &str) -> Result
     }
 
     let src = Path::new(abs_path);
-    if !src.is_file() {
-        return Err("图片文件不存在".into());
-    }
-    let buf = std::fs::read(src)?;
+    let src_owned = src.to_path_buf();
+    let buf = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, AnyErr> {
+        if !src_owned.is_file() {
+            return Err("图片文件不存在".into());
+        }
+        Ok(std::fs::read(&src_owned)?)
+    })
+    .await
+    .map_err(|e| -> AnyErr { e.to_string().into() })??;
     if buf.is_empty() || buf.len() > MAX_UPLOAD {
         return Err("图片为空或超过 20MiB 上限".into());
     }
@@ -189,8 +199,8 @@ pub async fn upload_easyimage(abs_path: &str, base: &str, token: &str) -> Result
         let resp = match attempt {
             Ok(r) => r,
             Err(e) => {
-                last_err = Box::new(e);
-                continue;
+                // 网络错误/超时直接返回，不再重复尝试备用端点导致双倍等待
+                return Err(Box::new(e));
             }
         };
         // 404 才换备用端点；其它状态码继续解析 JSON 拿服务端的报错文案

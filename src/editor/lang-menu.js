@@ -10,6 +10,7 @@
  * 挂到别处会带进来一堆用不上的行为。
  */
 import { canonicalLanguage as canonical } from './code-languages.js';
+import { t } from '../i18n.js';
 
 /** 语言表：value 会原样写进围栏行，必须能匹配 code-languages.js 中的名称或别名 */
 const LANGS = [
@@ -119,8 +120,8 @@ export function openLangMenu(anchor, current, onPick) {
   sep.className = 'lang-sep';
   foot.appendChild(sep);
   // 纯文本 = 去掉语言标记，不再高亮；手动输入 = 弹层内输入，围栏保持隐藏
-  addRow(foot, '', '纯文本', 'plain');
-  addRow(foot, '', '手动输入…', 'manual');
+  addRow(foot, '', t('lang.plain'), 'plain');
+  addRow(foot, '', t('lang.manual'), 'manual');
 
   let active = rows.findIndex((r) => r.classList.contains('is-current'));
   const paint = (i) => {
@@ -150,18 +151,18 @@ export function openLangMenu(anchor, current, onPick) {
 
     const label = document.createElement('label');
     label.className = 'lang-manual-label';
-    label.textContent = '语言名称或别名';
+    label.textContent = t('lang.manualLabel');
 
     manualInput = document.createElement('input');
     manualInput.className = 'lang-manual-input';
     manualInput.value = current || '';
-    manualInput.placeholder = '例如：csharp、mermaid';
+    manualInput.placeholder = t('lang.manualPh');
     manualInput.spellcheck = false;
-    manualInput.setAttribute('aria-label', '语言名称或别名');
+    manualInput.setAttribute('aria-label', t('lang.manualLabel'));
 
     const hint = document.createElement('div');
     hint.className = 'lang-manual-hint';
-    hint.textContent = 'Enter 确认 · Esc 取消';
+    hint.textContent = t('lang.manualHint');
     pop.append(label, manualInput, hint);
 
     // 定位仍在原标签旁边，但输入框比菜单窄，重新夹一下右边界。
@@ -204,7 +205,7 @@ export function openLangMenu(anchor, current, onPick) {
     if (pop && !pop.contains(e.target)) close();
   }
   function onKey(e) {
-    if (!pop) return;
+    if (!pop || e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();

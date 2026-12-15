@@ -7,8 +7,10 @@ import { markdownToDocx } from "./docx-export.js";
 import { markdownToEpub, markdownToLatex, markdownToRtf } from "./text-export.js";
 import { currentThemeId, getAppearance } from "./theme.js";
 
-export function createExportCommands({ state, view, flash, browserDownload }) {
-  const docText = () => view.state.doc.toString();
+export function createExportCommands({ state, view, getActiveDoc, flash, browserDownload }) {
+  const active = () => (typeof getActiveDoc === "function" ? getActiveDoc() : { state, view });
+  const docText = () => active().view.state.doc.toString();
+  const docState = () => active().state;
 
   /**
    * 导出的配色与版式取自当前设置：
@@ -25,8 +27,9 @@ export function createExportCommands({ state, view, flash, browserDownload }) {
   }
 
   function exportBaseName() {
-    return state.path
-      ? state.path.split(/[\\/]/).pop().replace(/\.md$/i, "")
+    const st = docState();
+    return st.path
+      ? st.path.split(/[\\/]/).pop().replace(/\.md$/i, "")
       : "未命名";
   }
 
@@ -58,7 +61,7 @@ export function createExportCommands({ state, view, flash, browserDownload }) {
     const html = await exportHtmlReady(docText(), exportOptions("screen", { title: name }));
     if (window.studio) {
       try {
-        const p = await window.studio.exportHtml(html, name, state.dir);
+        const p = await window.studio.exportHtml(html, name, docState().dir);
         if (p) flash("已导出 " + p.split(/[\\/]/).pop());
       } catch (err) {
         if (!isCancelled(err)) throw err;
@@ -73,7 +76,7 @@ export function createExportCommands({ state, view, flash, browserDownload }) {
     const html = await exportHtmlReady(docText(), { title: name, bare: true });
     if (window.studio) {
       try {
-        const p = await window.studio.exportHtml(html, name, state.dir);
+        const p = await window.studio.exportHtml(html, name, docState().dir);
         if (p) flash("已导出 " + p.split(/[\\/]/).pop());
       } catch (err) {
         if (!isCancelled(err)) throw err;
@@ -136,7 +139,7 @@ export function createExportCommands({ state, view, flash, browserDownload }) {
       exportOptions("screen", { title: name, readyScript: true }),
     );
     try {
-      const p = await window.studio.exportPng(html, name, state.dir);
+      const p = await window.studio.exportPng(html, name, docState().dir);
       if (p) flash("已导出 " + p.split(/[\\/]/).pop());
     } catch (err) {
       if (!isCancelled(err)) flash("导出图片失败：" + (err && err.message ? err.message : err));
@@ -155,7 +158,7 @@ export function createExportCommands({ state, view, flash, browserDownload }) {
       exportOptions("print", { title: name, readyScript: true }),
     );
     try {
-      const p = await window.studio.exportPdf(html, name, state.dir);
+      const p = await window.studio.exportPdf(html, name, docState().dir);
       if (p) flash("已导出 " + p.split(/[\\/]/).pop());
     } catch (err) {
       if (!isCancelled(err)) flash("导出 PDF 失败：" + (err && err.message ? err.message : err));

@@ -46,7 +46,7 @@ onMounted(() => {
           id="split-divider"
           role="separator"
           aria-orientation="vertical"
-          :title="t('tabs.swapSplit')"
+          title="拖动调整分栏比例，双击重置为 50/50"
         ></div>
         <section
           v-if="shell.splitPath"

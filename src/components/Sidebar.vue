@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch } from 'vue';
+import { ref, watch, onBeforeUnmount } from 'vue';
 import { FilePlus2, FolderPlus, ReplaceAll } from 'lucide-vue-next';
 import { useShellStore } from '../stores/shell.js';
 import { t } from '../i18n.js';
@@ -58,6 +58,23 @@ watch([query, matchCase, wholeWord, regexMode], () => {
   timer = setTimeout(runSearch, 220);
 });
 
+watch(
+  () => shell.dir,
+  () => {
+    clearTimeout(timer);
+    seq++;
+    hits.value = [];
+    truncated.value = false;
+    searchError.value = '';
+    replaceMsg.value = '';
+    if (query.value.trim()) timer = setTimeout(runSearch, 120);
+  },
+);
+
+onBeforeUnmount(() => {
+  clearTimeout(timer);
+});
+
 async function runReplaceAll() {
   const q = query.value.trim();
   if (!q || !shell.dir || !window.studio?.replaceInFiles || replacing.value) return;
@@ -70,6 +87,8 @@ async function runReplaceAll() {
   });
   const ok = window.studio?.confirm ? await window.studio.confirm(prompt) : window.confirm(prompt);
   if (!ok) return;
+  // 批量写盘前先结算当前及分栏未保存修改，避免后续保存静默覆盖批量替换结果
+  if (shell.runtime?.settleAllDocuments && !(await shell.runtime.settleAllDocuments())) return;
 
   replacing.value = true;
   replaceMsg.value = '';
@@ -96,6 +115,7 @@ async function runReplaceAll() {
 
 const createEntry = (directory) => {
   if (shell.dir) shell.runtime?.fileOps.create(shell.dir, directory);
+  else shell.runtime?.flash?.('请先打开文件夹，再新建文件或目录');
 };
 </script>
 

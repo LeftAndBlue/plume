@@ -29,6 +29,25 @@ pub fn fonts_dir(app: &AppHandle) -> Option<PathBuf> {
     dev.is_dir().then_some(dev)
 }
 
+const MAX_EMBED_IMAGE: u64 = 20 * 1024 * 1024;
+const EMBED_IMAGE_EXTS: [&str; 9] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif"];
+
+fn is_embeddable_image(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    EMBED_IMAGE_EXTS.contains(&ext.as_str())
+}
+
+fn unescape_html_attr(s: &str) -> String {
+    s.replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+}
+
 fn mime_of(path: &Path) -> &'static str {
     match path
         .extension()
@@ -39,16 +58,37 @@ fn mime_of(path: &Path) -> &'static str {
         Some("gif") => "image/gif",
         Some("webp") => "image/webp",
         Some("svg") => "image/svg+xml",
+        Some("bmp") => "image/bmp",
+        Some("ico") => "image/x-icon",
+        Some("avif") => "image/avif",
         _ => "image/png",
     }
 }
 
 fn normalize_file_ref(raw: &str) -> Option<PathBuf> {
-    let clean = raw.split(['?', '#']).next().unwrap_or("");
+    let unescaped = unescape_html_attr(raw);
+    let clean = unescaped.split(['?', '#']).next().unwrap_or("");
     if clean.is_empty() {
         return None;
     }
     let lower = clean.to_ascii_lowercase();
+    for prefix in ["http://asset.localhost/", "https://asset.localhost/", "asset://localhost/"] {
+        if lower.starts_with(prefix) {
+            let rest = &clean[prefix.len()..];
+            let mut decoded = percent_decode(rest).replace('/', "\\");
+            if decoded.starts_with('\\') && decoded.as_bytes().get(2) == Some(&b':') {
+                decoded.remove(0);
+            }
+            return Some(PathBuf::from(decoded));
+        }
+    }
+    if lower.starts_with("file://") {
+        let mut p = percent_decode(&clean[7..]).replace('/', "\\");
+        if p.len() > 2 && p.starts_with('\\') && p.as_bytes().get(2) == Some(&b':') {
+            p.remove(0);
+        }
+        return Some(PathBuf::from(p));
+    }
     if lower.starts_with("data:") || lower.starts_with("http:") || lower.starts_with("https:") {
         return None;
     }
@@ -96,35 +136,38 @@ fn img_src_regex() -> &'static regex::Regex {
 pub fn materialize_html(html: &str, doc_dir: Option<&str>, fonts: Option<&Path>) -> String {
     let mut out = html.to_string();
 
-    // KaTeX 字体：fonts/X.woff2 / ./fonts/... / dist/fonts/... → data URI
-    // 注意：Rust regex 不支持反向引用（\1），引号只做可选匹配，不配对校验。
-    if let Some(font_dir) = fonts {
-        out = font_url_regex()
-            .replace_all(&out, |caps: &regex::Captures| {
-                let name = caps
-                    .get(1)
-                    .map(|m| m.as_str().to_string())
-                    .unwrap_or_default();
-                let rel = Path::new(&name);
-                if name.is_empty()
-                    || rel.is_absolute()
-                    || rel.components().any(|c| !matches!(c, Component::Normal(_)))
-                {
-                    return caps[0].to_string();
-                }
-                let file = font_dir.join(rel);
-                match fs::read(&file) {
-                    Ok(bytes) => format!(
-                        "url(data:font/woff2;base64,{})",
-                        base64::engine::general_purpose::STANDARD.encode(bytes)
-                    ),
-                    Err(_) => caps[0].to_string(),
-                }
-            })
-            .into_owned();
+    // KaTeX 字体：仅当文档确实包含 KaTeX 渲染结果（或测试纯 CSS 片段）时才内嵌，
+    // 避免纯文本文档被塞入 ~500KB+ 无用字体。
+    let needs_katex_fonts = !out.contains("<html") || out.contains("class=\"katex\"") || out.contains("katex-display");
+    if needs_katex_fonts {
+        if let Some(font_dir) = fonts {
+            out = font_url_regex()
+                .replace_all(&out, |caps: &regex::Captures| {
+                    let name = caps
+                        .get(1)
+                        .map(|m| m.as_str().to_string())
+                        .unwrap_or_default();
+                    let rel = Path::new(&name);
+                    if name.is_empty()
+                        || rel.is_absolute()
+                        || rel.components().any(|c| !matches!(c, Component::Normal(_)))
+                    {
+                        return caps[0].to_string();
+                    }
+                    let file = font_dir.join(rel);
+                    match fs::read(&file) {
+                        Ok(bytes) => format!(
+                            "url(data:font/woff2;base64,{})",
+                            base64::engine::general_purpose::STANDARD.encode(bytes)
+                        ),
+                        Err(_) => caps[0].to_string(),
+                    }
+                })
+                .into_owned();
+        }
     }
 
-    // 图片 src：本地文件内嵌；绝对路径直接读，相对路径按文档目录解析。
+    // 图片 src：仅允许内嵌常见图片扩展名且 <=20MiB 的本地文件，防止读取任意敏感文件。
     out = img_src_regex()
         .replace_all(&out, |caps: &regex::Captures| {
             let whole = caps[0].to_string();
@@ -135,7 +178,19 @@ pub fn materialize_html(html: &str, doc_dir: Option<&str>, fonts: Option<&Path>)
             };
             if !file.is_absolute() {
                 let Some(dir) = doc_dir else { return whole };
+                if file.components().any(|c| matches!(c, Component::ParentDir)) {
+                    return whole;
+                }
                 file = PathBuf::from(dir).join(file);
+            }
+            if !is_embeddable_image(&file) {
+                return whole;
+            }
+            let Ok(meta) = fs::metadata(&file) else {
+                return whole;
+            };
+            if !meta.is_file() || meta.len() > MAX_EMBED_IMAGE {
+                return whole;
             }
             match fs::read(&file) {
                 Ok(bytes) => format!(
@@ -185,17 +240,28 @@ pub async fn export_html_file(
         return Err("已取消".into());
     };
     let fonts = fonts_dir(app);
-    let out = materialize_html(html, doc_dir, fonts.as_deref());
-    fs::write(&path, out)?;
-    Ok(pstr(&path))
+    let html_owned = html.to_string();
+    let doc_dir_owned = doc_dir.map(|d| d.to_string());
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, AnyErr> {
+        let out = materialize_html(&html_owned, doc_dir_owned.as_deref(), fonts.as_deref());
+        fs::write(&path, out)?;
+        Ok(pstr(&path))
+    })
+    .await
+    .map_err(|e| -> AnyErr { e.to_string().into() })?
 }
 
 pub async fn export_docx_file(app: &AppHandle, bytes: &[u8], s: &str) -> Result<String, AnyErr> {
     let Some(path) = save_dialog(app, "导出为 Word", "Word 文档", "docx", s).await else {
         return Err("已取消".into());
     };
-    fs::write(&path, bytes)?;
-    Ok(pstr(&path))
+    let data = bytes.to_vec();
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, AnyErr> {
+        fs::write(&path, data)?;
+        Ok(pstr(&path))
+    })
+    .await
+    .map_err(|e| -> AnyErr { e.to_string().into() })?
 }
 
 #[derive(serde::Deserialize)]
@@ -216,14 +282,18 @@ pub async fn export_generic_file(app: &AppHandle, payload: ExportFilePayload) ->
     let Some(path) = save_dialog(app, "导出", &payload.kind, ext, &payload.s).await else {
         return Err("已取消".into());
     };
-    if let Some(bytes) = payload.bytes {
-        fs::write(&path, bytes)?;
-    } else {
-        let fonts = fonts_dir(app);
-        let html = payload.html.unwrap_or_default();
-        fs::write(&path, materialize_html(&html, payload.doc_dir.as_deref(), fonts.as_deref()))?;
-    }
-    Ok(pstr(&path))
+    let fonts = fonts_dir(app);
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, AnyErr> {
+        if let Some(bytes) = payload.bytes {
+            fs::write(&path, bytes)?;
+        } else {
+            let html = payload.html.unwrap_or_default();
+            fs::write(&path, materialize_html(&html, payload.doc_dir.as_deref(), fonts.as_deref()))?;
+        }
+        Ok(pstr(&path))
+    })
+    .await
+    .map_err(|e| -> AnyErr { e.to_string().into() })?
 }
 
 #[cfg(test)]
@@ -248,6 +318,20 @@ mod tests {
         assert_eq!(out.matches("data:font/woff2;base64,").count(), 4);
         assert!(out.contains("fonts/../secret.woff2"));
         assert!(!out.contains("fonts/KaTeX_Test"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn materialize_html_blocks_non_image_and_parent_traversal() {
+        let dir = std::env::temp_dir().join(format!("plume-export-sec-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("secret.txt"), b"top-secret").unwrap();
+        fs::write(dir.join("a&b.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        let html = r#"<html><body><img src="secret.txt"><img src="../secret.png"><img src="a&amp;b.png"></body></html>"#;
+        let out = materialize_html(html, Some(&pstr(&dir)), None);
+        assert!(out.contains(r#"src="secret.txt""#), "非图片扩展名不应被内联");
+        assert!(out.contains(r#"src="../secret.png""#), "含 .. 相对路径不应被内联");
+        assert!(out.contains("data:image/png;base64,"), "含 &amp; 的合法本地图片应被正常内联");
         let _ = fs::remove_dir_all(&dir);
     }
 }

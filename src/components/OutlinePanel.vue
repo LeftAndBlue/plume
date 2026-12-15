@@ -25,6 +25,13 @@ const visibleEntries = computed(() => {
     });
 });
 
+watch(
+  () => shell.path,
+  () => {
+    filterQuery.value = '';
+  },
+);
+
 // 高亮项滚出侧栏可视区时带回来；只动自己那一栏的 scrollTop（不 scrollIntoView 整个窗口）。
 watch(
   () => shell.outlineCurrent,

@@ -293,7 +293,10 @@ function maybeUploadAfterAttach(saved, inserted) {
 /** 右键菜单：上传指定图片到图床。基于源码位置精确替换，避免全文重写的竞态。 */
 async function uploadImageFromMenu(el) {
   const info = imageSourceRange(el);
-  if (!info || !state.path || !window.studio?.uploadImageEasyimage) return flash("请先保存文档，再上传本地图片");
+  if (!info || !state.path || !(window.studio?.uploadImage || window.studio?.uploadImageEasyimage)) {
+    return flash("请先保存文档，再上传本地图片");
+  }
+  const targetPath = state.path;
   const abs = localRefToAbs(info.src);
   if (!abs) return flash("远程或内嵌图片无需上传");
   let url;
@@ -302,16 +305,28 @@ async function uploadImageFromMenu(el) {
   } catch (err) {
     return showUploadError(err?.message || String(err), { file: info.src });
   }
+  if (state.path !== targetPath) return;
+  const curDoc = view.state.doc;
+  let from = info.from;
+  let to = info.to;
+  if (to > curDoc.length || curDoc.sliceString(from, to) !== info.raw) {
+    const idx = curDoc.toString().indexOf(info.raw);
+    if (idx < 0) return flash("图片源码位置已变化，请重试");
+    from = idx;
+    to = idx + info.raw.length;
+  }
   const at = info.raw.indexOf(info.src);
   if (at < 0) return flash("图片源码位置已变化，请重试");
   const raw = info.raw.slice(0, at) + imageDest(url) + info.raw.slice(at + info.src.length);
-  view.dispatch({ changes: { from: info.from, to: info.to, insert: raw } });
+  view.dispatch({ changes: { from, to, insert: raw } });
   flash("图片已上传图床：" + url);
 }
 
 /** 命令：把本文所有本地图片批量上传到图床，成功一张改写一张。 */
 async function uploadDocumentImages() {
-  if (!state.path || !window.studio?.uploadImageEasyimage) return flash("请先保存文档并配置图床，再批量上传");
+  if (!state.path || !(window.studio?.uploadImage || window.studio?.uploadImageEasyimage)) {
+    return flash("请先保存文档并配置图床，再批量上传");
+  }
   const re = /(!\[[^\]\n]*\]\()([^)\n]+)(\))/g;
   const seen = new Set();
   let m;

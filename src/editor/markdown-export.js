@@ -76,7 +76,7 @@ export async function exportHtmlReady(markdown, options = {}) {
   for (const block of blocks) {
     try {
       const svg = await render(unesc(block[1]));
-      html = html.replace(block[0], `<div class="mermaid-export">${svg}</div>`);
+      html = html.replace(block[0], () => `<div class="mermaid-export">${svg}</div>`);
     } catch (err) {
       console.warn('[export:mermaid]', err);
       // 绘图失败时保留原始代码块，不静默丢掉用户的图表源码。

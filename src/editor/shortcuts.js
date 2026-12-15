@@ -10,6 +10,8 @@
  * 三者同源，改一处就全对。
  */
 
+import { t } from '../i18n.js';
+
 /** 交给 Chromium 自己处理的组合：内容区里复制/剪切/粘贴走原生行为，CM 不绑定 */
 export const NATIVE_KEYS = new Set(['ctrl+c', 'ctrl+x', 'ctrl+v']);
 
@@ -101,7 +103,7 @@ const SHORTCUTS = [
 
 /** 不是命令、但值得写进帮助的按键 */
 const KEY_NOTES = [
-  'Alt 或 F10 聚焦菜单栏；Alt+F/E/P/O/V/T/H 直接展开对应菜单',
+  'F10 聚焦菜单栏；Alt+F/V/I/T/H 直接展开对应菜单（按住 Alt 显示助记键下划线）',
   'Ctrl+Shift+E / Ctrl+Shift+1 再按一次即收起侧栏；Windows 下重做也可用 Ctrl+Y',
   '非标题行上按 Ctrl+0 也可重置正文字号；选中文字后粘贴链接会自动变成 [文字](链接)',
   '在行内配对符号（**、`、$、()、[]）内按 Tab 可跳出闭合符；代码块内 Ctrl+A 先选当前块，再按全选整篇',
@@ -148,14 +150,26 @@ export function normAccel(text) {
   return [...MODS.filter((m) => mods.has(m)), key].join('+');
 }
 
+const GROUP_KEYS = {
+  文件: 'sc.group.file',
+  编辑: 'sc.group.edit',
+  段落: 'sc.group.paragraph',
+  格式: 'sc.group.format',
+  视图: 'sc.group.view',
+  鼠标与快捷输入: 'sc.group.mouse',
+};
+
 /** 帮助面板用的结构化数据：分组 + 条目 + 补充说明，和菜单加速键同源 */
 export function shortcutGroups() {
-  return SHORTCUTS.map((g) => ({ group: g.group, items: g.items.map((i) => ({ ...i })) }));
+  return SHORTCUTS.map((g) => ({
+    group: GROUP_KEYS[g.group] ? t(GROUP_KEYS[g.group]) : g.group,
+    items: g.items.map((i) => ({ ...i })),
+  }));
 }
 
 /** 帮助面板底部的补充提示（同样来自唯一声明处） */
 export function shortcutNotes() {
-  return [...KEY_NOTES];
+  return [t('sc.note.1'), t('sc.note.2'), t('sc.note.3'), t('sc.note.4')];
 }
 
 /** 帮助里「快捷键一览」的正文（旧版原生对话框/detail 用，保留兼容） */

@@ -25,14 +25,26 @@ export class MermaidWidget extends WidgetType {
     this.theme = document.body.dataset.mode === 'dark' ? 'dark' : 'light';
   }
   eq(other) {
-    return other.code === this.code && other.from === this.from && other.theme === this.theme;
+    return other.code === this.code && other.theme === this.theme;
+  }
+  updateDOM(dom) {
+    dom.dataset.from = String(this.from);
+    return true;
   }
   toDOM(view) {
     const el = document.createElement('div');
     el.className = 'cm-mermaid';
+    el.dataset.from = String(this.from);
     el.textContent = '正在绘制图表…';
     const enterEdit = () => {
-      view.dispatch({ selection: { anchor: this.from }, scrollIntoView: true });
+      let anchor = Number(el.dataset.from ?? this.from);
+      try {
+        anchor = view.posAtDOM(el);
+      } catch {
+        /* fallback */
+      }
+      anchor = Math.max(0, Math.min(anchor, view.state.doc.length));
+      view.dispatch({ selection: { anchor }, scrollIntoView: true });
       view.focus();
     };
     const onFallbackMouseDown = (e) => {
@@ -188,9 +200,14 @@ export class FootnoteDefWidget extends WidgetType {
   eq(other) {
     return other.id === this.id && other.text === this.text;
   }
+  updateDOM(dom) {
+    dom.dataset.from = String(this.from);
+    return true;
+  }
   toDOM(view) {
     const el = document.createElement('div');
     el.className = 'cm-fn-def';
+    el.dataset.from = String(this.from);
     const mark = document.createElement('sup');
     mark.textContent = this.id;
     const body = document.createElement('span');
@@ -198,7 +215,14 @@ export class FootnoteDefWidget extends WidgetType {
     el.append(mark, body);
     el.addEventListener('mousedown', (e) => {
       e.preventDefault();
-      view.dispatch({ selection: { anchor: this.from }, scrollIntoView: true });
+      let anchor = Number(el.dataset.from ?? this.from);
+      try {
+        anchor = view.posAtDOM(el);
+      } catch {
+        /* fallback */
+      }
+      anchor = Math.max(0, Math.min(anchor, view.state.doc.length));
+      view.dispatch({ selection: { anchor }, scrollIntoView: true });
       view.focus();
     });
     return el;

@@ -133,7 +133,7 @@ export function createMenubar({ bar, pop, menus, run, backLabel = '返回' }) {
         back.textContent = '←';
         const label = document.createElement('span');
         label.className = 'menu-label';
-        label.textContent = backLabel;
+        label.textContent = typeof backLabel === 'function' ? backLabel() : backLabel;
         row.append(back, label);
         row.addEventListener('mousedown', (e) => {
           e.preventDefault();
@@ -298,7 +298,12 @@ export function createMenubar({ bar, pop, menus, run, backLabel = '返回' }) {
         return;
       }
 
-      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.length === 1) {
+      const settingsPanel = document.getElementById('settings');
+      const modalOpen =
+        (settingsPanel && !settingsPanel.hidden) ||
+        !!document.querySelector('.table-picker, .lang-pop, .mmd-lightbox');
+
+      if (!modalOpen && e.altKey && !e.ctrlKey && !e.metaKey && e.key.length === 1) {
         const upper = e.key.toUpperCase();
         const menu = menus.find((m) => m.mnemonic === upper);
         if (menu) {
@@ -311,8 +316,8 @@ export function createMenubar({ bar, pop, menus, run, backLabel = '返回' }) {
       }
 
       if (!openId) {
-        // 没开菜单时，F10 / Alt 单独按聚焦菜单栏（原生行为）
-        if (e.key === 'F10') {
+        // 没开菜单时，F10 聚焦菜单栏（有弹窗遮挡时不穿透拉起）
+        if (!modalOpen && e.key === 'F10') {
           e.preventDefault();
           openMenu(menus[0].id, { focusFirst: true });
         }
@@ -328,9 +333,17 @@ export function createMenubar({ bar, pop, menus, run, backLabel = '返回' }) {
         else close({ restoreFocus: true });
         return;
       }
-      // 自定义表单页：方向键 / 回车 / 空格等留给 select、checkbox 自己处理，
-      // 否则下拉框没法用键盘展开和选择。
-      if (typeof byId(openId)?.render === 'function') return;
+      // 自定义表单页：非表单控件上仍允许左右键切回相邻菜单
+      if (typeof byId(openId)?.render === 'function') {
+        const tag = document.activeElement?.tagName;
+        if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') return;
+        if (key === 'ArrowLeft' || key === 'ArrowRight') {
+          e.preventDefault();
+          e.stopPropagation();
+          switchMenu(key === 'ArrowLeft' ? -1 : 1);
+        }
+        return;
+      }
       if (key === 'ArrowLeft' || key === 'ArrowRight') {
         e.preventDefault();
         e.stopPropagation();

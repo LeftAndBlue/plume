@@ -265,6 +265,14 @@ export function createEditorSetup({
                 (async () => {
                   if (v === getPrimaryView() && window.studio) {
                     await attachImage(await file.arrayBuffer(), ext);
+                  } else if (window.studio?.saveImage) {
+                    try {
+                      const docSt = getDocState();
+                      const res = await window.studio.saveImage(await file.arrayBuffer(), ext, docSt.path, undefined);
+                      if (res?.rel) insertAtCursor(`![](${res.rel})`, undefined, v);
+                    } catch (err) {
+                      flash("粘贴图片失败：" + (err?.message || err));
+                    }
                   } else {
                     insertAtCursor(`![](${URL.createObjectURL(file)})`, undefined, v);
                     if (v === getPrimaryView()) flash("浏览器模式下图片不会落盘");
@@ -280,6 +288,8 @@ export function createEditorSetup({
             return false;
           },
           copy(event, v) {
+            // 源代码模式下按原生 Markdown 纯文本复制，不剥离格式符号
+            if (v.state.field(sourceModeField, false)) return false;
             const sel = v.state.selection;
             if (sel.main.empty || !event.clipboardData) return false;
             const { html, plain } = renderSelectionForClipboard(v.state, getDocState().dir);
@@ -290,6 +300,11 @@ export function createEditorSetup({
             return true;
           },
           cut(event, v) {
+            if (v.state.readOnly) {
+              event.preventDefault();
+              return true;
+            }
+            if (v.state.field(sourceModeField, false)) return false;
             const sel = v.state.selection;
             if (sel.main.empty || !event.clipboardData) return false;
             const { html, plain } = renderSelectionForClipboard(v.state, getDocState().dir);

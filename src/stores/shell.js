@@ -78,7 +78,17 @@ export const useShellStore = defineStore('shell', {
   actions: {
     syncDoc({ path, dir }) {
       this.path = path;
-      this.dir = dir;
+      // 若当前工作区根目录已包含新文档，则保持根工作区不被子目录覆盖
+      if (dir) {
+        const norm = (p) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+        const curRoot = norm(this.dir);
+        const nextDir = norm(dir);
+        if (!curRoot || !(nextDir === curRoot || nextDir.startsWith(curRoot + '/'))) {
+          this.dir = dir;
+        }
+      } else if (!path && !this.dir) {
+        this.dir = null;
+      }
       this.fileName = path ? path.split(/[\\/]/).pop() : '未命名.md';
     },
     setDir(dir) {
@@ -110,13 +120,23 @@ export const useShellStore = defineStore('shell', {
     setSaveError(msg) {
       this.saveError = msg || '';
     },
-    setSide(v) {
+    setSide(v, { persist = true } = {}) {
       this.side = v;
-      localStorage.setItem('plume.side', v);
+      if (persist) {
+        try {
+          localStorage.setItem('plume.side', v);
+        } catch {
+          /* ignore */
+        }
+      }
     },
     setSidebar(open) {
       this.sidebarOpen = open;
-      localStorage.setItem('plume.sidebar', open ? '1' : '0');
+      try {
+        localStorage.setItem('plume.sidebar', open ? '1' : '0');
+      } catch {
+        /* ignore */
+      }
     },
     setTabsVisible(v) {
       this.tabsVisible = !!v;

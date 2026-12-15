@@ -1,5 +1,6 @@
 /** 不依赖第三方库，把 Markdown 收成 Word 能打开的 docx（ZIP 存储、不压缩）。 */
-import { escapeXml, frontMatterEnd, splitMarkdownLines } from './markdown-source.js';
+import { parseMarkdownBlocks } from './markdown-blocks.js';
+import { escapeXml } from './markdown-source.js';
 
 const encoder = new TextEncoder();
 
@@ -97,34 +98,101 @@ export function zipStore(files) {
   return concat([...locals, centralBlob, end]);
 }
 
-function para(text, size, bold) {
-  const rPr = `<w:rPr>${bold ? '<w:b/>' : ''}${size ? `<w:sz w:val="${size}"/><w:szCs w:val="${size}"/>` : ''}</w:rPr>`;
-  return `<w:p><w:r>${rPr}<w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r></w:p>`;
+/** 将简单行内 Markdown 拆分为 OOXML `<w:r>` 片段（支持粗体、斜体、删除线、行内代码与链接文案）。 */
+function inlineRuns(text, baseSize, baseBold = false, baseItalic = false) {
+  const runs = [];
+  const pushRun = (str, { bold = baseBold, italic = baseItalic, strike = false, code = false } = {}) => {
+    if (!str) return;
+    const parts = String(str).split('\n');
+    const rPr =
+      `<w:rPr>` +
+      `${bold ? '<w:b/>' : ''}` +
+      `${italic ? '<w:i/>' : ''}` +
+      `${strike ? '<w:strike/>' : ''}` +
+      `${code ? '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/>' : ''}` +
+      `${baseSize ? `<w:sz w:val="${baseSize}"/><w:szCs w:val="${baseSize}"/>` : ''}` +
+      `</w:rPr>`;
+    const inner = parts
+      .map((part, idx) => `${idx > 0 ? '<w:br/>' : ''}<w:t xml:space="preserve">${escapeXml(part)}</w:t>`)
+      .join('');
+    runs.push(`<w:r>${rPr}${inner}</w:r>`);
+  };
+
+  const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|!\[([^\]]*)\]\([^)]+\)|\[([^\]]+)\]\(([^)\s]+)\))/g;
+  let last = 0;
+  let m;
+  const src = String(text || '').replace(/<center>([\s\S]*?)<\/center>/gi, '$1').replace(/<\/?span\b[^>]*>/gi, '');
+  while ((m = re.exec(src))) {
+    if (m.index > last) pushRun(src.slice(last, m.index));
+    const tok = m[0];
+    if (tok.startsWith('`')) pushRun(tok.slice(1, -1), { code: true });
+    else if (tok.startsWith('**') || tok.startsWith('__')) pushRun(tok.slice(2, -2), { bold: true });
+    else if (tok.startsWith('~~')) pushRun(tok.slice(2, -2), { strike: true });
+    else if (tok.startsWith('*')) pushRun(tok.slice(1, -1), { italic: true });
+    else if (tok.startsWith('![')) pushRun(`[图片: ${m[2] || 'image'}]`, { italic: true });
+    else if (tok.startsWith('[')) pushRun(`${m[3]} (${m[4]})`);
+    last = m.index + tok.length;
+  }
+  if (last < src.length) pushRun(src.slice(last));
+  if (!runs.length) pushRun('');
+  return runs.join('');
+}
+
+function para(text, size, bold = false, italic = false) {
+  return `<w:p>${inlineRuns(text, size, bold, italic)}</w:p>`;
+}
+
+function codePara(text) {
+  const parts = String(text || '').split('\n');
+  const rPr = '<w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr>';
+  const runs = parts
+    .map((part, idx) => `${idx > 0 ? '<w:br/>' : ''}<w:t xml:space="preserve">${escapeXml(part)}</w:t>`)
+    .join('');
+  return `<w:p><w:r>${rPr}${runs}</w:r></w:p>`;
+}
+
+function tableXml(head, rows) {
+  const cell = (txt, bold) => `<w:tc><w:p>${inlineRuns(txt, 20, bold)}</w:p></w:tc>`;
+  const tr = (cells, bold) => `<w:tr>${cells.map((c) => cell(c, bold)).join('')}</w:tr>`;
+  const borders =
+    '<w:tblPr><w:tblBorders>' +
+    '<w:top w:val="single" w:sz="4" w:color="CCCCCC"/>' +
+    '<w:bottom w:val="single" w:sz="4" w:color="CCCCCC"/>' +
+    '<w:left w:val="single" w:sz="4" w:color="CCCCCC"/>' +
+    '<w:right w:val="single" w:sz="4" w:color="CCCCCC"/>' +
+    '<w:insideH w:val="single" w:sz="4" w:color="CCCCCC"/>' +
+    '<w:insideV w:val="single" w:sz="4" w:color="CCCCCC"/>' +
+    '</w:tblBorders></w:tblPr>';
+  return `<w:tbl>${borders}${tr(head, true)}${rows.map((r) => tr(head.map((_, j) => r[j] || ''), false)).join('')}</w:tbl>`;
 }
 
 function markdownToDocumentXml(md) {
-  const lines = splitMarkdownLines(md);
+  const blocks = parseMarkdownBlocks(md);
   const body = [];
-  let i = frontMatterEnd(lines);
-  for (; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line.trim()) continue;
-    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
-    if (heading) {
-      const size = [40, 36, 32, 28, 26, 24][heading[1].length - 1];
-      body.push(para(heading[2], size, true));
-      continue;
+  for (const blk of blocks) {
+    if (blk.type === 'heading') {
+      const size = [40, 36, 32, 28, 26, 24][blk.level - 1] || 24;
+      body.push(para(blk.text, size, true));
+    } else if (blk.type === 'code' || blk.type === 'math') {
+      body.push(codePara(blk.text));
+    } else if (blk.type === 'table') {
+      body.push(tableXml(blk.head, blk.rows));
+    } else if (blk.type === 'list') {
+      blk.items.forEach((it, idx) => {
+        const prefix =
+          it.checked === true ? '☑ ' : it.checked === false ? '☐ ' : blk.ordered ? `${idx + 1}. ` : '• ';
+        body.push(para(prefix + it.text, 22, false));
+      });
+    } else if (blk.type === 'quote') {
+      body.push(para(blk.text, 22, false, true));
+    } else if (blk.type === 'details') {
+      body.push(para(blk.summary, 24, true));
+      if (blk.body) body.push(para(blk.body, 22, false));
+    } else if (blk.type === 'hr') {
+      body.push(para('────────', 20, false));
+    } else if (blk.type === 'paragraph') {
+      body.push(para(blk.text, 22, false));
     }
-    if (/^\s{0,3}(`{3,}|~{3,})/.test(line)) {
-      const mark = line.trim()[0];
-      const buf = [];
-      i++;
-      while (i < lines.length && !new RegExp('^\\s{0,3}\\' + mark + '{3,}').test(lines[i])) buf.push(lines[i++]);
-      body.push(para(buf.join('\n'), 20, false));
-      continue;
-    }
-    const item = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/.exec(line);
-    body.push(para(item ? '• ' + item[1] : line.replace(/^\s{0,3}>\s?/, ''), 22, false));
   }
   if (!body.length) body.push(para('', 22, false));
   return (

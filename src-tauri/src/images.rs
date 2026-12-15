@@ -51,22 +51,42 @@ fn unique_dest(dir: &Path, base: &str, ext: &str) -> PathBuf {
 }
 
 fn norm(s: &str) -> String {
-    s.replace('/', "\\").to_lowercase()
+    let n = s.replace('/', "\\").to_lowercase();
+    let trimmed = n.trim_end_matches('\\');
+    if trimmed.is_empty() { n } else { trimmed.to_string() }
+}
+
+fn has_parent_dir(p: &Path) -> bool {
+    p.components().any(|c| matches!(c, std::path::Component::ParentDir))
+}
+
+fn is_supported_image(p: &Path) -> bool {
+    let ext = p
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    IMAGE_EXTS.contains(&ext.as_str())
 }
 
 fn inside_fs_path(root: &Path, target: &Path) -> bool {
+    if has_parent_dir(root) || has_parent_dir(target) {
+        return false;
+    }
     let r = norm(&pstr(root));
     let t = norm(&pstr(target));
     let sep = std::path::MAIN_SEPARATOR;
-    !r.is_empty() && (t == r || t.starts_with(&format!("{r}{sep}")))
+    if r.is_empty() || !(t == r || t.starts_with(&format!("{r}{sep}"))) {
+        return false;
+    }
+    if let (Ok(cr), Ok(ct)) = (fs::canonicalize(root), fs::canonicalize(target)) {
+        let cr_s = norm(&pstr(&cr));
+        let ct_s = norm(&pstr(&ct));
+        return ct_s == cr_s || ct_s.starts_with(&format!("{cr_s}{sep}"));
+    }
+    true
 }
 
 fn decode_image_source(doc_dir: &Path, source: &str) -> Option<PathBuf> {
-    if source.contains('%') {
-        // asset protocol 会把路径百分号编码
-        let decoded = percent_decode(source);
-        return decode_plain(doc_dir, &decoded);
-    }
     decode_plain(doc_dir, source)
 }
 
@@ -96,7 +116,7 @@ fn decode_plain(doc_dir: &Path, source: &str) -> Option<PathBuf> {
     }
     let lower = clean.to_ascii_lowercase();
     if lower.starts_with("file://") {
-        let mut p = clean[7..].replace('/', "\\");
+        let mut p = percent_decode(&clean[7..]).replace('/', "\\");
         if p.len() > 2 && p.starts_with('\\') && p.as_bytes().get(2) == Some(&b':') {
             p.remove(0);
         }
@@ -109,13 +129,18 @@ fn decode_plain(doc_dir: &Path, source: &str) -> Option<PathBuf> {
             return Some(PathBuf::from(percent_decode(rest).replace('/', "\\")));
         }
     }
-    if Path::new(clean).is_absolute() {
-        return Some(PathBuf::from(clean));
+    let decoded = if clean.contains('%') {
+        percent_decode(clean)
+    } else {
+        clean.to_string()
+    };
+    if Path::new(&decoded).is_absolute() {
+        return Some(PathBuf::from(decoded));
     }
     if lower.starts_with("data:") || lower.starts_with("http:") || lower.starts_with("https:") {
         return None;
     }
-    Some(doc_dir.join(clean))
+    Some(doc_dir.join(decoded))
 }
 
 fn relative_to(doc_dir: &Path, target: &Path) -> String {
@@ -230,7 +255,7 @@ pub fn collect_images(
         let Some(src) = decode_image_source(&doc_dir, &source) else {
             continue;
         };
-        if !src.is_file() {
+        if !src.is_file() || !is_supported_image(&src) {
             continue;
         }
         if !inside_fs_path(&doc_dir, &src) {
@@ -270,7 +295,7 @@ pub fn move_images(
         let Some(src) = decode_image_source(&doc_dir, &source) else {
             continue;
         };
-        if !src.is_file() || !inside_fs_path(&doc_dir, &src) {
+        if !src.is_file() || !is_supported_image(&src) || !inside_fs_path(&doc_dir, &src) {
             continue;
         }
         if fs::metadata(&src)?.len() as usize > MAX_IMAGE {

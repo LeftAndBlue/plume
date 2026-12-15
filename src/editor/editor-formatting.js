@@ -122,11 +122,23 @@ function toggleWrapRange(state, range, marker) {
   const len = marker.length;
   const spans = inlineWrapSpans(state, range);
   if (!spans.length) return { range };
+  const isDoubleAround = (pos, side) => {
+    if (len !== 1) return false;
+    if (side === 'before') return pos >= 2 && state.sliceDoc(pos - 2, pos) === marker + marker;
+    return state.sliceDoc(pos, pos + 2) === marker + marker;
+  };
   const kinds = spans.map((span) => {
     const selected = state.sliceDoc(span.from, span.to);
-    if (selected.length >= len * 2 && selected.startsWith(marker) && selected.endsWith(marker)) return 'outer';
-    const before = span.from >= len && state.sliceDoc(span.from - len, span.from) === marker;
-    const after = state.sliceDoc(span.to, span.to + len) === marker;
+    const outerDouble =
+      len === 1 &&
+      selected.length >= 4 &&
+      selected.startsWith(marker + marker) &&
+      selected.endsWith(marker + marker);
+    if (!outerDouble && selected.length >= len * 2 && selected.startsWith(marker) && selected.endsWith(marker)) {
+      return 'outer';
+    }
+    const before = span.from >= len && state.sliceDoc(span.from - len, span.from) === marker && !isDoubleAround(span.from, 'before');
+    const after = state.sliceDoc(span.to, span.to + len) === marker && !isDoubleAround(span.to, 'after');
     if (before && selected.length > len && selected.endsWith(marker)) return 'trailing';
     if (after && selected.length > len && selected.startsWith(marker)) return 'leading';
     return before && after ? 'around' : null;
@@ -178,7 +190,7 @@ export function createEditorFormatting({ getActiveView }) {
 
   function wrap(marker, markerEnd = marker, targetView = getActiveView()) {
     const { state: s } = targetView;
-    const toggleable = marker === markerEnd && marker.length === 2;
+    const toggleable = marker === markerEnd && (marker.length === 1 || marker.length === 2);
     targetView.dispatch(
       s.changeByRange((range) => {
         const text = s.sliceDoc(range.from, range.to);
@@ -211,7 +223,8 @@ export function createEditorFormatting({ getActiveView }) {
     const lines = new Set();
     for (const r of s.selection.ranges) {
       const a = s.doc.lineAt(r.from).number;
-      const b = s.doc.lineAt(r.to).number;
+      const endPos = r.to > r.from && r.to === s.doc.lineAt(r.to).from ? r.to - 1 : r.to;
+      const b = s.doc.lineAt(endPos).number;
       for (let n = a; n <= b; n++) lines.add(n);
     }
     const nos = [...lines].sort((x, y) => x - y);
@@ -246,6 +259,7 @@ export function createEditorFormatting({ getActiveView }) {
   function insertLink(targetView = getActiveView()) {
     const { state: s } = targetView;
     const suffix = '](https://)';
+    const hadEmpty = s.selection.ranges.length === 1 && s.selection.main.empty;
     targetView.dispatch(
       s.changeByRange((range) => {
         if (range.empty) {
@@ -259,9 +273,11 @@ export function createEditorFormatting({ getActiveView }) {
         return wrapRange(s, range, '[', suffix);
       }),
     );
-    const labelEnd = targetView.state.selection.main.to;
-    if (targetView.state.sliceDoc(labelEnd, labelEnd + suffix.length) === suffix) {
-      targetView.dispatch({ selection: { anchor: labelEnd + 2, head: labelEnd + suffix.length - 1 } });
+    if (!hadEmpty) {
+      const labelEnd = targetView.state.selection.main.to;
+      if (targetView.state.sliceDoc(labelEnd, labelEnd + suffix.length) === suffix) {
+        targetView.dispatch({ selection: { anchor: labelEnd + 2, head: labelEnd + suffix.length - 1 } });
+      }
     }
     targetView.focus();
   }
@@ -400,7 +416,8 @@ export function createEditorFormatting({ getActiveView }) {
     const lines = new Set();
     for (const r of s.selection.ranges) {
       const a = s.doc.lineAt(r.from).number;
-      const b = s.doc.lineAt(r.to).number;
+      const endPos = r.to > r.from && r.to === s.doc.lineAt(r.to).from ? r.to - 1 : r.to;
+      const b = s.doc.lineAt(endPos).number;
       for (let n = a; n <= b; n++) lines.add(n);
     }
     const nos = [...lines].sort((x, y) => x - y);

@@ -46,8 +46,12 @@ export class TaskWidget extends WidgetType {
     el.addEventListener('mousedown', (e) => e.preventDefault());
     el.addEventListener('click', (e) => {
       e.preventDefault();
+      if (view.state.readOnly) return;
+      const pos = typeof view.posAtDOM === 'function' ? view.posAtDOM(el) : this.pos;
+      const target = pos >= 0 && pos < view.state.doc.length ? pos : this.pos;
+      if (target < 0 || target >= view.state.doc.length) return;
       view.dispatch({
-        changes: { from: this.pos, to: this.pos + 1, insert: this.checked ? ' ' : 'x' },
+        changes: { from: target, to: target + 1, insert: this.checked ? ' ' : 'x' },
       });
     });
     return el;
@@ -117,7 +121,9 @@ export class TocWidget extends WidgetType {
     del.addEventListener('mousedown', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const line = view.state.doc.lineAt(this.from);
+      if (view.state.readOnly) return;
+      const pos = Math.min(this.from, view.state.doc.length);
+      const line = view.state.doc.lineAt(pos);
       const to = line.number < view.state.doc.lines ? line.to + 1 : line.to;
       view.dispatch({ changes: { from: line.from, to }, selection: { anchor: line.from } });
       view.focus();
@@ -195,7 +201,14 @@ export class MathWidget extends WidgetType {
     el.addEventListener('mousedown', (e) => {
       e.preventDefault();
       if (this.companion) return;
-      view.dispatch({ selection: { anchor: this.from }, scrollIntoView: true });
+      let anchor = this.from;
+      try {
+        anchor = view.posAtDOM(el);
+      } catch {
+        /* fallback */
+      }
+      anchor = Math.max(0, Math.min(anchor, view.state.doc.length));
+      view.dispatch({ selection: { anchor }, scrollIntoView: true });
       view.focus();
     });
     return el;
@@ -220,14 +233,19 @@ export class DetailsWidget extends WidgetType {
     return (
       other.summary === this.summary &&
       other.body === this.body &&
-      other.open === this.open &&
-      other.from === this.from &&
-      other.to === this.to
+      other.open === this.open
     );
+  }
+  updateDOM(dom) {
+    dom.dataset.from = String(this.from);
+    dom.dataset.to = String(this.to);
+    return true;
   }
   toDOM(view) {
     const details = document.createElement('details');
     details.className = 'cm-html-details';
+    details.dataset.from = String(this.from);
+    details.dataset.to = String(this.to);
     if (this.open) details.open = true;
 
     const sum = document.createElement('summary');
@@ -239,14 +257,21 @@ export class DetailsWidget extends WidgetType {
     editBtn.className = 'cm-html-details-edit';
     editBtn.textContent = '源码';
     editBtn.title = '编辑 HTML 源码';
+    const jumpSource = () => {
+      let anchor = Number(details.dataset.from ?? this.from);
+      try {
+        anchor = view.posAtDOM(details);
+      } catch {
+        /* fallback */
+      }
+      anchor = Math.max(0, Math.min(anchor, view.state.doc.length));
+      view.dispatch({ selection: { anchor }, scrollIntoView: true });
+      view.focus();
+    };
     editBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      view.dispatch({
-        selection: { anchor: this.from },
-        scrollIntoView: true,
-      });
-      view.focus();
+      jumpSource();
     });
     sum.appendChild(editBtn);
 
@@ -269,8 +294,7 @@ export class DetailsWidget extends WidgetType {
     details.append(sum, bodyEl);
     details.addEventListener('dblclick', (e) => {
       if (e.target.closest && e.target.closest('summary')) return;
-      view.dispatch({ selection: { anchor: this.from }, scrollIntoView: true });
-      view.focus();
+      jumpSource();
     });
     return details;
   }

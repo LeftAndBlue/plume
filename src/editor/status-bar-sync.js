@@ -51,15 +51,22 @@ export function createStatusBarSync({ shell, state, activeDocContext, activeView
     shell.setWordGoal(n);
   }
 
+  let lastWordsDoc = null;
+  let lastWordsCount = 0;
+
   function updateStatus(extra) {
     const { view: av, state: as } = activeDocContext();
-    const text = av.state.doc.toString();
+    const doc = av.state.doc;
+    if (doc !== lastWordsDoc) {
+      lastWordsDoc = doc;
+      lastWordsCount = countWords(doc.toString());
+    }
     const head = av.state.selection.main.head;
-    const line = av.state.doc.lineAt(Math.max(0, Math.min(head, av.state.doc.length)));
+    const line = doc.lineAt(Math.max(0, Math.min(head, doc.length)));
     shell.setWordGoal(getWordGoal(as.path));
     shell.setStatus({
-      words: countWords(text),
-      lines: av.state.doc.lines,
+      words: lastWordsCount,
+      lines: doc.lines,
       cursorLine: line.number,
       cursorCol: head - line.from + 1,
       encoding: as.encoding,
@@ -174,6 +181,10 @@ export function createStatusBarSync({ shell, state, activeDocContext, activeView
         renderStatsPop();
       });
       input.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") {
+          pop.hidden = true;
+          return;
+        }
         ev.stopPropagation();
         if (ev.key === "Enter") {
           setWordGoalForDoc(input.value, as.path);

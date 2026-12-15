@@ -4,32 +4,99 @@
  * - 接入 CodeMirror 6 `foldService` + `codeFolding` + 仅显示在标题行的轻量折叠槽 `foldGutter`
  * - 提供快捷键 Ctrl+Alt+[（折叠当前章节）与 Ctrl+Alt+]（展开当前章节）
  */
-import { codeFolding, foldEffect, foldGutter, foldService, unfoldEffect } from '@codemirror/language';
+import { codeFolding, foldEffect, foldedRanges, foldGutter, foldService, unfoldEffect } from '@codemirror/language';
 import { keymap } from '@codemirror/view';
 import { computeHeadingFoldLines, headingLevelOfLine } from './extrasText.js';
 import { t } from '../i18n.js';
 
 export { computeHeadingFoldLines, headingLevelOfLine };
 
+/**
+ * 按文档对象缓存全部 H1–H3 章节折叠表（O(N) 单次扫描，跳过围栏代码块）：
+ * 避免 foldGutter 每次视口/击键为每一行重复 O(N) 拷贝整篇文档。
+ */
+const foldTableCache = new WeakMap();
+
+function buildHeadingFoldTable(doc, maxLevel = 3) {
+  let byLevel = foldTableCache.get(doc);
+  if (!byLevel) {
+    byLevel = new Map();
+    foldTableCache.set(doc, byLevel);
+  }
+  const cached = byLevel.get(maxLevel);
+  if (cached) return cached;
+
+  const ranges = new Map();
+  const headings = [];
+  let fenceChar = null;
+  let fenceLen = 0;
+
+  for (let i = 1; i <= doc.lines; i++) {
+    const text = doc.line(i).text;
+    const fm = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(text);
+    if (fm) {
+      const ch = fm[1][0];
+      const len = fm[1].length;
+      if (!fenceChar) {
+        fenceChar = ch;
+        fenceLen = len;
+        continue;
+      }
+      if (fenceChar === ch && len >= fenceLen && !fm[2].trim()) {
+        fenceChar = null;
+        fenceLen = 0;
+        continue;
+      }
+    }
+    if (fenceChar) continue;
+    const lv = headingLevelOfLine(text);
+    if (lv > 0) headings.push({ lineNo: i, level: lv });
+  }
+
+  for (let idx = 0; idx < headings.length; idx++) {
+    const h = headings[idx];
+    if (h.level > maxLevel) continue;
+    let endLine = doc.lines;
+    for (let next = idx + 1; next < headings.length; next++) {
+      if (headings[next].level <= h.level) {
+        endLine = headings[next].lineNo - 1;
+        break;
+      }
+    }
+    while (endLine > h.lineNo && !doc.line(endLine).text.trim()) {
+      endLine--;
+    }
+    if (endLine > h.lineNo) {
+      ranges.set(h.lineNo, {
+        from: doc.line(h.lineNo).to,
+        to: doc.line(endLine).to,
+        level: h.level,
+      });
+    }
+  }
+
+  const table = { ranges, headings };
+  byLevel.set(maxLevel, table);
+  return table;
+}
+
 /** CodeMirror `doc` 版本：返回 `{ from, to }` 字符区间或 `null`。 */
 export function computeHeadingFoldRange(doc, lineNo, maxLevel = 3) {
   if (!doc || lineNo < 1 || lineNo > doc.lines) return null;
-  const lines = [];
-  for (let i = 1; i <= doc.lines; i++) lines.push(doc.line(i).text);
-  const res = computeHeadingFoldLines(lines, lineNo - 1, maxLevel);
-  if (!res) return null;
-  return {
-    from: doc.line(res.startLine).to,
-    to: doc.line(res.endLine).to,
-  };
+  // 先 O(1) 过滤非标题行，避免为非标题行构建表或做无用查找
+  const lv = headingLevelOfLine(doc.line(lineNo).text);
+  if (lv <= 0 || lv > maxLevel) return null;
+  const hit = buildHeadingFoldTable(doc, maxLevel).ranges.get(lineNo);
+  return hit ? { from: hit.from, to: hit.to } : null;
 }
 
-/** 查找光标所在或最近的上方 H1–H3 标题行号。 */
+/** 查找光标所在或最近的上方 H1–H3 标题行号（自动跳过围栏代码块内的 `#` 注释）。 */
 function findEnclosingHeadingLine(doc, pos, maxLevel = 3) {
-  const cur = doc.lineAt(pos).number;
-  for (let i = cur; i >= 1; i--) {
-    const lv = headingLevelOfLine(doc.line(i).text);
-    if (lv > 0 && lv <= maxLevel) return i;
+  const cur = doc.lineAt(Math.min(pos, doc.length)).number;
+  const { headings } = buildHeadingFoldTable(doc, maxLevel);
+  for (let i = headings.length - 1; i >= 0; i--) {
+    const h = headings[i];
+    if (h.lineNo <= cur && h.level <= maxLevel) return h.lineNo;
   }
   return 0;
 }
@@ -54,13 +121,14 @@ export function unfoldCurrentHeading(view) {
 
 export function foldAllHeadings(view, maxLevel = 3) {
   const doc = view.state.doc;
+  const { ranges } = buildHeadingFoldTable(doc, maxLevel);
   const effects = [];
-  for (let i = 1; i <= doc.lines; i++) {
-    const lv = headingLevelOfLine(doc.line(i).text);
-    if (lv > 0 && lv <= maxLevel) {
-      const range = computeHeadingFoldRange(doc, i, maxLevel);
-      if (range) effects.push(foldEffect.of(range));
-    }
+  // 跳过已被外层更高标题区间覆盖的内层标题，避免派发重叠 foldEffect
+  let coveredTo = -1;
+  for (const r of ranges.values()) {
+    if (r.from <= coveredTo) continue;
+    effects.push(foldEffect.of({ from: r.from, to: r.to }));
+    coveredTo = r.to;
   }
   if (!effects.length) return false;
   view.dispatch({ effects });
@@ -68,8 +136,14 @@ export function foldAllHeadings(view, maxLevel = 3) {
 }
 
 export function unfoldAllHeadings(view) {
-  const doc = view.state.doc;
-  view.dispatch({ effects: unfoldEffect.of({ from: 0, to: doc.length }) });
+  const effects = [];
+  const cursor = foldedRanges(view.state).iter();
+  while (cursor.value) {
+    effects.push(unfoldEffect.of({ from: cursor.from, to: cursor.to }));
+    cursor.next();
+  }
+  if (!effects.length) return false;
+  view.dispatch({ effects });
   return true;
 }
 

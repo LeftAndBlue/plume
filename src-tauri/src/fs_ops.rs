@@ -79,6 +79,7 @@ fn build_matcher(query: &str, opts: &SearchOpts) -> Result<regex::Regex, AnyErr>
     }
     regex::RegexBuilder::new(&pattern)
         .case_insensitive(!opts.match_case)
+        .multi_line(true)
         .build()
         .map_err(|e| format!("搜索模式无效：{}", e).into())
 }
@@ -259,14 +260,26 @@ pub fn list_dir(d: &str) -> Result<Vec<Entry>, AnyErr> {
     });
     entries.truncate(MAX_LIST);
     // 摘要只读最终保留的文件头部 700 字节，避免整文件读入内存。
+    // 按字节截断可能把末尾多字节 UTF-8 字符劈断，先裁掉末尾残缺序列再解码，避免误判成 GBK 乱码。
     for e in &mut entries {
         if !e.dir && e.size <= 256 * 1024 {
             if let Ok(head) = read_head_bytes(&e.path, 700) {
-                e.snippet = decode_text(&head).0;
+                e.snippet = decode_head_text(&head);
             }
         }
     }
     Ok(entries)
+}
+
+fn decode_head_text(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.to_string(),
+        Err(err) if err.error_len().is_none() => {
+            // 仅末尾因按字节截断产生不完整 UTF-8 字符，截到合法边界即可
+            String::from_utf8_lossy(&bytes[..err.valid_up_to()]).into_owned()
+        }
+        Err(_) => decode_text(bytes).0,
+    }
 }
 
 fn read_head_bytes(path: &str, max_bytes: u64) -> std::io::Result<Vec<u8>> {
@@ -278,7 +291,9 @@ fn read_head_bytes(path: &str, max_bytes: u64) -> std::io::Result<Vec<u8>> {
 
 /// Windows 下大小写不敏感，比较路径一律先小写化（沿用原实现的取舍）。
 fn norm(s: &str) -> String {
-    s.replace('/', "\\").to_lowercase()
+    let n = s.replace('/', "\\").to_lowercase();
+    let trimmed = n.trim_end_matches('\\');
+    if trimmed.is_empty() { n } else { trimmed.to_string() }
 }
 
 fn has_parent_dir(p: &Path) -> bool {
@@ -505,7 +520,8 @@ pub fn rename_entry(root: &str, source: &str, name: &str) -> Result<String, AnyE
     }
     let src = PathBuf::from(source);
     let dest = src.with_file_name(name);
-    if dest.exists() {
+    // Windows 大小写不敏感 FS 上，仅改大小写（如 readme.md -> README.md）时 dest.exists() 为 true
+    if norm(&pstr(&src)) != norm(&pstr(&dest)) && dest.exists() {
         return Err("同名文件或目录已存在".into());
     }
     fs::rename(&src, &dest)?;
@@ -630,8 +646,19 @@ mod tests {
     #[test]
     fn inside_fs_path_rejects_parent_traversal() {
         assert!(inside_fs_path(r"C:\notes", r"C:\notes\sub\a.md"));
+        assert!(inside_fs_path(r"D:\", r"D:\a.md"));
         assert!(!inside_fs_path(r"C:\notes", r"C:\notes\..\secret.md"));
         assert!(!inside_fs_path(r"C:\notes", r"C:\notes2\a.md"));
+    }
+
+    #[test]
+    fn decode_head_text_preserves_utf8_when_truncated_mid_char() {
+        let s = "中文标题测试内容".repeat(100);
+        let bytes = s.as_bytes();
+        // 故意在多字节 UTF-8 字符中间截断（例如 700 字节）
+        let decoded = decode_head_text(&bytes[..700]);
+        assert!(decoded.starts_with("中文标题测试内容"));
+        assert!(!decoded.contains('\u{FFFD}'));
     }
 
     #[test]

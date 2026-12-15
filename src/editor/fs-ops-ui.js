@@ -2,7 +2,7 @@
  * 文件树操作（新建、重命名、删除、移动）、路径打开与跨文件搜索定位（从 runtime.js 抽离）。
  */
 import { docBaseUrl } from '../platform/studio.js';
-import { blinkLine, setDocBaseEffect } from './widgets.js';
+import { blinkLine, setDocBase, setDocBaseEffect } from './widgets.js';
 
 export function samePath(a, b) {
   if (!a || !b) return false;
@@ -151,6 +151,8 @@ export function createFsOpsUI({
     });
   }
 
+  let openSeq = 0;
+
   async function openTreePath(path) {
     const splitState = getSplitState();
     const splitView = getSplitView();
@@ -159,17 +161,20 @@ export function createFsOpsUI({
       splitView?.focus();
       return;
     }
+    const mySeq = ++openSeq;
     if (!(await settleCurrentDocument())) return;
+    if (mySeq !== openSeq) return;
     try {
       const r = await window.studio.readFile(path);
+      if (mySeq !== openSeq) return;
       openDiskDoc(r);
     } catch (err) {
-      flash('打开失败：' + (err?.message || err));
+      if (mySeq === openSeq) flash('打开失败：' + (err?.message || err));
     }
   }
 
   async function createFsEntry(dir, directory) {
-    const rootDir = state.dir || shell.dir;
+    const rootDir = shell.dir || state.dir;
     if (!rootDir || !window.studio?.createFsEntry) return flash('请先打开一个文档目录');
     const targetDir = dir || rootDir;
     const hint = `保存位置：${targetDir}`;
@@ -224,6 +229,10 @@ export function createFsOpsUI({
       const renamed = await window.studio.renameFsEntry(rootDir, entry.path, name);
       if (currentInsideEntry(entry) && oldPath) {
         state.path = renamed + oldPath.slice(entry.path.length);
+        state.dir = state.path.replace(/[\\/][^\\/]*$/, '');
+        const nextBase = window.studio ? docBaseUrl(state.dir) : null;
+        setDocBase(nextBase);
+        getPrimaryView()?.dispatch({ effects: setDocBaseEffect.of(nextBase) });
         window.studio?.watchDocument?.(state.path);
         setDirty(false);
       }
@@ -256,19 +265,22 @@ export function createFsOpsUI({
     if (contained && !(await settleCurrentDocument())) return;
     if (splitContained && !(await settleSplitDocument())) return;
     try {
-      const rootDir = state.dir || shell.dir;
+      const prevWorkspaceDir = shell.dir;
+      const rootDir = shell.dir || state.dir;
       await window.studio.trashFsEntry(rootDir, entry.path);
       if (splitContained) {
         await closeSplit({ settle: false });
       }
       if (contained) {
         loadDoc('', null);
-        removeDocumentTabsUnder(entry.path);
-        syncTabs();
-      } else if (splitContained) {
-        removeDocumentTabsUnder(entry.path);
-        syncTabs();
+        // 删除当前文件时保留工作区目录，不让整个侧栏文件树瞬间变空
+        if (prevWorkspaceDir && !samePath(prevWorkspaceDir, entry.path)) {
+          shell.setDir(prevWorkspaceDir);
+        }
       }
+      // 无论被删文件是否在主栏/分栏，都清理其对应后台标签，避免留下幽灵标签
+      removeDocumentTabsUnder(entry.path);
+      syncTabs();
       shell.bumpFileTree();
       flash('已移到回收站');
     } catch (err) {
@@ -287,10 +299,14 @@ export function createFsOpsUI({
     const oldPath = state.path;
     const oldSplitPath = splitState.path;
     try {
-      const rootDir = state.dir || shell.dir;
+      const rootDir = shell.dir || state.dir;
       const moved = await window.studio.moveFsEntry(rootDir, source, destDir);
       if (contained && oldPath) {
         state.path = moved + oldPath.slice(source.length);
+        state.dir = state.path.replace(/[\\/][^\\/]*$/, '');
+        const nextBase = window.studio ? docBaseUrl(state.dir) : null;
+        setDocBase(nextBase);
+        getPrimaryView()?.dispatch({ effects: setDocBaseEffect.of(nextBase) });
         window.studio?.watchDocument?.(state.path);
         setDirty(false);
       }
@@ -337,10 +353,13 @@ export function createFsOpsUI({
       }
       return;
     }
+    const mySeq = ++openSeq;
     recordJumpOrigin();
     if (!(await settleCurrentDocument())) return;
+    if (mySeq !== openSeq) return;
     try {
       const r = await window.studio.readFile(hit.path);
+      if (mySeq !== openSeq) return;
       openDiskDoc(r);
       const view = getPrimaryView();
       if (hit.line > 1 && view) {

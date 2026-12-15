@@ -74,8 +74,16 @@ import {
   removeDraftEntry,
   upsertDraftEntry,
 } from '../src/editor/draft-recovery.js';
-import { DRAFT_KEY } from '../src/editor/storage-keys.js';
+import { DRAFT_INDEX_KEY, DRAFT_KEY } from '../src/editor/storage-keys.js';
+import { draftBodyKey } from '../src/editor/draft-recovery.js';
+import { parseMarkdownBlocks } from '../src/editor/markdown-blocks.js';
+import { markdownToDocx } from '../src/editor/docx-export.js';
 import { declaredShortcuts, normAccel, shortcutGroups } from '../src/editor/shortcuts.js';
+import { buildOutline } from '../src/editor/outline.js';
+import { markdownToEpub, markdownToLatex, markdownToRtf } from '../src/editor/text-export.js';
+import { detectCode } from '../src/editor/paste-code.js';
+import { createEditorFormatting } from '../src/editor/editor-formatting.js';
+import { exitHeadingOnBackspace, fenceDeletionGuard } from '../src/editor/pairing.js';
 import {
   codeBlockEnter,
   continueList,
@@ -1348,4 +1356,207 @@ test('selection-fit 扣除块外 border/上下 padding 并按软换行视觉行�
   assert.equal(midOnly[0].width, 422);
   assert.equal(midOnly[0].top, 238);
   assert.equal(midOnly[0].top + midOnly[0].height, 266);
+});
+
+test('wechat-html 转义字体双引号并保留表头对齐且反转义纯文本实体', () => {
+  const raw = '<table><thead><tr><th style="text-align:center">居中</th></tr></thead></table><p>A &amp; B</p><pre><code>x</code></pre>';
+  const { html, plain } = styleWeChatHtml(raw, { themeId: 'white' });
+  // style="..." 内不应再出现未转义的双引号导致属性提前闭合
+  assert.ok(!html.includes('"PingFang SC"'));
+  assert.ok(!html.includes('"JetBrains Mono"'));
+  assert.ok(html.includes('text-align:center'));
+  assert.ok(!html.includes('text-align:center;padding:8px 10px;border:1px solid #d0d7de;background:#f6f8fa;color:#1f2328;font-weight:600;text-align:left;'));
+  assert.ok(plain.includes('A & B') && !plain.includes('&amp;'));
+});
+
+test('markdown-render 保护 URL/公式不被强调破坏，并拦截 width CSS 注入与修复脚注锚点', () => {
+  const md = '[link](https://example.com/a~b~c) ![x](a.png){width=100px;background:url(https://evil.com)} [^a&b]\n\n[^a&b]: note\n\n## C#';
+  const html = renderMarkdown(md);
+  assert.ok(html.includes('href="https://example.com/a~b~c"'), 'URL 内 ~ 不应变成 <sub>');
+  assert.ok(!html.includes('background:url'), 'width 属性不得注入任意 CSS');
+  assert.ok(html.includes('href="#fn-a&amp;b"') && !html.includes('a&amp;amp;b'), '脚注引用不应双重转义');
+  assert.ok(html.includes('>C#</h2>'), '## C# 标题尾部 # 不应被误删');
+});
+
+test('draft-recovery 删除旧单条草稿不复活，单条超容不清空历史草稿', () => {
+  const store = createMockStorage(500);
+  store.setItem(DRAFT_KEY, JSON.stringify({ path: 'C:/notes/a.md', content: 'hello', updatedAt: 100 }));
+  upsertDraftEntry({ path: 'C:/notes/a.md', content: 'hello', updatedAt: 100 }, store);
+  upsertDraftEntry({ path: 'C:/notes/b.md', content: 'world', updatedAt: 200 }, store);
+  removeDraftEntry('C:/notes/a.md', store);
+  assert.equal(loadDraftList(store).some((it) => it.path === 'C:/notes/a.md'), false);
+  // 写入一条远超 500 字符配额的超大草稿，原有 b.md 草稿应完好保留
+  upsertDraftEntry({ path: 'C:/notes/huge.md', content: 'x'.repeat(2000), updatedAt: 300 }, store);
+  assert.equal(loadDraftList(store).some((it) => it.path === 'C:/notes/b.md'), true);
+});
+
+test('outline.js 跳过 YAML Front Matter、保留 C# 并校验围栏闭合长度', () => {
+  const doc = [
+    '---',
+    'title: My Doc',
+    '---',
+    '## C# 笔记',
+    '````md',
+    '```',
+    '# 代码块内的注释不是标题',
+    '````',
+    '### 正文小节',
+  ].join('\n');
+  const st = EditorState.create({ doc });
+  const items = buildOutline(st);
+  assert.deepEqual(
+    items.map((x) => ({ level: x.level, text: x.text })),
+    [
+      { level: 2, text: 'C# 笔记' },
+      { level: 3, text: '正文小节' },
+    ],
+  );
+});
+
+test('text-export 正确转义 LaTeX 反斜杠、RTF Emoji 代理对与 EPUB 自闭合标签', () => {
+  const tex = markdownToLatex('路径 C:\\Users\\test');
+  assert.ok(tex.includes('\\textbackslash{}') && !tex.includes('\\textbackslash\\{\\}'));
+  const rtf = markdownToRtf('你好 😀');
+  // UTF-16 代理对均在有符号 16 位范围内（-32768..32767）
+  const nums = [...rtf.matchAll(/\\u(-?\d+)\?/g)].map((m) => Number(m[1]));
+  assert.ok(nums.length >= 4 && nums.every((n) => n >= -32768 && n <= 32767));
+  const epub = markdownToEpub('第一行\n\n---\n\n![img](a.png)', '测试');
+  const epubText = Buffer.from(epub).toString('utf8');
+  assert.ok(epubText.includes('<hr/>') && epubText.includes('nav.xhtml') && !epubText.includes('markline'));
+});
+
+test('paste-code 语言优先级不把 JS/Rust/Java 错标为 Python', () => {
+  assert.equal(detectCode("import foo from 'bar';\nconst x = 1;\nconsole.log(x);")?.lang, 'javascript');
+  assert.equal(detectCode('fn main() {\n  let mut x = 1;\n  println!("{}", x);\n}')?.lang, 'rust');
+  assert.equal(detectCode('public class App {\n  public static void main(String[] args) {}\n}')?.lang, 'java');
+});
+
+test('pairing.js 允许整块删除代码块，且删除中间空标题不拼接上下两行', () => {
+  const codeDoc = 'before\n```js\nconst a = 1;\n```\nafter';
+  const blockFrom = codeDoc.indexOf('```js');
+  const blockTo = codeDoc.indexOf('\nafter');
+  const st = EditorState.create({ doc: codeDoc, extensions: [fenceDeletionGuard] });
+  const tr = st.update({ changes: { from: blockFrom, to: blockTo, insert: '' } });
+  assert.equal(tr.state.doc.toString(), 'before\n\nafter');
+
+  const headingDoc = 'hello\n## \nworld';
+  let cur = EditorState.create({ doc: headingDoc, selection: { anchor: headingDoc.indexOf('## ') + 3 } });
+  const fakeView = {
+    get state() { return cur; },
+    dispatch(spec) { cur = cur.update(spec).state; },
+  };
+  assert.equal(exitHeadingOnBackspace(fakeView), true);
+  assert.equal(cur.doc.toString(), 'hello\nworld');
+});
+
+test('editor-formatting 支持斜体与行内代码再次触发取消，且不误拆粗体', () => {
+  let cur = EditorState.create({ doc: '*hello*', selection: { anchor: 1, head: 6 } });
+  const fakeView = {
+    get state() { return cur; },
+    dispatch(spec) { cur = cur.update(spec).state; },
+    focus() {},
+  };
+  const fmt = createEditorFormatting({ getActiveView: () => fakeView });
+  fmt.wrap('*');
+  assert.equal(cur.doc.toString(), 'hello');
+
+  cur = EditorState.create({ doc: '`code`', selection: { anchor: 1, head: 5 } });
+  fmt.wrap('`');
+  assert.equal(cur.doc.toString(), 'code');
+
+  // 粗体 **bold** 上触发斜体应包裹为 ***bold***，而不是把粗体拆成 *bold*
+  cur = EditorState.create({ doc: '**bold**', selection: { anchor: 2, head: 6 } });
+  fmt.wrap('*');
+  assert.equal(cur.doc.toString(), '***bold***');
+});
+
+test('分键草稿存储：元数据索引与正文独立分键存放，不再整包序列化全部草稿', () => {
+  const store = createMockStorage();
+  upsertDraftEntry({ path: 'C:/docs/one.md', content: '第一篇正文', updatedAt: 100 }, store);
+  upsertDraftEntry({ path: 'C:/docs/two.md', content: '第二篇正文', updatedAt: 200 }, store);
+  const rawIndex = store.getItem(DRAFT_INDEX_KEY);
+  assert.ok(rawIndex && !rawIndex.includes('第一篇正文') && !rawIndex.includes('第二篇正文'));
+  assert.equal(store.getItem(draftBodyKey('file:c:/docs/one.md')), '第一篇正文');
+  assert.equal(store.getItem(draftBodyKey('file:c:/docs/two.md')), '第二篇正文');
+  assert.equal(loadDraftList(store).length, 2);
+});
+
+test('共享 Markdown AST 与多格式导出对齐：表格/合并列表/DOCX 富文本/HTML details 与 span style', () => {
+  const md = [
+    '# 主标题',
+    '',
+    '1. 第一项',
+    '2. 第二项',
+    '',
+    '| 名称 | 值 |',
+    '| --- | ---: |',
+    '| **粗体** | `code` |',
+    '',
+    '<center>居中</center>',
+    '<span style="color:#c0392b;position:fixed">红字</span>',
+    '',
+    '<details>',
+    '<summary>展开查看</summary>',
+    '内部说明',
+    '</details>',
+  ].join('\n');
+
+  const blocks = parseMarkdownBlocks(md);
+  assert.ok(blocks.some((b) => b.type === 'list' && b.ordered && b.items.length === 2));
+  assert.ok(blocks.some((b) => b.type === 'table' && b.rows.length === 1));
+  assert.ok(blocks.some((b) => b.type === 'details' && b.summary === '展开查看'));
+
+  const html = renderMarkdown(md);
+  assert.ok(html.includes('<details><summary>展开查看</summary>'));
+  assert.ok(html.includes('<div style="text-align:center">居中</div>'));
+  assert.ok(/color:\s*#c0392b/i.test(html) && !html.includes('position:fixed'));
+
+  const tex = markdownToLatex(md);
+  assert.equal((tex.match(/\\begin\{enumerate\}/g) || []).length, 1, '连续有序列表应合并为单个 enumerate');
+  assert.ok(tex.includes('\\begin{tabular}'));
+
+  const docxXml = Buffer.from(markdownToDocx(md)).toString('utf8');
+  assert.ok(docxXml.includes('<w:tbl>') && docxXml.includes('<w:b/>'));
+});
+
+test('tabs.js 缓存的 EditorState 按 LRU 上限自动淘汰旧标签状态，防止内存无限增长', () => {
+  const state = { path: 'C:/t/0.md' };
+  let curViewState = EditorState.create({ doc: 'doc-0' });
+  const view = { get state() { return curViewState; } };
+  const shell = { syncTabs() {} };
+  const samePath = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+  const mgr = createTabsManager({
+    state,
+    view,
+    shell,
+    samePath,
+    settleCurrentDocument: async () => true,
+    openDiskDoc() {},
+    loadDoc() {},
+    flash() {},
+    storage: createMockStorage(),
+  });
+  for (let i = 0; i < 12; i++) {
+    state.path = `C:/t/${i}.md`;
+    curViewState = EditorState.create({ doc: `doc-${i}` });
+    mgr.snapshotDocumentTab(state.path);
+  }
+  const cachedCount = mgr.documentTabs.filter((t) => t.editorState).length;
+  assert.equal(mgr.documentTabs.length, 12);
+  assert.ok(cachedCount <= 8, `缓存的 EditorState 不应超过上限 8，实际为 ${cachedCount}`);
+  assert.ok(mgr.documentTabs[11].editorState, '最近访问的标签应保留状态');
+  assert.equal(mgr.documentTabs[0].editorState, null, '最久未访问的标签状态应被释放');
+});
+
+test('i18n 中英双语词条键集合完全对齐', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'src', 'i18n.js'), 'utf8');
+  const zhBlock = /const zhCN = \{([\s\S]*?)\n\};/.exec(src)?.[1] || '';
+  const enBlock = /const en = \{([\s\S]*?)\n\};/.exec(src)?.[1] || '';
+  const extractKeys = (block) => new Set([...block.matchAll(/^\s*"([^"]+)":/gm)].map((m) => m[1]));
+  const zhKeys = extractKeys(zhBlock);
+  const enKeys = extractKeys(enBlock);
+  const missingInEn = [...zhKeys].filter((k) => !enKeys.has(k));
+  const missingInZh = [...enKeys].filter((k) => !zhKeys.has(k));
+  assert.deepEqual(missingInEn, [], `en 缺少词条: ${missingInEn.join(', ')}`);
+  assert.deepEqual(missingInZh, [], `zhCN 缺少词条: ${missingInZh.join(', ')}`);
 });

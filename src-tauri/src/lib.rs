@@ -9,12 +9,26 @@ mod watch;
 #[cfg(target_os = "windows")]
 mod webview_print;
 
+use base64::Engine as _;
 use fs_ops::AnyErr;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
+
+fn decode_meta_header<T: serde::de::DeserializeOwned>(req: &tauri::ipc::Request<'_>) -> Result<T, String> {
+    let raw = req
+        .headers()
+        .get("x-plume-meta")
+        .ok_or_else(|| "缺少 x-plume-meta 请求头".to_string())?
+        .to_str()
+        .map_err(|_| "x-plume-meta 请求头编码无效".to_string())?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(raw)
+        .map_err(|e| format!("x-plume-meta 解码失败：{e}"))?;
+    serde_json::from_slice(&bytes).map_err(|e| format!("x-plume-meta 解析失败：{e}"))
+}
 
 const THEME_IDS: [&str; 14] = [
     "white",
@@ -240,10 +254,11 @@ async fn settings_import_pick(app: AppHandle) -> Result<Option<String>, String> 
 }
 
 #[tauri::command]
-async fn file_read_bytes(p: String) -> Result<Vec<u8>, String> {
-    tauri::async_runtime::spawn_blocking(move || std::fs::read(p).map_err(|e| e.to_string()))
+async fn file_read_bytes(p: String) -> Result<tauri::ipc::Response, String> {
+    let bytes = tauri::async_runtime::spawn_blocking(move || std::fs::read(p).map_err(|e| e.to_string()))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command]
@@ -287,14 +302,16 @@ async fn file_save_as(app: AppHandle, c: String, s: Option<String>) -> Result<Op
     let Some(path) = path else {
         return Ok(None);
     };
-    // 落盘也放线程池：原子写里有 fsync，慢盘上不该阻塞 UI。
+    // 落盘与登记自写指纹统一放线程池：原子写含 fsync，note_self_write 会读盘算指纹。
+    let app_for_save = app.clone();
     let out = tauri::async_runtime::spawn_blocking(move || {
         // 另存为新文件统一写 UTF-8（前端随后也会把文档编码标记重置为 utf-8）。
-        fs_ops::write_text_atomic(&path.to_string_lossy(), &c).map_err(cmd_err)
+        let saved = fs_ops::write_text_atomic(&path.to_string_lossy(), &c).map_err(cmd_err)?;
+        watch::note_self_write(&app_for_save, &saved);
+        Ok::<String, String>(saved)
     })
     .await
     .map_err(|e| e.to_string())??;
-    watch::note_self_write(&app, &out);
     Ok(Some(out))
 }
 
@@ -324,6 +341,7 @@ async fn fs_search(
 
 #[tauri::command]
 async fn fs_replace(
+    app: AppHandle,
     dir: String,
     query: String,
     replacement: String,
@@ -331,7 +349,11 @@ async fn fs_replace(
 ) -> Result<fs_ops::ReplaceOutcome, String> {
     let opts = opts.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
-        fs_ops::replace_in_files(&dir, &query, &replacement, opts)
+        let outcome = fs_ops::replace_in_files(&dir, &query, &replacement, opts)?;
+        for p in &outcome.changed_paths {
+            watch::note_self_write(&app, p);
+        }
+        Ok::<_, fs_ops::AnyErr>(outcome)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -392,13 +414,36 @@ fn doc_watch(app: AppHandle, p: Option<String>) -> Result<(), String> {
 
 /* ---------------- 图片 ---------------- */
 
-#[tauri::command]
-async fn image_save(
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImageSaveMeta {
+    ext: String,
+    doc_path: Option<String>,
+    folder: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImageSaveJson {
     buf: Vec<u8>,
     ext: String,
     doc_path: Option<String>,
     folder: Option<String>,
-) -> Result<images::SavedImage, String> {
+}
+
+#[tauri::command]
+async fn image_save(req: tauri::ipc::Request<'_>) -> Result<images::SavedImage, String> {
+    let (buf, ext, doc_path, folder) = match req.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => {
+            let meta: ImageSaveMeta = decode_meta_header(&req)?;
+            (bytes.clone(), meta.ext, meta.doc_path, meta.folder)
+        }
+        tauri::ipc::InvokeBody::Json(val) => {
+            let args: ImageSaveJson =
+                serde_json::from_value(val.clone()).map_err(|e| format!("参数无效：{e}"))?;
+            (args.buf, args.ext, args.doc_path, args.folder)
+        }
+    };
     tauri::async_runtime::spawn_blocking(move || {
         images::save_image_bytes(&buf, &ext, doc_path.as_deref(), folder.as_deref()).map_err(cmd_err)
     })
@@ -490,11 +535,11 @@ async fn export_pdf(app: AppHandle, html: String, s: String, doc_dir: Option<Str
         return Err("已取消".into());
     };
     let fonts = exports::fonts_dir(&app);
-    let page = exports::materialize_html(&html, doc_dir.as_deref(), fonts.as_deref());
     #[cfg(target_os = "windows")]
     {
-        // 打印链路含消息泵等待，放线程池执行，避免占用 async worker 与 UI 主线程
+        // 打印链路含消息泵等待，与 HTML 资源内嵌一并放线程池执行
         tauri::async_runtime::spawn_blocking(move || {
+            let page = exports::materialize_html(&html, doc_dir.as_deref(), fonts.as_deref());
             webview_print::print_to_pdf(&app, &page, &out).map(|_| out.to_string_lossy().to_string())
         })
         .await
@@ -503,7 +548,7 @@ async fn export_pdf(app: AppHandle, html: String, s: String, doc_dir: Option<Str
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (page, out);
+        let _ = (html, doc_dir, fonts, out);
         Err("当前平台尚未实现 PDF 导出".into())
     }
 }
@@ -514,10 +559,10 @@ async fn export_png(app: AppHandle, html: String, s: String, doc_dir: Option<Str
         return Err("已取消".into());
     };
     let fonts = exports::fonts_dir(&app);
-    let page = exports::materialize_html(&html, doc_dir.as_deref(), fonts.as_deref());
     #[cfg(target_os = "windows")]
     {
         tauri::async_runtime::spawn_blocking(move || {
+            let page = exports::materialize_html(&html, doc_dir.as_deref(), fonts.as_deref());
             webview_print::capture_png(&app, &page, &out).map(|_| out.to_string_lossy().to_string())
         })
         .await
@@ -526,18 +571,57 @@ async fn export_png(app: AppHandle, html: String, s: String, doc_dir: Option<Str
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (page, out);
+        let _ = (html, doc_dir, fonts, out);
         Err("当前平台尚未实现 PNG 导出".into())
     }
 }
 
-#[tauri::command]
-async fn export_docx(app: AppHandle, bytes: Vec<u8>, s: String) -> Result<String, String> {
-    exports::export_docx_file(&app, &bytes, &s).await.map_err(cmd_err)
+#[derive(serde::Deserialize)]
+struct ExportDocxMeta {
+    s: String,
+}
+
+#[derive(serde::Deserialize)]
+struct ExportDocxJson {
+    bytes: Vec<u8>,
+    s: String,
 }
 
 #[tauri::command]
-async fn export_file(app: AppHandle, payload: exports::ExportFilePayload) -> Result<String, String> {
+async fn export_docx(app: AppHandle, req: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let (bytes, s) = match req.body() {
+        tauri::ipc::InvokeBody::Raw(raw) => {
+            let meta: ExportDocxMeta = decode_meta_header(&req)?;
+            (raw.clone(), meta.s)
+        }
+        tauri::ipc::InvokeBody::Json(val) => {
+            let args: ExportDocxJson =
+                serde_json::from_value(val.clone()).map_err(|e| format!("参数无效：{e}"))?;
+            (args.bytes, args.s)
+        }
+    };
+    exports::export_docx_file(&app, &bytes, &s).await.map_err(cmd_err)
+}
+
+#[derive(serde::Deserialize)]
+struct ExportFileWrapper {
+    payload: exports::ExportFilePayload,
+}
+
+#[tauri::command]
+async fn export_file(app: AppHandle, req: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let payload = match req.body() {
+        tauri::ipc::InvokeBody::Raw(raw) => {
+            let mut meta: exports::ExportFilePayload = decode_meta_header(&req)?;
+            meta.bytes = Some(raw.clone());
+            meta
+        }
+        tauri::ipc::InvokeBody::Json(val) => {
+            let args: ExportFileWrapper =
+                serde_json::from_value(val.clone()).map_err(|e| format!("参数无效：{e}"))?;
+            args.payload
+        }
+    };
     exports::export_generic_file(&app, payload).await.map_err(cmd_err)
 }
 
@@ -559,25 +643,6 @@ async fn dialog_confirm(app: AppHandle, m: String) -> Result<bool, String> {
     Ok(tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or(false))
         .await
         .unwrap_or(false))
-}
-
-#[tauri::command]
-async fn dialog_unsaved(app: AppHandle) -> Result<String, String> {
-    use tauri_plugin_dialog::{MessageDialogButtons, MessageDialogKind};
-    // Yes = 保存，No = 不保存，Cancel = 取消
-    let (tx, rx) = std::sync::mpsc::channel();
-    app.dialog()
-        .message("当前文档有未保存的修改。\n选择「是」保存后关闭，「否」放弃修改。")
-        .title("Plume")
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::YesNoCancel)
-        .show(move |answer| {
-            let _ = tx.send(answer);
-        });
-    let save = tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or(false))
-        .await
-        .unwrap_or(false);
-    Ok(if save { "save" } else { "discard" }.to_string())
 }
 
 #[derive(serde::Deserialize)]
@@ -623,7 +688,7 @@ fn state_title(app: AppHandle, t: String) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn chrome_theme(_app: AppHandle, _c: String) -> Result<bool, String> {
+fn chrome_theme(_app: AppHandle, _c: serde_json::Value) -> Result<bool, String> {
     // 外壳配色由前端 CSS 变量负责（含自绘三键），这里仅保持 API 兼容。
     Ok(true)
 }
@@ -672,7 +737,7 @@ pub fn run() {
         let msg = format!("PANIC: {info}\n");
         eprintln!("{msg}");
         if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
-            let log = std::path::PathBuf::from(dir).join("com.plume.app").join("plume-panic.log");
+            let log = std::path::PathBuf::from(dir).join("com.plume.editor").join("plume-panic.log");
             let _ = std::fs::create_dir_all(log.parent().unwrap());
             let _ = std::fs::write(log, msg);
         }
@@ -750,7 +815,6 @@ pub fn run() {
             export_docx,
             export_file,
             dialog_confirm,
-            dialog_unsaved,
             dialog_info,
             state_dirty,
             state_title,

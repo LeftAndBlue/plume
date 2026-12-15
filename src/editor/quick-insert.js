@@ -40,7 +40,7 @@ function makeQuickInsertPlugin(onCommand) {
 
     update(update) {
       if (!update.docChanged && !update.selectionSet && !update.focusChanged) return;
-      if (!update.view.hasFocus) {
+      if (!update.view.hasFocus || update.view.composing || update.state.readOnly) {
         this.hide();
         return;
       }
@@ -130,19 +130,27 @@ function makeQuickInsertPlugin(onCommand) {
     }
 
     position(pos) {
-      const coords = this.view.coordsAtPos(pos);
-      if (!coords) {
-        this.hide();
-        return;
-      }
-      const pad = 8;
-      const maxW = 260;
-      const left = Math.min(Math.max(pad, coords.left), window.innerWidth - maxW - pad);
-      const estH = Math.min(320, (this.state?.items.length || 4) * 32 + 12);
-      const below = coords.bottom + 6;
-      const top = below + estH > window.innerHeight - pad ? Math.max(pad, coords.top - estH - 6) : below;
-      this.el.style.left = Math.round(left) + 'px';
-      this.el.style.top = Math.round(top) + 'px';
+      this.view.requestMeasure({
+        read: () => {
+          if (!this.state || this.el.hidden) return null;
+          return this.view.coordsAtPos(Math.min(pos, this.view.state.doc.length));
+        },
+        write: (coords) => {
+          if (!this.state || this.el.hidden) return;
+          if (!coords) {
+            this.hide();
+            return;
+          }
+          const pad = 8;
+          const maxW = 260;
+          const left = Math.min(Math.max(pad, coords.left), window.innerWidth - maxW - pad);
+          const estH = Math.min(320, (this.state?.items.length || 4) * 32 + 12);
+          const below = coords.bottom + 6;
+          const top = below + estH > window.innerHeight - pad ? Math.max(pad, coords.top - estH - 6) : below;
+          this.el.style.left = Math.round(left) + 'px';
+          this.el.style.top = Math.round(top) + 'px';
+        },
+      });
     }
 
     move(delta) {

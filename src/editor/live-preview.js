@@ -43,7 +43,7 @@ export {
   blockDecorations,
 };
 
-const CODE_NODES = new Set(['InlineCode', 'FencedCode', 'CodeText', 'CodeBlock', 'CodeInfo']);
+const CODE_NODES = new Set(['InlineCode', 'FencedCode', 'CodeText', 'CodeBlock', 'CodeInfo', 'CodeMark']);
 
 const referenceDefCache = new WeakMap();
 function getReferenceDefs(doc) {
@@ -197,7 +197,17 @@ export function buildInline(view) {
     return false;
   };
   const cursorTouches = (from, to) => cursorTouchesRange(state, from, to);
-  const inCode = (pos) => CODE_NODES.has(syntaxTree(state).resolveInner(pos, -1).name);
+  const inCode = (pos) => {
+    const tree = syntaxTree(state);
+    for (const side of [-1, 1]) {
+      let node = tree.resolveInner(pos, side);
+      while (node) {
+        if (CODE_NODES.has(node.name)) return true;
+        node = node.parent;
+      }
+    }
+    return false;
+  };
 
   /**
    * 块级标记的「空格提交」门槛。
@@ -820,12 +830,13 @@ export function buildInline(view) {
 
       const mathRe = /(?<![\\$])\$(?!\$)([^$\n]+?)(?<![\\$])\$(?!\$)/g;
       let mm;
-      // 表格行整块已被 widget 顶掉，再往里撒行内装饰会和块级 replaced 区间打架；
+      // 表格行整块已被 widget 顶掉，围栏代码块内部也不是数学公式；
       // 单元格里的公式由 TableWidget 自己用 renderInline 渲染
-      while (!tableLine && (mm = mathRe.exec(text))) {
+      while (!tableLine && !inFence && (mm = mathRe.exec(text))) {
         const mFrom = line.from + mm.index;
         const mTo = mFrom + mm[0].length;
-        if (inCode(mFrom)) continue;
+        if (inCode(mFrom) || inCode(mTo)) continue;
+        if (treeImages.some(([a, b]) => mFrom < b && mTo > a)) continue;
         if (cursorTouches(mFrom, mTo)) continue;
         const d = Decoration.replace({ widget: new MathWidget(mm[1], false, mFrom) });
         deco.push(d.range(mFrom, mTo));

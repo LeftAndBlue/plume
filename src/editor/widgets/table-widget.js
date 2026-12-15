@@ -10,6 +10,7 @@ import {
 } from '../table-model.js';
 import {
   bindTableSelectionDismiss,
+  clearTableSelection,
   getTableSelection,
   paintTableSelection,
   selectedCols,
@@ -44,15 +45,56 @@ export class TableWidget extends WidgetType {
     this.texReady = isTexReady();
   }
   eq(other) {
-    return (
-      other.from === this.from &&
-      other.to === this.to &&
-      other.lineNo === this.lineNo &&
-      other.texReady === this.texReady &&
-      JSON.stringify(other.rows) === JSON.stringify(this.rows) &&
-      JSON.stringify(other.aligns) === JSON.stringify(this.aligns) &&
-      JSON.stringify(other.delimiters) === JSON.stringify(this.delimiters)
-    );
+    if (
+      other.texReady !== this.texReady ||
+      other.rows.length !== this.rows.length ||
+      other.cols !== this.cols ||
+      other.aligns.length !== this.aligns.length ||
+      other.delimiters.length !== this.delimiters.length
+    ) {
+      return false;
+    }
+    for (let i = 0; i < this.aligns.length; i++) {
+      if (other.aligns[i] !== this.aligns[i]) return false;
+    }
+    for (let i = 0; i < this.delimiters.length; i++) {
+      if (other.delimiters[i] !== this.delimiters[i]) return false;
+    }
+    for (let r = 0; r < this.rows.length; r++) {
+      const a = this.rows[r].cells;
+      const b = other.rows[r].cells;
+      if (a.length !== b.length) return false;
+      for (let c = 0; c < a.length; c++) {
+        if (a[c].text !== b[c].text || a[c].raw !== b[c].raw) return false;
+      }
+    }
+    return true;
+  }
+  updateDOM(wrap) {
+    wrap.dataset.line = String(this.lineNo);
+    wrap.dataset.from = String(this.from);
+    wrap.dataset.to = String(this.to);
+    const trs = wrap.querySelectorAll('tr');
+    for (let r = 0; r < this.rows.length && r < trs.length; r++) {
+      const cells = this.rows[r].cells;
+      const tds = trs[r].children;
+      for (let c = 0; c < cells.length && c < tds.length; c++) {
+        const cell = tds[c];
+        if (cell && cell._cell) {
+          cell._cell.from = cells[c].from;
+          cell._cell.to = cells[c].to;
+          cell._cell.tableLine = this.lineNo;
+          cell._cell.tableTo = this.to;
+        }
+      }
+    }
+    return true;
+  }
+  destroy(wrap) {
+    if (typeof wrap?._plumeTableCleanup === 'function') {
+      wrap._plumeTableCleanup();
+      wrap._plumeTableCleanup = null;
+    }
   }
   toDOM(view) {
     const wrap = document.createElement('div');
@@ -62,14 +104,16 @@ export class TableWidget extends WidgetType {
     wrap.dataset.from = String(this.from);
     wrap.dataset.to = String(this.to);
 
+    const currentLineNo = () => Number(wrap.dataset.line || this.lineNo);
     // 光标位置随点击更新：工具条按钮必须作用于「刚点的那一格」，
     // 而不是渲染 widget 时的快照（否则点第三行可能加到第二行上）。
-    let cursor = tableCursorAt(this.lineNo);
+    let cursor = tableCursorAt(currentLineNo());
     const bar = document.createElement('div');
     bar.className = 'cm-table-toolbar';
     bar.addEventListener('mousedown', (e) => e.stopPropagation());
     const act = (mutate) => {
-      editTable(view, this.lineNo, mutate).catch(() => {});
+      if (view.state.readOnly) return;
+      editTable(view, currentLineNo(), mutate).catch(() => {});
     };
     const alignNow = this.aligns[cursor.col] || '';
     const svg = (paths) => {
@@ -183,6 +227,8 @@ export class TableWidget extends WidgetType {
       ),
       '删除表格',
       () => {
+        cancelCellEditor();
+        clearTableSelection(Number(wrap.dataset.line || this.lineNo));
         const from = Number(wrap.dataset.from);
         const to = Number(wrap.dataset.to);
         view.dispatch({ changes: { from, to, insert: '' }, selection: { anchor: from } });
@@ -283,14 +329,23 @@ export class TableWidget extends WidgetType {
             const up = () => {
               window.removeEventListener('mousemove', move);
               window.removeEventListener('mouseup', up);
+              window.removeEventListener('blur', up);
               wrap.classList.remove('is-resizing');
               handle.classList.remove('is-dragging');
               if (moved) {
                 act((rows) => setTableColumnWidths(rows, currentWidths, this.aligns));
               }
             };
+            const prevCleanup = wrap._plumeTableCleanup;
+            wrap._plumeTableCleanup = () => {
+              if (prevCleanup) prevCleanup();
+              window.removeEventListener('mousemove', move);
+              window.removeEventListener('mouseup', up);
+              window.removeEventListener('blur', up);
+            };
             window.addEventListener('mousemove', move);
             window.addEventListener('mouseup', up, { once: true });
+            window.addEventListener('blur', up, { once: true });
           });
           cell.appendChild(handle);
         }
@@ -308,8 +363,7 @@ export class TableWidget extends WidgetType {
     scroll.appendChild(table);
     wrap.appendChild(scroll);
 
-    const lineNo = this.lineNo;
-    const paint = () => paintTableSelection(wrap, lineNo);
+    const paint = () => paintTableSelection(wrap, currentLineNo());
     let drag = null;
 
     /** 拖选时按坐标找格子；只认当前这张表，越过表格边界就忽略 */
@@ -321,6 +375,12 @@ export class TableWidget extends WidgetType {
     const stopDrag = () => {
       document.removeEventListener('mousemove', onMove, true);
       document.removeEventListener('mouseup', onUp, true);
+      window.removeEventListener('blur', onUp);
+    };
+    const prevCleanupDrag = wrap._plumeTableCleanup;
+    wrap._plumeTableCleanup = () => {
+      if (prevCleanupDrag) prevCleanupDrag();
+      stopDrag();
     };
     const onMove = (ev) => {
       if (!drag) return;
@@ -334,10 +394,11 @@ export class TableWidget extends WidgetType {
         // mousedown 时已经打开了这一格的编辑器；确认是拖动就丢掉它（内容未改），转为选区
         cancelCellEditor();
       }
+      const ln = currentLineNo();
       if (drag.mode === 'row') {
-        setTableSelection(lineNo, { row: drag.anchorRow, col: 0 }, { row: pos.row, col: this.cols - 1 });
+        setTableSelection(ln, { row: drag.anchorRow, col: 0 }, { row: pos.row, col: this.cols - 1 });
       } else {
-        setTableSelection(lineNo, drag.start, pos);
+        setTableSelection(ln, drag.start, pos);
       }
       paint();
       refreshAlign();
@@ -351,25 +412,27 @@ export class TableWidget extends WidgetType {
       if (e.button !== 0) return;
       if (e.target instanceof Element && e.target.closest('.cm-table-toolbar')) return;
       e.preventDefault();
+      if (view.state.readOnly) return;
       const hit = e.target instanceof Element ? e.target.closest('td, th') : null;
       if (!hit || !hit._cell) return; // 点在边框或留白上不退回源码
       cursor = { row: hit._cell.row, col: hit._cell.col };
       refreshAlign();
 
+      const ln = currentLineNo();
       // 行选择只认明确的把手元素。不要用 clientX 猜「左边缘」：
       // 合成事件（自检）不带坐标，clientX=0 会把每个第一列格子都误判成把手。
       const onHandle = e.target instanceof Element && e.target.classList.contains('cm-table-rowsel');
-      const prev = getTableSelection(lineNo);
+      const prev = getTableSelection(ln);
 
       if (onHandle) {
         // 行首：一下选中整行；Shift 从上次锚点扩到这一行；按住拖动跨行选多行
         const anchorRow = e.shiftKey && prev ? prev.anchor.row : hit._cell.row;
-        setTableSelection(lineNo, { row: anchorRow, col: 0 }, { row: hit._cell.row, col: this.cols - 1 });
+        setTableSelection(ln, { row: anchorRow, col: 0 }, { row: hit._cell.row, col: this.cols - 1 });
         paint();
         refreshAlign();
         drag = { mode: 'row', anchorRow };
       } else if (e.shiftKey && prev) {
-        setTableSelection(lineNo, prev.anchor, { row: hit._cell.row, col: hit._cell.col });
+        setTableSelection(ln, prev.anchor, { row: hit._cell.row, col: hit._cell.col });
         paint();
         refreshAlign();
         drag = null;
@@ -387,6 +450,7 @@ export class TableWidget extends WidgetType {
       if (drag) {
         document.addEventListener('mousemove', onMove, true);
         document.addEventListener('mouseup', onUp, true);
+        window.addEventListener('blur', onUp);
       }
     });
     return wrap;

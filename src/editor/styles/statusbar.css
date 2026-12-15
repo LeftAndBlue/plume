@@ -105,7 +105,7 @@
   border: none;
   border-radius: 4px;
   padding: 2px 8px;
-  background: var(--danger-bg, rgba(229, 72, 77, 0.14));
+  background: var(--danger-soft, rgba(229, 72, 77, 0.14));
   color: var(--danger, #e5484d);
   font-family: inherit;
   font-size: 12px;
@@ -114,7 +114,8 @@
 }
 
 .st-save-error:hover {
-  background: var(--danger-bg-hover, rgba(229, 72, 77, 0.24));
+  background: var(--danger-soft, rgba(229, 72, 77, 0.24));
+  filter: brightness(0.95);
 }
 
 /* ---------------- CodeMirror 容器 ---------------- */

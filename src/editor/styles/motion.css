@@ -66,7 +66,7 @@
     background-color: transparent;
   }
   40% {
-    background-color: #ffe58a;
+    background-color: var(--mark-bg, rgba(255, 229, 138, 0.45));
   }
 }
 
@@ -266,7 +266,7 @@ body[data-side="files"] #file-tree {
 }
 
 .cm-line.blink-area {
-  animation: blink-bg 1s ease 8;
+  animation: blink-bg 0.9s ease 2;
 }
 
 .motion-spin {
@@ -818,7 +818,7 @@ body.sidebar-dragging #workspace {
 .ask-actions .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--bg, #fff);
 }
 
 .ask-actions .btn-danger {

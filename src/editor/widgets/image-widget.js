@@ -125,8 +125,6 @@ export class ImageWidget extends WidgetType {
       other.src === this.src &&
       other.alt === this.alt &&
       other.title === this.title &&
-      other.from === this.from &&
-      other.to === this.to &&
       other.inline === this.inline &&
       other.base === this.base &&
       other.editing === this.editing &&
@@ -134,6 +132,17 @@ export class ImageWidget extends WidgetType {
       other.align === this.align &&
       other.attrs === this.attrs
     );
+  }
+  updateDOM(dom) {
+    dom.dataset.from = String(this.from);
+    dom.dataset.to = String(this.to);
+    return true;
+  }
+  destroy(dom) {
+    if (typeof dom?._plumeCleanup === 'function') {
+      dom._plumeCleanup();
+      dom._plumeCleanup = null;
+    }
   }
   toDOM(view) {
     const showUrl = this.editing && !this.inline;
@@ -195,22 +204,32 @@ export class ImageWidget extends WidgetType {
       const onUp = () => {
         window.removeEventListener('mousemove', onMove);
         window.removeEventListener('mouseup', onUp);
+        window.removeEventListener('blur', onUp);
+        wrap._plumeCleanup = null;
         wrap.classList.remove('is-resizing');
         sizeTip.hidden = true;
-        if (nextW === startW) return;
+        if (nextW === startW || view.state.readOnly) return;
         const doc = view.state.doc;
-        if (this.from < 0 || this.to > doc.length) return;
-        const raw = doc.sliceString(this.from, this.to);
+        const curFrom = Number(wrap.dataset.from ?? this.from);
+        const curTo = Number(wrap.dataset.to ?? this.to);
+        if (curFrom < 0 || curTo > doc.length) return;
+        const raw = doc.sliceString(curFrom, curTo);
         const updated = updateImageWidthAttr(raw, nextW);
         if (updated && updated !== raw) {
           view.dispatch({
-            changes: { from: this.from, to: this.to, insert: updated },
+            changes: { from: curFrom, to: curTo, insert: updated },
             userEvent: 'input',
           });
         }
       };
+      wrap._plumeCleanup = () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+        window.removeEventListener('blur', onUp);
+      };
       window.addEventListener('mousemove', onMove);
       window.addEventListener('mouseup', onUp);
+      window.addEventListener('blur', onUp);
     });
 
     img.addEventListener('dblclick', (e) => {
@@ -241,13 +260,19 @@ export class ImageWidget extends WidgetType {
         busy = true;
         view.dispatch(spec);
       };
+      const curRange = () => ({
+        from: Number(wrap.dataset.from ?? this.from),
+        to: Number(wrap.dataset.to ?? this.to),
+      });
       const removeImage = () => {
+        if (view.state.readOnly) return;
         const doc = view.state.doc;
-        if (this.from < 0 || this.from > doc.length) return;
-        const slice = doc.sliceString(this.from, Math.min(this.to, doc.length));
+        const r = curRange();
+        if (r.from < 0 || r.from > doc.length) return;
+        const slice = doc.sliceString(r.from, Math.min(r.to, doc.length));
         if (!slice.includes('![')) return;
-        let from = this.from;
-        let to = this.to;
+        let from = r.from;
+        let to = r.to;
         const line = doc.lineAt(from);
         if (line.text.trim() === slice.trim()) {
           if (line.number < doc.lines) {
@@ -270,38 +295,49 @@ export class ImageWidget extends WidgetType {
       const commit = (keepEditing) => {
         if (busy) return;
         const raw = input.value.trim();
-        if (raw === original) return;
+        const r = curRange();
+        if (raw === original) {
+          if (!keepEditing) apply({ effects: setEditingImage.of(null) });
+          return;
+        }
+        if (!raw) {
+          // 仅明确清空整框并确认（回车/失焦）才删图，避免编辑 URL 中途误删
+          if (keepEditing) removeImage();
+          else apply({ effects: setEditingImage.of(null) });
+          return;
+        }
         const parsed = parseImageMd(raw);
         if (!parsed) {
-          removeImage();
+          // 语法暂不完整（如漏右括号）时保留原图退出编辑，绝不静默删图
+          if (!keepEditing) apply({ effects: setEditingImage.of(null) });
           return;
         }
         const insert = formatImageMd(parsed.alt, parsed.src, parsed.title, parsed.attrs);
-        if (insert === original) return;
-        const from = this.from;
+        if (insert === original) {
+          if (!keepEditing) apply({ effects: setEditingImage.of(null) });
+          return;
+        }
         apply({
-          changes: { from, to: this.to, insert },
-          selection: { anchor: Math.min(from + 2, from + insert.length - 1) },
+          changes: { from: r.from, to: r.to, insert },
+          selection: { anchor: Math.min(r.from + 2, r.from + insert.length - 1) },
           effects: setEditingImage.of(
-            keepEditing ? { from, to: from + insert.length } : null,
+            keepEditing ? { from: r.from, to: r.from + insert.length } : null,
           ),
         });
       };
       input.addEventListener('mousedown', (e) => e.stopPropagation());
       input.addEventListener('keydown', (e) => {
         e.stopPropagation();
+        if (e.isComposing || e.keyCode === 229) return;
         if (e.key === 'Enter') {
           e.preventDefault();
           commit(true);
         } else if (e.key === 'Escape') {
           e.preventDefault();
-          apply({ selection: { anchor: this.to }, effects: setEditingImage.of(null) });
+          const r = curRange();
+          apply({ selection: { anchor: Math.min(r.to, view.state.doc.length) }, effects: setEditingImage.of(null) });
           view.focus();
         }
-      });
-      input.addEventListener('input', () => {
-        const raw = input.value.trim();
-        if (!raw || /^!\[[^\]]*\]\(\s*\)\s*$/.test(raw)) removeImage();
       });
       input.addEventListener('blur', () => commit(false));
       wrap.insertBefore(input, img);
@@ -320,12 +356,14 @@ export class ImageWidget extends WidgetType {
       if (e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
-      if (this.editing) return;
-      // 选区放进语法内部，编辑态才不会因为光标落在块外面被立刻清掉。
-      const anchor = Math.min(this.from + 2, Math.max(this.from, this.to - 1));
+      if (this.editing || view.state.readOnly) return;
+      const curFrom = Number(wrap.dataset.from ?? this.from);
+      const curTo = Number(wrap.dataset.to ?? this.to);
+      const anchor = Math.min(curFrom + 2, Math.max(curFrom, Math.min(curTo - 1, view.state.doc.length)));
+      // 行内图片没有浮层输入框：直接将光标放进语法内部展开源码；块级图片进入上方语法编辑栏。
       view.dispatch({
         selection: { anchor },
-        effects: setEditingImage.of({ from: this.from, to: this.to }),
+        effects: this.inline ? setEditingImage.of(null) : setEditingImage.of({ from: curFrom, to: curTo }),
         scrollIntoView: false,
       });
       view.focus();

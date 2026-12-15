@@ -78,18 +78,9 @@ const RULES = [
     },
   },
   {
-    lang: 'python',
+    lang: 'rust',
     test(body) {
-      return /^(?:async\s+def|def|class|from\s+[\w.]+\s+import|import\s+\w+|@\w+|if\s+__name__)\b/m.test(body) ||
-        /\bprint\s*\(/.test(body) && /\n/.test(body);
-    },
-  },
-  {
-    lang: 'javascript',
-    test(body) {
-      return /^(?:const|let|var|function|class|import|export|async)\b/m.test(body) ||
-        /\b(?:console\.log|document\.|window\.|module\.exports)\b/.test(body) ||
-        /=>/.test(body) && /[{};]/.test(body);
+      return /^(?:pub\s+)?fn\s+\w+|^(?:use\s+\w+::|let\s+mut\s+\w+\s*=|impl\s+\w+)/m.test(body);
     },
   },
   {
@@ -99,15 +90,25 @@ const RULES = [
     },
   },
   {
-    lang: 'rust',
-    test(body) {
-      return /^(?:fn\s+main|use\s+\w+::|let\s+(?:mut\s+)?\w+\s*=)/m.test(body);
-    },
-  },
-  {
     lang: 'java',
     test(body) {
       return /\bpublic\s+(?:static\s+)?(?:void|class|int|String)\b|\bSystem\.out\.print/.test(body);
+    },
+  },
+  {
+    lang: 'javascript',
+    test(body) {
+      return /^(?:const|let|var|function|export|async\s+function)\b/m.test(body) ||
+        /^import\s+(?:\{[^}]+\}|\*\s+as\s+\w+|\w+)\s+from\s+['"]/m.test(body) ||
+        /\b(?:console\.log|document\.|window\.|module\.exports)\b/.test(body) ||
+        /=>/.test(body) && /[{};]/.test(body);
+    },
+  },
+  {
+    lang: 'python',
+    test(body) {
+      return /^(?:async\s+def|def\s+\w+\s*\(|class\s+\w+\s*[\(:]|from\s+[\w.]+\s+import|import\s+[\w.]+(?:\s+as\s+\w+)?\s*$|if\s+__name__)\b/m.test(body) ||
+        /\bprint\s*\(/.test(body) && /\n/.test(body);
     },
   },
   {

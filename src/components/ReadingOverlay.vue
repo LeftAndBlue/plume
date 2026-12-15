@@ -2,6 +2,7 @@
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import { ArrowUp } from 'lucide-vue-next';
 import { useShellStore } from '../stores/shell.js';
+import { t } from '../i18n.js';
 
 const shell = useShellStore();
 const progress = ref(0);
@@ -97,6 +98,15 @@ watch(tocHovered, (open) => {
 });
 
 watch(
+  () => shell.path,
+  () => {
+    progress.value = 0;
+    showBackTop.value = false;
+    nextTick(() => syncScroll());
+  },
+);
+
+watch(
   () => shell.outlineCurrent,
   () => {
     if (tocHovered.value) scrollCurrentIntoView(false);
@@ -115,7 +125,7 @@ watch(
     v-if="showTocRail"
     class="floating-toc"
     :class="{ 'is-open': tocHovered }"
-    aria-label="文档目录"
+    :aria-label="t('overlay.tocAria')"
     @mouseenter="tocHovered = true"
     @mouseleave="tocHovered = false"
   >
@@ -124,12 +134,16 @@ watch(
         v-for="(item, index) in shell.outlineItems.slice(0, 32)"
         :key="item.key"
         class="floating-toc-tick"
-        :class="{ 'is-current': shell.outlineCurrent === index }"
+        :class="{
+          'is-current':
+            shell.outlineCurrent === index ||
+            (index === 31 && shell.outlineCurrent >= 31),
+        }"
         :style="{ width: Math.max(6, 16 - (item.level - minLevel) * 3) + 'px' }"
       ></span>
     </div>
     <div class="floating-toc-card">
-      <div class="floating-toc-head">目录</div>
+      <div class="floating-toc-head">{{ t('overlay.toc') }}</div>
       <div ref="tocList" class="floating-toc-list">
         <button
           v-for="(item, index) in shell.outlineItems"
@@ -153,8 +167,8 @@ watch(
     v-show="showBackTop"
     type="button"
     class="back-to-top"
-    title="回到顶部"
-    aria-label="回到顶部"
+    :title="t('overlay.backTop')"
+    :aria-label="t('overlay.backTop')"
     @click="backToTop"
   >
     <ArrowUp :size="15" :stroke-width="2" />

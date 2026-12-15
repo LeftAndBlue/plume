@@ -24,6 +24,27 @@ export function createTabsManager({
 }) {
   /** @type {Array<{ path: string, editorState: any }>} */
   const documentTabs = [];
+  const MAX_CACHED_TAB_STATES = 8;
+  let tabTouchSeq = 0;
+  let openSeq = 0;
+
+  function pruneTabStates() {
+    const cached = documentTabs.filter(
+      (t) =>
+        t.editorState &&
+        !samePath(t.path, state.path) &&
+        !(getSplitPath?.() && samePath(t.path, getSplitPath())),
+    );
+    const totalCached = documentTabs.filter((t) => t.editorState).length;
+    if (totalCached <= MAX_CACHED_TAB_STATES) return;
+    cached.sort((a, b) => (a.lastUsed || 0) - (b.lastUsed || 0));
+    let toDrop = totalCached - MAX_CACHED_TAB_STATES;
+    for (const tab of cached) {
+      if (toDrop <= 0) break;
+      tab.editorState = null;
+      toDrop--;
+    }
+  }
 
   function persistSession() {
     const studio = getStudio();
@@ -77,7 +98,7 @@ export function createTabsManager({
     if (studio && active && paths.some((p) => samePath(p, active))) {
       try {
         const r = await studio.readFile(active);
-        openDiskDoc(r);
+        openDiskDoc(r, { preserveDraft: true });
         if (
           split &&
           !samePath(split, active) &&
@@ -95,20 +116,25 @@ export function createTabsManager({
   }
 
   function remapDocumentTabs(source, dest) {
-    const norm = (p) => String(p).toLowerCase();
+    const norm = (p) => String(p || '').replace(/\\/g, '/').toLowerCase();
+    const srcNorm = norm(source);
     for (const tab of documentTabs) {
-      if (samePath(tab.path, source)) tab.path = dest;
-      else if (norm(tab.path).startsWith(norm(source) + '\\') || norm(tab.path).startsWith(norm(source) + '/')) {
+      if (samePath(tab.path, source)) {
+        tab.path = dest;
+        tab.editorState = null;
+      } else if (norm(tab.path).startsWith(srcNorm + '/')) {
         tab.path = dest + tab.path.slice(source.length);
+        tab.editorState = null;
       }
     }
   }
 
   function removeDocumentTabsUnder(source) {
-    const norm = (p) => String(p).toLowerCase();
+    const norm = (p) => String(p || '').replace(/\\/g, '/').toLowerCase();
+    const srcNorm = norm(source);
     for (let i = documentTabs.length - 1; i >= 0; i--) {
       const p = norm(documentTabs[i].path);
-      if (samePath(documentTabs[i].path, source) || p.startsWith(norm(source) + '\\') || p.startsWith(norm(source) + '/')) {
+      if (samePath(documentTabs[i].path, source) || p.startsWith(srcNorm + '/')) {
         documentTabs.splice(i, 1);
       }
     }
@@ -118,18 +144,23 @@ export function createTabsManager({
     if (!tabsEnabled || !oldPath) return;
     let tab = documentTabs.find((item) => samePath(item.path, oldPath));
     if (!tab) {
-      tab = { path: oldPath, editorState: null };
+      tab = { path: oldPath, editorState: null, lastUsed: 0 };
       documentTabs.push(tab);
     }
-    if (samePath(oldPath, state.path)) tab.editorState = view.state;
+    tab.lastUsed = ++tabTouchSeq;
+    if (samePath(oldPath, state.path)) {
+      tab.editorState = view.state;
+      pruneTabStates();
+    }
   }
 
   function findCachedTab(pathOrName, text) {
-    return (
+    const found =
       documentTabs.find(
         (item) => samePath(item.path, pathOrName) && item.editorState?.doc.toString() === text,
-      ) || null
-    );
+      ) || null;
+    if (found) found.lastUsed = ++tabTouchSeq;
+    return found;
   }
 
   function replaceTabPath(oldPath, newPath) {
@@ -159,14 +190,17 @@ export function createTabsManager({
       onFocusPane?.('split');
       return;
     }
+    const mySeq = ++openSeq;
     if (!(await settleCurrentDocument())) return;
+    if (mySeq !== openSeq) return;
     const studio = getStudio();
     if (!studio?.readFile) return;
     try {
       const r = await studio.readFile(path);
+      if (mySeq !== openSeq) return;
       openDiskDoc(r);
     } catch (err) {
-      flash('打开标签失败：' + (err?.message || err));
+      if (mySeq === openSeq) flash('打开标签失败：' + (err?.message || err));
     }
   }
 
@@ -182,8 +216,11 @@ export function createTabsManager({
       return;
     }
     const active = samePath(tab.path, state.path);
+    const mySeq = ++openSeq;
     if (active && !(await settleCurrentDocument())) return;
+    if (mySeq !== openSeq) return;
     const index = documentTabs.indexOf(tab);
+    if (index < 0) return;
     documentTabs.splice(index, 1);
     if (active) {
       const next = documentTabs[Math.max(0, index - 1)];
@@ -194,13 +231,14 @@ export function createTabsManager({
       if (next && studio?.readFile) {
         try {
           const r = await studio.readFile(next.path);
+          if (mySeq !== openSeq) return;
           openDiskDoc(r, { snapshotOld: false });
           return;
         } catch {
           /* 文件已被外部删除时退回空白文档 */
         }
       }
-      loadDoc('', null, { snapshotOld: false });
+      if (mySeq === openSeq) loadDoc('', null, { snapshotOld: false });
     } else {
       syncTabs();
     }

@@ -125,15 +125,34 @@ export function extractThemeTokens(themeId = 'white', computedStyle = null) {
   };
 }
 
+function sanitizeStyleAttr(style) {
+  // 字体栈（如 "PingFang SC", "JetBrains Mono"）带双引号时会提前闭合 style="..." 属性，统一转单引号。
+  return String(style || '').replace(/"/g, "'");
+}
+
+function unescPlain(s) {
+  return String(s || '')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
 function appendInlineStyle(openTag, style) {
   if (!style) return openTag;
+  const safe = sanitizeStyleAttr(style);
   if (/\bstyle="/i.test(openTag)) {
     return openTag.replace(/\bstyle="([^"]*)"/i, (_, prev) => {
       const sep = prev.trim().endsWith(';') || !prev.trim() ? '' : ';';
-      return `style="${prev}${sep}${style}"`;
+      // 保留标签已有的 text-align（如 Markdown 表格居中/右对齐表头），不被默认样式覆盖
+      const filtered = /\btext-align\s*:/i.test(prev)
+        ? safe.replace(/text-align\s*:[^;]+;?/gi, '')
+        : safe;
+      return `style="${prev}${sep}${filtered}"`;
     });
   }
-  return openTag.replace(/>$/, ` style="${style}">`);
+  return openTag.replace(/>$/, ` style="${safe}">`);
 }
 
 /**
@@ -209,15 +228,19 @@ export function styleWeChatHtml(rawHtml, { themeId = 'white', tokens = null } = 
     return style ? appendInlineStyle(full, style) : full;
   });
 
-  const wrapperStyle = `font-family:${tk.fontBody};font-size:${tk.fontSize};line-height:${tk.lineHeight};color:${tk.text};background-color:${tk.bg};word-break:break-word;`;
+  const wrapperStyle = sanitizeStyleAttr(
+    `font-family:${tk.fontBody};font-size:${tk.fontSize};line-height:${tk.lineHeight};color:${tk.text};background-color:${tk.bg};word-break:break-word;`
+  );
   const html = `<section data-plume-theme="${themeId}" style="${wrapperStyle}">${styled}</section>`;
 
-  const plain = htmlInput
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|h[1-6]|tr|blockquote|pre)>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  const plain = unescPlain(
+    htmlInput
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(p|div|li|h[1-6]|tr|blockquote|pre)>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+  );
 
   return { html, plain };
 }

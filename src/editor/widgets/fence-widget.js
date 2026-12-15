@@ -37,6 +37,7 @@ export class FenceChipWidget extends WidgetType {
   }
   /** 改语言 = 只改围栏行里 ``` 后面那一段，代码正文一个字不动 */
   setLang(view, lang) {
+    if (view.state.readOnly) return;
     const to = Math.max(this.infoFrom, this.infoTo);
     view.dispatch({
       changes: { from: this.infoFrom, to, insert: lang },
@@ -103,6 +104,7 @@ export class FenceLangWidget extends WidgetType {
     );
   }
   setLang(view, lang) {
+    if (view.state.readOnly) return;
     const to = Math.max(this.infoFrom, this.infoTo);
     view.dispatch({
       changes: { from: this.infoFrom, to, insert: lang },
@@ -119,6 +121,7 @@ export class FenceLangWidget extends WidgetType {
     el.addEventListener('mousedown', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (view.state.readOnly) return;
       openLangMenu(el, this.lang, (lang) => this.setLang(view, lang));
     });
     return el;

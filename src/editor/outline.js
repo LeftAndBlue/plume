@@ -11,20 +11,38 @@ export function buildOutline(state) {
   const items = [];
   let inFence = false;
   let fenceMark = '';
-  for (let i = 1; i <= doc.lines; i++) {
+  let fenceLen = 0;
+  let i = 1;
+  // 跳过文首 YAML Front Matter（避免把末尾 --- 前的一行误判为 Setext H2 标题）
+  if (doc.lines >= 3 && /^---\s*$/.test(doc.line(1).text)) {
+    for (let j = 2; j <= doc.lines; j++) {
+      const t = doc.line(j).text;
+      if (/^(?:---|\.\.\.)\s*$/.test(t)) {
+        i = j + 1;
+        break;
+      }
+    }
+  }
+  for (; i <= doc.lines; i++) {
     const text = doc.line(i).text;
-    const f = /^\s{0,3}(`{3,}|~{3,})/.exec(text);
+    const f = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(text);
     if (f) {
+      const ch = f[1][0];
+      const len = f[1].length;
       if (!inFence) {
         inFence = true;
-        fenceMark = f[1][0];
-      } else if (f[1][0] === fenceMark) {
+        fenceMark = ch;
+        fenceLen = len;
+        continue;
+      } else if (ch === fenceMark && len >= fenceLen && !f[2].trim()) {
         inFence = false;
+        fenceLen = 0;
+        continue;
       }
-      continue;
     }
     if (inFence) continue;
-    const m = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(text);
+    // 尾部关闭 # 必须前面有空白（符合 CommonMark），避免把 `## C#` 截断成 `C`
+    const m = /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(text);
     if (m) {
       items.push({ level: m[1].length, text: plainInline(m[2]) || '(空标题)', pos: doc.line(i).from });
       continue;

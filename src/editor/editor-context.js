@@ -1,6 +1,7 @@
 import { EditorView } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { ACCEL } from "./shortcuts.js";
+import { t } from "../i18n.js";
 import { formatImageMd, parseImageMd, setEditingImage } from "./widgets.js";
 import {
   clearTableCells,
@@ -253,6 +254,8 @@ export function createEditorContext({
       return copyText([head, delim, ...body].join("\n") + "\n", "已复制选中区域");
     };
     const deleteTable = () => {
+      cancelCellEditor();
+      clearTableSelection(lineNo);
       const from = Number(wrap.dataset.from);
       const to = Number(wrap.dataset.to);
       view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
@@ -345,7 +348,12 @@ export function createEditorContext({
           {
             label: manyRows ? "整块上移" : "上移该行",
             accel: "Alt+↑",
-            disabled: manyRows ? Math.min(...selRows.filter((r) => r >= 1), 0) <= 1 : row <= 1,
+            disabled: manyRows
+              ? (() => {
+                  const bodySel = selRows.filter((r) => r >= 1);
+                  return !bodySel.length || Math.min(...bodySel) <= 1;
+                })()
+              : row <= 1,
             action: () => {
               const targetRows = manyRows ? selRows.filter((r) => r >= 1) : [row];
               return editTable(view, lineNo, (rows) => moveTableRowsBlock(rows, targetRows, -1)).then((ok) => {
@@ -563,15 +571,27 @@ export function createEditorContext({
     const view = getPrimaryView();
     const info = imageSourceRange(el);
     if (!info || !state.path || !window.studio) return flash("请先保存文档，再整理本地图片");
+    const targetPath = state.path;
     const invoke = move ? window.studio.moveImages : window.studio.collectImages;
-    const mapped = await invoke([info.src], state.path, currentImageFolder());
-    const next = mapped[info.src];
+    const mapped = await invoke([info.src], targetPath, currentImageFolder());
+    const entry = mapped?.[info.src];
+    const next = typeof entry === "string" ? entry : entry?.rel;
     if (!next) throw new Error("远程图片或失效路径不能整理");
     if (next === info.src) return flash("图片已经在当前目录");
+    if (state.path !== targetPath) return;
+    const curDoc = view.state.doc;
+    let from = info.from;
+    let to = info.to;
+    if (to > curDoc.length || curDoc.sliceString(from, to) !== info.raw) {
+      const idx = curDoc.toString().indexOf(info.raw);
+      if (idx < 0) throw new Error("图片源码位置已变化，请重试");
+      from = idx;
+      to = idx + info.raw.length;
+    }
     const at = info.raw.indexOf(info.src);
     if (at < 0) throw new Error("图片源码位置已变化，请重试");
     const raw = info.raw.slice(0, at) + next + info.raw.slice(at + info.src.length);
-    view.dispatch({ changes: { from: info.from, to: info.to, insert: raw } });
+    view.dispatch({ changes: { from, to, insert: raw } });
     flash(move ? "图片已移动并更新引用；原文件已移到回收站" : "图片已复制并更新引用");
   }
 
@@ -634,69 +654,72 @@ export function createEditorContext({
    */
   function baseEditorContextItems(targetView = activeView()) {
     const empty = targetView.state.selection.main.empty;
+    const ro = !!targetView.state.readOnly;
     return [
       {
         grid: [
-          { icon: "cut", title: "剪切", disabled: empty, action: () => run("cut") },
-          { icon: "copy", title: "复制", disabled: empty, action: () => run("copy") },
-          { icon: "paste", title: "粘贴", action: () => run("paste") },
+          { icon: "cut", title: t("ctx.cut"), disabled: empty || ro, action: () => run("cut") },
+          { icon: "copy", title: t("ctx.copy"), disabled: empty, action: () => run("copy") },
+          { icon: "paste", title: t("ctx.paste"), disabled: ro, action: () => run("paste") },
           {
             icon: "trash",
-            title: "删除所选",
-            disabled: empty,
+            title: t("ctx.delete"),
+            disabled: empty || ro,
             action: () => targetView.dispatch(targetView.state.replaceSelection("")),
           },
         ],
       },
       {
-        label: "复制 / 粘贴为…",
+        label: t("ctx.copyPasteAs"),
         children: [
-          { label: "复制为 Markdown", disabled: empty, action: () => run("copy-markdown") },
-          { label: "复制为公众号 / 富文本样式", action: () => run("copy-wechat") },
-          { label: "粘贴为纯文本", action: () => run("paste-plain") },
-          { label: "全选", accel: ACCEL["select-all"], action: () => run("select-all") },
+          { label: t("ctx.copyMarkdown"), accel: ACCEL["copy-markdown"], disabled: empty, action: () => run("copy-markdown") },
+          { label: t("ctx.copyWechat"), action: () => run("copy-wechat") },
+          { label: t("ctx.pastePlain"), accel: ACCEL["paste-plain"], disabled: ro, action: () => run("paste-plain") },
+          { label: t("ctx.selectAll"), accel: ACCEL["select-all"], action: () => run("select-all") },
         ],
       },
       {
         grid: [
-          { label: "B", title: "加粗", cls: "is-bold", action: () => run("bold") },
-          { label: "I", title: "斜体", cls: "is-italic", action: () => run("italic") },
-          { icon: "code", title: "行内代码", action: () => run("code") },
-          { icon: "link", title: "插入链接", action: () => run("link") },
+          { label: "B", title: t("ctx.bold"), cls: "is-bold", disabled: ro, action: () => run("bold") },
+          { label: "I", title: t("ctx.italic"), cls: "is-italic", disabled: ro, action: () => run("italic") },
+          { icon: "code", title: t("ctx.inlineCode"), disabled: ro, action: () => run("code") },
+          { icon: "link", title: t("ctx.link"), disabled: ro, action: () => run("link") },
         ],
       },
       {
         grid: [
-          { label: "❝", title: "引用", action: () => run("quote") },
-          { label: "1.", title: "有序列表", action: () => run("ol") },
-          { label: "•", title: "无序列表", action: () => run("ul") },
-          { label: "☑", title: "任务列表", action: () => run("task") },
+          { label: "❝", title: t("ctx.quote"), disabled: ro, action: () => run("quote") },
+          { label: "1.", title: t("ctx.ol"), disabled: ro, action: () => run("ol") },
+          { label: "•", title: t("ctx.ul"), disabled: ro, action: () => run("ul") },
+          { label: "☑", title: t("ctx.task"), disabled: ro, action: () => run("task") },
         ],
       },
       {
-        label: "段落",
+        label: t("ctx.paragraph"),
+        disabled: ro,
         children: [
-          { label: "正文", action: () => run("p") },
-          { label: "一级标题", accel: "Ctrl+1", action: () => run("h1") },
-          { label: "二级标题", accel: "Ctrl+2", action: () => run("h2") },
-          { label: "三级标题", accel: "Ctrl+3", action: () => run("h3") },
-          { label: "四级标题", action: () => run("h4") },
-          { label: "五级标题", action: () => run("h5") },
-          { label: "六级标题", action: () => run("h6") },
+          { label: t("ctx.body"), accel: ACCEL.p, disabled: ro, action: () => run("p") },
+          { label: t("ctx.h1"), accel: ACCEL.h1, disabled: ro, action: () => run("h1") },
+          { label: t("ctx.h2"), accel: ACCEL.h2, disabled: ro, action: () => run("h2") },
+          { label: t("ctx.h3"), accel: ACCEL.h3, disabled: ro, action: () => run("h3") },
+          { label: t("ctx.h4"), accel: ACCEL.h4, disabled: ro, action: () => run("h4") },
+          { label: t("ctx.h5"), accel: ACCEL.h5, disabled: ro, action: () => run("h5") },
+          { label: t("ctx.h6"), accel: ACCEL.h6, disabled: ro, action: () => run("h6") },
           { separator: true },
-          { label: "中英文自动加空格", action: () => run("format-spacing") },
-          { label: "清除格式", disabled: empty, action: () => run("clear-format") },
+          { label: t("ctx.formatSpacing"), disabled: ro, action: () => run("format-spacing") },
+          { label: t("ctx.clearFormat"), disabled: empty || ro, action: () => run("clear-format") },
         ],
       },
       {
-        label: "插入",
+        label: t("ctx.insert"),
+        disabled: ro,
         children: [
-          { label: "图像", action: () => run("image") },
-          { label: "表格…", accel: ACCEL.table, action: () => run("table") },
-          { label: "代码块", action: () => run("fence") },
-          { label: "公式块", action: () => run("math") },
-          { label: "水平分割线", action: () => run("hr") },
-          { label: "内容目录", action: () => run("toc") },
+          { label: t("ctx.image"), disabled: ro, action: () => run("image") },
+          { label: t("ctx.table"), accel: ACCEL.table, disabled: ro, action: () => run("table") },
+          { label: t("ctx.fence"), accel: ACCEL.fence, disabled: ro, action: () => run("fence") },
+          { label: t("ctx.math"), accel: ACCEL.math, disabled: ro, action: () => run("math") },
+          { label: t("ctx.hr"), disabled: ro, action: () => run("hr") },
+          { label: t("ctx.toc"), disabled: ro, action: () => run("toc") },
         ],
       },
     ];

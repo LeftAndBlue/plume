@@ -13,6 +13,7 @@ const tree = inject('fileTree');
 const snippet = computed(() => (props.entry.dir ? '' : fileSnippet(props.entry.snippet, plainInline)));
 const title = computed(() => props.entry.path + (snippet.value ? '\n' + snippet.value : ''));
 const isActive = computed(() => !props.entry.dir && tree.samePath(props.entry.path, shell.path));
+const isSplit = computed(() => !props.entry.dir && !!shell.splitPath && tree.samePath(props.entry.path, shell.splitPath));
 
 const onClick = () => {
   if (props.entry.dir) tree.toggle(props.entry.path);
@@ -30,7 +31,7 @@ const onDrop = (event) => {
 <template>
   <button
     class="ft-row"
-    :class="{ 'is-open': entry.dir && tree.openDirs.has(entry.path), 'is-active': isActive }"
+    :class="{ 'is-open': entry.dir && tree.openDirs.has(entry.path), 'is-active': isActive, 'is-split': isSplit }"
     :data-dir="entry.dir ? '1' : '0'"
     :style="{ paddingLeft: 6 + depth * 12 + 'px' }"
     :title="title"

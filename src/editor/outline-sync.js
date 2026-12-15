@@ -97,7 +97,8 @@ export function createOutlineSync({
    */
   function syncOutlineCurrent() {
     if (!outlineItems.length || outlineMeasurePending) return;
-    if (!sidebarVisible() || sideView() !== 'outline') return;
+    const floatingTocVisible = !sidebarVisible() && !shell.splitPath && !shell.sourceMode && outlineItems.length >= 2;
+    if (!floatingTocVisible && (!sidebarVisible() || sideView() !== 'outline')) return;
     const av = getActiveView();
     outlineMeasurePending = true;
     av.requestMeasure({
@@ -144,12 +145,13 @@ export function createOutlineSync({
   function outlineJump(pos, index) {
     const av = getActiveView();
     if (av === getPrimaryView()) recordJumpOrigin();
-    const isFirstLine = index === 0 && av.state.doc.lineAt(pos).number === 1;
+    const safePos = Math.max(0, Math.min(pos, av.state.doc.length));
+    const isFirstLine = index === 0 && av.state.doc.lineAt(safePos).number === 1;
     // 先聚焦再改选区，确保 CM 同步写入 DOM Selection
     av.contentDOM.focus({ preventScroll: true });
     av.dispatch({
-      selection: { anchor: pos },
-      effects: EditorView.scrollIntoView(pos, {
+      selection: { anchor: safePos },
+      effects: EditorView.scrollIntoView(safePos, {
         y: index === 0 ? 'start' : 'center',
         yMargin: isFirstLine ? 80 : 56,
       }),
@@ -158,7 +160,7 @@ export function createOutlineSync({
     if (isFirstLine) {
       av.scrollDOM.scrollTo({ top: 0 });
     }
-    blinkLine(av, pos);
+    blinkLine(av, safePos);
   }
 
   return {

@@ -17,7 +17,32 @@ import { cloneTableRows } from './table-model.js';
 /** @type {null | {el: HTMLTextAreaElement, view: EditorView, info: object}} */
 let active = null;
 let selfDispatch = false;
-const ESC = (s) => s.replace(/\|/g, '\\|');
+/** 仅转义不在行内代码反引号内的竖线 `|`，避免破坏 `` `a|b` `` 里的代码原意。 */
+function escapeCellPipes(s) {
+  let out = '';
+  let inCode = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '\\' && !inCode && i + 1 < s.length) {
+      out += ch + s[i + 1];
+      i++;
+      continue;
+    }
+    if (ch === '`') {
+      let run = 1;
+      while (s[i + run] === '`') run++;
+      if (!inCode) inCode = run;
+      else if (inCode === run) inCode = 0;
+      out += '`'.repeat(run);
+      i += run - 1;
+      continue;
+    }
+    if (ch === '|' && !inCode) out += '\\|';
+    else out += ch;
+  }
+  return out;
+}
+const ESC = escapeCellPipes;
 // 用定时器而不是 requestAnimationFrame：headless 里页面可能被判为不可见，
 // rAF 会被节流甚至不触发，commit 就会卡在等待里。
 const frame = () => new Promise((r) => setTimeout(r, 24));
@@ -71,12 +96,13 @@ export async function openCellEditor(view, td) {
     info = fresh._cell;
   }
 
+  if (view.state.readOnly) return;
   const rect = td.getBoundingClientRect();
   const cs = getComputedStyle(td);
 
   const ta = document.createElement('textarea');
   ta.className = 'cm-cell-editor';
-  ta.value = info.text;
+  ta.value = String(info.text || '').replace(/<br\s*\/?>/gi, '\n');
   ta.spellcheck = false;
   ta.setAttribute('aria-label', '编辑表格单元格');
   ta.dataset.row = String(info.row);
@@ -127,6 +153,7 @@ export async function openCellEditor(view, td) {
         const to = ta.selectionEnd;
         ta.value = ta.value.slice(0, from) + '\n' + ta.value.slice(to);
         ta.selectionStart = ta.selectionEnd = from + 1;
+        syncHeight();
         return;
       }
       commit(e.altKey ? 'up' : 'down');
@@ -148,20 +175,23 @@ export async function openCellEditor(view, td) {
 
   // 滚动/改窗口时让浮层跟着单元格走（比「一滚就关」更接近直觉），
   // 单元格整体离开视口才收掉。
+  const scrollWrap = td.closest?.('.cm-table-scroll');
   const onScroll = () => {
     if (!active || active.el !== ta) return;
     const r = td.getBoundingClientRect();
     if (r.bottom < 0 || r.top > window.innerHeight) {
-      closeCellEditor({ refocus: false });
+      commit(null, { refocus: false });
       return;
     }
     ta.style.left = Math.round(r.left) + 'px';
     ta.style.top = Math.round(r.top) + 'px';
   };
   view.scrollDOM.addEventListener('scroll', onScroll, { passive: true });
+  scrollWrap?.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('resize', onScroll);
   active.cleanup = () => {
     view.scrollDOM.removeEventListener('scroll', onScroll);
+    scrollWrap?.removeEventListener('scroll', onScroll);
     window.removeEventListener('resize', onScroll);
   };
 }

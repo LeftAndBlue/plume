@@ -41,7 +41,7 @@ function onChromeMouseDown(event) {
   <header id="chrome" @mousedown="onChromeMouseDown">
     <!-- 汉堡按钮由 menubar.js 填充并接管（Typora 式菜单页） -->
     <button id="menu-toggle" class="menu-toggle" type="button" :title="t('chrome.menu')" :aria-label="t('chrome.menu')" @mousedown.stop></button>
-    <div class="chrome-title" :title="t('chrome.dragHint')" @dblclick="onTitleDblClick">
+    <div class="chrome-title" :title="t('chrome.dragHint')">
       <span id="st-file">{{ shell.activePane === 'split' && shell.splitPath ? shell.splitFileName : shell.fileName }}</span>
       <span id="st-dirty" class="st-dirty">{{ (shell.activePane === 'split' && shell.splitPath ? shell.splitDirty : shell.dirty) ? t('chrome.unsaved') : '' }}</span>
     </div>

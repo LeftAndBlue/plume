@@ -57,11 +57,6 @@ export function createDraftUI({
       encoding: state.encoding,
       updatedAt: Date.now(),
     };
-    try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify(snapshot));
-    } catch {
-      /* 配额不足或隐私模式下退化为普通未保存提示 */
-    }
     upsertDraftEntry(snapshot);
   }
 
