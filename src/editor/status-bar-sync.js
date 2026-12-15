@@ -116,7 +116,7 @@ export function createStatusBarSync({ shell, state, activeDocContext, activeView
       getCodeFences(targetView.state).some(
         (block) => !isFenceDraft(block) && sel.from >= block.from && sel.to <= block.to,
       );
-    if (sel.empty || !targetView.hasFocus || inCodeBlock) {
+    if (sel.empty || !targetView.hasFocus || inCodeBlock || targetView.state.readOnly) {
       pop.hidden = true;
       return;
     }

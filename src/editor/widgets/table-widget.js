@@ -44,8 +44,9 @@ export class TableWidget extends WidgetType {
     // 单元格里的公式依赖 katex；懒加载就绪前后渲染结果不同，eq 要能区分。
     this.texReady = isTexReady();
   }
-  eq(other) {
+  sameContent(other) {
     if (
+      !other ||
       other.texReady !== this.texReady ||
       other.rows.length !== this.rows.length ||
       other.cols !== this.cols ||
@@ -70,7 +71,19 @@ export class TableWidget extends WidgetType {
     }
     return true;
   }
-  updateDOM(wrap) {
+  eq(other) {
+    return (
+      other.from === this.from &&
+      other.to === this.to &&
+      other.lineNo === this.lineNo &&
+      this.sameContent(other)
+    );
+  }
+  updateDOM(wrap, _view, oldWidget) {
+    // CM6 仅在 eq() 为 false 时调用 updateDOM：
+    // 只有「表格内容/对齐/列宽未变、仅因上方编辑导致坐标偏移」时才原地刷新坐标并复用 DOM；
+    // 一旦内容或结构有变化必须返回 false，让 CM6 立刻重绘 toDOM()。
+    if (!(oldWidget instanceof TableWidget) || !this.sameContent(oldWidget)) return false;
     wrap.dataset.line = String(this.lineNo);
     wrap.dataset.from = String(this.from);
     wrap.dataset.to = String(this.to);
@@ -105,6 +118,11 @@ export class TableWidget extends WidgetType {
     wrap.dataset.to = String(this.to);
 
     const currentLineNo = () => Number(wrap.dataset.line || this.lineNo);
+    const cleanups = new Set();
+    wrap._plumeTableCleanup = () => {
+      for (const fn of cleanups) fn();
+      cleanups.clear();
+    };
     // 光标位置随点击更新：工具条按钮必须作用于「刚点的那一格」，
     // 而不是渲染 widget 时的快照（否则点第三行可能加到第二行上）。
     let cursor = tableCursorAt(currentLineNo());
@@ -161,7 +179,7 @@ export class TableWidget extends WidgetType {
     const toolsLeft = document.createElement('div');
     toolsLeft.className = 'cm-table-tools';
     const targetCols = () => {
-      const cols = selectedCols(this.lineNo);
+      const cols = selectedCols(currentLineNo());
       return cols.length ? cols : [cursor.col];
     };
     const alignLeft = iconBtn(
@@ -227,10 +245,12 @@ export class TableWidget extends WidgetType {
       ),
       '删除表格',
       () => {
+        if (view.state.readOnly) return;
         cancelCellEditor();
-        clearTableSelection(Number(wrap.dataset.line || this.lineNo));
+        clearTableSelection(currentLineNo());
         const from = Number(wrap.dataset.from);
         const to = Number(wrap.dataset.to);
+        if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to > view.state.doc.length || to < from) return;
         view.dispatch({ changes: { from, to, insert: '' }, selection: { anchor: from } });
       },
     );
@@ -302,6 +322,7 @@ export class TableWidget extends WidgetType {
           handle.className = 'cm-table-resize';
           handle.title = '拖动调整列宽';
           handle.addEventListener('mousedown', (e) => {
+            if (view.state.readOnly) return;
             e.preventDefault();
             e.stopPropagation();
             commitCellEditor().catch(() => {});
@@ -326,23 +347,21 @@ export class TableWidget extends WidgetType {
                 colEl.style.width = ((currentWidths[idx] / sum) * 100).toFixed(3) + '%';
               });
             };
-            const up = () => {
+            const cleanupResize = () => {
               window.removeEventListener('mousemove', move);
               window.removeEventListener('mouseup', up);
               window.removeEventListener('blur', up);
+              cleanups.delete(cleanupResize);
+            };
+            const up = () => {
+              cleanupResize();
               wrap.classList.remove('is-resizing');
               handle.classList.remove('is-dragging');
               if (moved) {
                 act((rows) => setTableColumnWidths(rows, currentWidths, this.aligns));
               }
             };
-            const prevCleanup = wrap._plumeTableCleanup;
-            wrap._plumeTableCleanup = () => {
-              if (prevCleanup) prevCleanup();
-              window.removeEventListener('mousemove', move);
-              window.removeEventListener('mouseup', up);
-              window.removeEventListener('blur', up);
-            };
+            cleanups.add(cleanupResize);
             window.addEventListener('mousemove', move);
             window.addEventListener('mouseup', up, { once: true });
             window.addEventListener('blur', up, { once: true });
@@ -377,11 +396,7 @@ export class TableWidget extends WidgetType {
       document.removeEventListener('mouseup', onUp, true);
       window.removeEventListener('blur', onUp);
     };
-    const prevCleanupDrag = wrap._plumeTableCleanup;
-    wrap._plumeTableCleanup = () => {
-      if (prevCleanupDrag) prevCleanupDrag();
-      stopDrag();
-    };
+    cleanups.add(stopDrag);
     const onMove = (ev) => {
       if (!drag) return;
       const c = cellFromPoint(ev.clientX, ev.clientY);
@@ -442,8 +457,8 @@ export class TableWidget extends WidgetType {
           start: { row: hit._cell.row, col: hit._cell.col },
           moved: false,
         };
-        // 单击语义不变：按下就打开就地编辑器（自检与外部驱动只发 mousedown）
-        Promise.resolve(openCellEditor(view, hit)).catch((err) => {
+        // 单击语义不变：按下就打开就地编辑器（透传点击坐标以直接落光标，不强行全选）
+        Promise.resolve(openCellEditor(view, hit, { clientX: e.clientX, clientY: e.clientY })).catch((err) => {
           window.__cellErr = String((err && err.stack) || err);
         });
       }

@@ -10,11 +10,13 @@
  * 坐标：每个单元格在渲染时就拿到了它在源码里的 [from, to)，
  * 提交时直接 replace，不需要任何反解。
  */
-import { EditorView } from '@codemirror/view';
+import { EditorState, Prec } from '@codemirror/state';
+import { Decoration, EditorView, ViewPlugin, keymap } from '@codemirror/view';
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { scanTables, splitTableRow } from './rich-doc.js';
 import { cloneTableRows } from './table-model.js';
 
-/** @type {null | {el: HTMLTextAreaElement, view: EditorView, info: object}} */
+/** @type {null | {el: HTMLElement, view: EditorView, cellView?: EditorView, info: object, td: HTMLElement, rect: DOMRect, cleanup?: () => void}} */
 let active = null;
 let selfDispatch = false;
 /** 仅转义不在行内代码反引号内的竖线 `|`，避免破坏 `` `a|b` `` 里的代码原意。 */
@@ -79,11 +81,334 @@ async function waitCell(view, lineNo, row, col, tries = 6, gap = 40) {
   return null;
 }
 
-/** 在单元格原位盖一层 textarea */
-export async function openCellEditor(view, td) {
+/**
+ * 将渲染后单元格里的可见字符偏移映射到原始 Markdown 文本偏移，
+ * 使点击 `**新功能从零开发**` 内部或末尾时，光标直接落在对应文字处（贴近 Typora 手感）。
+ */
+export function mapVisibleOffsetToRaw(raw, visOffset) {
+  const s = String(raw || '');
+  const target = Math.max(0, Number(visOffset) || 0);
+  let vis = 0;
+  let i = 0;
+  while (i < s.length) {
+    // 命中非零目标偏移时直接停在闭合标记之前，使末尾继续打字仍留在粗体/代码内部（贴近 Typora）
+    if (target > 0 && vis === target) return i;
+    if (s[i] === '\\' && i + 1 < s.length) {
+      if (vis === target) return i;
+      i += 2;
+      vis++;
+      continue;
+    }
+    if (
+      s.startsWith('**', i) ||
+      s.startsWith('__', i) ||
+      s.startsWith('~~', i) ||
+      s.startsWith('==', i)
+    ) {
+      i += 2;
+      continue;
+    }
+    if (s[i] === '*' || s[i] === '`') {
+      i += 1;
+      continue;
+    }
+    if (s[i] === '[') {
+      const closeBracket = s.indexOf('](', i + 1);
+      if (closeBracket > i) {
+        const closeParen = s.indexOf(')', closeBracket + 2);
+        if (closeParen > closeBracket) {
+          const labelLen = closeBracket - (i + 1);
+          if (target <= vis + labelLen) {
+            return i + 1 + (target - vis);
+          }
+          vis += labelLen;
+          i = closeParen + 1;
+          continue;
+        }
+      }
+    }
+    if (vis === target) return i;
+    i++;
+    vis++;
+  }
+  return s.length;
+}
+
+function caretOffsetFromPoint(td, clientX, clientY, rawValue) {
+  if (!Number.isFinite(clientX) || !Number.isFinite(clientY) || (clientX === 0 && clientY === 0)) {
+    return rawValue.length;
+  }
+  let targetNode = null;
+  let targetOffset = 0;
+  try {
+    if (typeof document.caretPositionFromPoint === 'function') {
+      const pos = document.caretPositionFromPoint(clientX, clientY);
+      if (pos) {
+        targetNode = pos.offsetNode;
+        targetOffset = pos.offset;
+      }
+    } else if (typeof document.caretRangeFromPoint === 'function') {
+      const range = document.caretRangeFromPoint(clientX, clientY);
+      if (range) {
+        targetNode = range.startContainer;
+        targetOffset = range.startOffset;
+      }
+    }
+  } catch {
+    return rawValue.length;
+  }
+  if (!targetNode || (typeof td.contains === 'function' && !td.contains(targetNode))) {
+    return rawValue.length;
+  }
+  let visOffset = 0;
+  let found = false;
+  const walk = (node) => {
+    if (found || !node) return;
+    if (node.nodeType === 1) {
+      if (node.classList?.contains('cm-table-rowsel') || node.classList?.contains('cm-table-resize')) return;
+      if (node.tagName === 'BR') {
+        if (node === targetNode) {
+          found = true;
+          return;
+        }
+        visOffset += 1;
+        return;
+      }
+      if (node === targetNode) {
+        const children = node.childNodes || [];
+        const limit = Math.min(targetOffset, children.length);
+        for (let k = 0; k < limit; k++) walk(children[k]);
+        found = true;
+        return;
+      }
+      for (const child of node.childNodes || []) {
+        walk(child);
+        if (found) return;
+      }
+      return;
+    }
+    if (node.nodeType === 3) {
+      const text = node.nodeValue || '';
+      if (node === targetNode) {
+        visOffset += Math.min(targetOffset, text.length);
+        found = true;
+        return;
+      }
+      visOffset += text.length;
+    }
+  };
+  walk(td);
+  return found ? mapVisibleOffsetToRaw(rawValue, visOffset) : rawValue.length;
+}
+
+/**
+ * 扫描单个单元格文本中的行内 Markdown 语法区间，供原位编辑时实时保留粗体/斜体/代码/链接等样式：
+ * - 光标未触及的语法标记（如 `**`、`` ` ``、`[...](url)`）隐藏，保持与渲染态零视觉跳变；
+ * - 光标触及当前语法区间时，仅淡灰显示其标记符，正文仍维持粗体/代码等原样式（与 Typora 一致）。
+ * @returns {Array<{from: number, to: number, kind: 'hide' | 'mark', className?: string}>}
+ */
+export function buildCellInlineRanges(text, selFrom = -1, selTo = -1) {
+  const s = String(text || '');
+  const out = [];
+  const touches = (from, to) => selFrom >= 0 && selTo >= from && selFrom <= to;
+
+  const scanSegment = (start, end) => {
+    let i = start;
+    while (i < end) {
+      if (s[i] === '\\' && i + 1 < end) {
+        i += 2;
+        continue;
+      }
+
+      // 行内代码：`code` 或 ``code``
+      if (s[i] === '`') {
+        let ticks = 1;
+        while (i + ticks < end && s[i + ticks] === '`') ticks++;
+        const delim = '`'.repeat(ticks);
+        const close = s.indexOf(delim, i + ticks);
+        if (close > i + ticks && close + ticks <= end) {
+          const tokEnd = close + ticks;
+          if (touches(i, tokEnd)) {
+            out.push({ from: i, to: tokEnd, kind: 'mark', className: 'cm-inline-code' });
+            out.push({ from: i, to: i + ticks, kind: 'mark', className: 'cm-cell-mark' });
+            out.push({ from: close, to: tokEnd, kind: 'mark', className: 'cm-cell-mark' });
+          } else {
+            out.push({ from: i, to: i + ticks, kind: 'hide' });
+            out.push({ from: i + ticks, to: close, kind: 'mark', className: 'cm-inline-code' });
+            out.push({ from: close, to: tokEnd, kind: 'hide' });
+          }
+          i = tokEnd;
+          continue;
+        }
+        i += ticks;
+        continue;
+      }
+
+      // 双字符成对语法：**bold** / __bold__ / ~~strike~~ / ==mark==
+      const pair2 = s.slice(i, i + 2);
+      if (pair2 === '**' || pair2 === '__' || pair2 === '~~' || pair2 === '==') {
+        const close = s.indexOf(pair2, i + 2);
+        if (close > i + 2 && close + 2 <= end) {
+          const tokEnd = close + 2;
+          const cls =
+            pair2 === '~~' ? 'cm-strike' : pair2 === '==' ? 'cm-mark' : 'cm-strong';
+          out.push({ from: i + 2, to: close, kind: 'mark', className: cls });
+          if (touches(i, tokEnd)) {
+            out.push({ from: i, to: i + 2, kind: 'mark', className: 'cm-cell-mark' });
+            out.push({ from: close, to: tokEnd, kind: 'mark', className: 'cm-cell-mark' });
+          } else {
+            out.push({ from: i, to: i + 2, kind: 'hide' });
+            out.push({ from: close, to: tokEnd, kind: 'hide' });
+          }
+          scanSegment(i + 2, close);
+          i = tokEnd;
+          continue;
+        }
+      }
+
+      // 单字符斜体：*em*
+      if (s[i] === '*' && s[i + 1] !== '*') {
+        let close = i + 1;
+        while (close < end) {
+          if (s[close] === '\\') {
+            close += 2;
+            continue;
+          }
+          if (s[close] === '*' && s[close + 1] !== '*' && s[close - 1] !== '*') break;
+          close++;
+        }
+        if (close > i + 1 && close < end) {
+          const tokEnd = close + 1;
+          out.push({ from: i + 1, to: close, kind: 'mark', className: 'cm-em' });
+          if (touches(i, tokEnd)) {
+            out.push({ from: i, to: i + 1, kind: 'mark', className: 'cm-cell-mark' });
+            out.push({ from: close, to: tokEnd, kind: 'mark', className: 'cm-cell-mark' });
+          } else {
+            out.push({ from: i, to: i + 1, kind: 'hide' });
+            out.push({ from: close, to: tokEnd, kind: 'hide' });
+          }
+          scanSegment(i + 1, close);
+          i = tokEnd;
+          continue;
+        }
+      }
+
+      // 链接：[label](url)（排除图片 ![alt](url)）
+      if (s[i] === '[' && (i === start || s[i - 1] !== '!')) {
+        const closeBracket = s.indexOf('](', i + 1);
+        if (closeBracket > i + 1 && closeBracket < end) {
+          const closeParen = s.indexOf(')', closeBracket + 2);
+          if (closeParen > closeBracket + 2 && closeParen < end) {
+            const tokEnd = closeParen + 1;
+            out.push({ from: i + 1, to: closeBracket, kind: 'mark', className: 'cm-link' });
+            if (touches(i, tokEnd)) {
+              out.push({ from: i, to: i + 1, kind: 'mark', className: 'cm-cell-mark' });
+              out.push({ from: closeBracket, to: tokEnd, kind: 'mark', className: 'cm-cell-mark' });
+            } else {
+              out.push({ from: i, to: i + 1, kind: 'hide' });
+              out.push({ from: closeBracket, to: tokEnd, kind: 'hide' });
+            }
+            i = tokEnd;
+            continue;
+          }
+        }
+      }
+
+      // 常用行内 HTML 标签：<u> / <kbd> / <sup> / <sub>
+      if (s[i] === '<') {
+        const m = /^<(u|kbd|sup|sub)>([\s\S]*?)<\/\1>/i.exec(s.slice(i, end));
+        if (m) {
+          const tag = m[1].toLowerCase();
+          const openLen = tag.length + 2;
+          const closeLen = tag.length + 3;
+          const tokEnd = i + m[0].length;
+          const innerFrom = i + openLen;
+          const innerTo = tokEnd - closeLen;
+          const cls =
+            tag === 'u'
+              ? 'cm-underline'
+              : tag === 'kbd'
+                ? 'cm-kbd'
+                : tag === 'sup'
+                  ? 'cm-sup'
+                  : 'cm-sub';
+          if (innerTo > innerFrom) {
+            out.push({ from: innerFrom, to: innerTo, kind: 'mark', className: cls });
+          }
+          if (touches(i, tokEnd)) {
+            out.push({ from: i, to: innerFrom, kind: 'mark', className: 'cm-cell-mark' });
+            out.push({ from: innerTo, to: tokEnd, kind: 'mark', className: 'cm-cell-mark' });
+          } else {
+            out.push({ from: i, to: innerFrom, kind: 'hide' });
+            out.push({ from: innerTo, to: tokEnd, kind: 'hide' });
+          }
+          i = tokEnd;
+          continue;
+        }
+      }
+
+      i++;
+    }
+  };
+
+  let lineStart = 0;
+  while (lineStart <= s.length) {
+    const nl = s.indexOf('\n', lineStart);
+    const lineEnd = nl < 0 ? s.length : nl;
+    if (lineEnd > lineStart) scanSegment(lineStart, lineEnd);
+    if (nl < 0) break;
+    lineStart = nl + 1;
+  }
+
+  return out;
+}
+
+const HIDE_DECO = Decoration.replace({});
+const MARK_DECO_CACHE = new Map();
+const markDeco = (cls) => {
+  let d = MARK_DECO_CACHE.get(cls);
+  if (!d) {
+    d = Decoration.mark({ class: cls });
+    MARK_DECO_CACHE.set(cls, d);
+  }
+  return d;
+};
+
+function buildCellDecorations(state) {
+  const text = state.doc.toString();
+  const sel = state.selection.main;
+  const ranges = buildCellInlineRanges(text, sel.from, sel.to);
+  if (!ranges.length) return Decoration.none;
+  const decos = [];
+  for (const r of ranges) {
+    if (r.to <= r.from) continue;
+    decos.push((r.kind === 'hide' ? HIDE_DECO : markDeco(r.className)).range(r.from, r.to));
+  }
+  return Decoration.set(decos, true);
+}
+
+const cellInlinePreview = ViewPlugin.fromClass(
+  class {
+    constructor(view) {
+      this.decorations = buildCellDecorations(view.state);
+    }
+    update(update) {
+      if (update.docChanged || update.selectionSet) {
+        this.decorations = buildCellDecorations(update.state);
+      }
+    }
+  },
+  { decorations: (v) => v.decorations },
+);
+
+/** 在单元格原位打开无侵入式编辑器（真实浏览器内嵌轻量 CM6 保留行内样式；无 DOM 单测环境退回 textarea） */
+export async function openCellEditor(view, td, opts = {}) {
   let info = td && td._cell;
   if (!info) return;
   rememberTableCell(info.tableLine, info.row, info.col);
+
+  const initialValue = String(info.text || '').replace(/<br\s*\/?>/gi, '\n');
+  const initialCaret = caretOffsetFromPoint(td, opts.clientX, opts.clientY, initialValue);
 
   // 已经开着就先把上一格提交掉（点另一格 = 确认并跳转）；
   // 提交会改变源码长度，旧 DOM 上的偏移随之失效，所以提交后按行列重新取一次。
@@ -99,100 +424,248 @@ export async function openCellEditor(view, td) {
   if (view.state.readOnly) return;
   const rect = td.getBoundingClientRect();
   const cs = getComputedStyle(td);
+  const borderR = parseFloat(cs.borderRightWidth) || 0;
+  const borderB = parseFloat(cs.borderBottomWidth) || 0;
+  const innerW = td.clientWidth || Math.max(0, Math.round(rect.width - borderR));
+  const innerH = td.clientHeight || Math.max(0, Math.round(rect.height - borderB));
+  const value = String(info.text || '').replace(/<br\s*\/?>/gi, '\n');
+  const caret = Math.max(0, Math.min(initialCaret, value.length));
+  const useCM = typeof Node === 'function' && td instanceof Node && typeof Range === 'function';
 
-  const ta = document.createElement('textarea');
-  ta.className = 'cm-cell-editor';
-  ta.value = String(info.text || '').replace(/<br\s*\/?>/gi, '\n');
-  ta.spellcheck = false;
-  ta.setAttribute('aria-label', '编辑表格单元格');
-  ta.dataset.row = String(info.row);
-  ta.dataset.col = String(info.col);
+  const applyRoleClass = (el) => {
+    if (info.row === 0 || td.tagName === 'TH') {
+      el.classList?.add('is-header');
+    } else if (info.row % 2 === 0) {
+      el.classList?.add('is-zebra');
+    }
+  };
 
-  Object.assign(ta.style, {
-    left: Math.round(rect.left) + 'px',
-    top: Math.round(rect.top) + 'px',
-    width: Math.round(rect.width) + 'px',
-    minHeight: Math.round(rect.height) + 'px',
-    height: Math.round(rect.height) + 'px',
+  const baseStyle = {
+    left: rect.left + 'px',
+    top: rect.top + 'px',
+    width: innerW + 'px',
+    minHeight: innerH + 'px',
     fontFamily: cs.fontFamily,
     fontSize: cs.fontSize,
     fontWeight: cs.fontWeight,
+    fontVariantNumeric: cs.fontVariantNumeric,
     lineHeight: cs.lineHeight,
+    letterSpacing: cs.letterSpacing,
     textAlign: cs.textAlign,
     padding: cs.padding,
     color: cs.color,
-  });
-
-  const syncHeight = () => {
-    ta.style.height = 'auto';
-    const nextH = Math.max(Math.round(rect.height), ta.scrollHeight);
-    const capped = Math.min(320, nextH);
-    ta.style.height = capped + 'px';
-    ta.style.overflowY = nextH > 320 ? 'auto' : 'hidden';
   };
-  ta.addEventListener('input', syncHeight);
 
-  ta.addEventListener('mousedown', (e) => e.stopPropagation());
-  ta.addEventListener('keydown', (e) => {
-    // 中文输入法组字过程中的 Enter/Tab 属于 IME，不能当导航
-    if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      closeCellEditor();
-      return;
-    }
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      commit(e.shiftKey ? 'prev' : 'next');
-      return;
-    }
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      if (e.shiftKey) {
-        const from = ta.selectionStart;
-        const to = ta.selectionEnd;
-        ta.value = ta.value.slice(0, from) + '\n' + ta.value.slice(to);
-        ta.selectionStart = ta.selectionEnd = from + 1;
-        syncHeight();
+  const scrollWrap = td.closest?.('.cm-table-scroll');
+  let host;
+  let cellView = null;
+  let extraCleanup = null;
+
+  if (useCM) {
+    host = document.createElement('div');
+    host.className = 'cm-cell-editor';
+    applyRoleClass(host);
+    host.setAttribute('role', 'textbox');
+    host.setAttribute('aria-label', '编辑表格单元格');
+    host.dataset.row = String(info.row);
+    host.dataset.col = String(info.col);
+    Object.assign(host.style, baseStyle);
+
+    const syncExpanded = () => {
+      const h = host.scrollHeight;
+      const expanded = h > innerH + 2;
+      host.classList.toggle('is-expanded', expanded);
+      if (h > 320) {
+        host.style.maxHeight = '320px';
+        host.style.overflowY = 'auto';
+      } else {
+        host.style.maxHeight = '';
+        host.style.overflowY = 'hidden';
+      }
+    };
+
+    const handleNavKey = (key, shiftKey, altKey) => {
+      if (key === 'Escape') {
+        closeCellEditor();
+        return true;
+      }
+      if (key === 'Tab') {
+        commit(shiftKey ? 'prev' : 'next');
+        return true;
+      }
+      if (key === 'Enter') {
+        if (shiftKey) return false;
+        commit(altKey ? 'up' : 'down');
+        return true;
+      }
+      return false;
+    };
+
+    const cellKeymap = Prec.highest(
+      keymap.of([
+        { key: 'Escape', run: () => handleNavKey('Escape', false, false) },
+        { key: 'Tab', run: () => handleNavKey('Tab', false, false) },
+        { key: 'Shift-Tab', run: () => handleNavKey('Tab', true, false) },
+        { key: 'Enter', run: () => handleNavKey('Enter', false, false) },
+        { key: 'Alt-Enter', run: () => handleNavKey('Enter', false, true) },
+        {
+          key: 'Shift-Enter',
+          run: (cv) => {
+            const { from, to } = cv.state.selection.main;
+            cv.dispatch({
+              changes: { from, to, insert: '\n' },
+              selection: { anchor: from + 1 },
+            });
+            return true;
+          },
+        },
+      ]),
+    );
+
+    const state = EditorState.create({
+      doc: value,
+      selection: { anchor: caret },
+      extensions: [
+        EditorView.lineWrapping,
+        history(),
+        cellKeymap,
+        keymap.of([...historyKeymap, ...defaultKeymap]),
+        cellInlinePreview,
+        EditorView.updateListener.of((u) => {
+          if (u.docChanged || u.geometryChanged) syncExpanded();
+        }),
+        EditorView.contentAttributes.of({ spellcheck: 'false' }),
+      ],
+    });
+
+    td.classList?.add('is-editing');
+    document.body.appendChild(host);
+    cellView = new EditorView({ state, parent: host });
+
+    // 兼容 selftest 等外部访问：暴露 .value 读写属性并支持在 host 上派发合成按键事件
+    Object.defineProperty(host, 'value', {
+      configurable: true,
+      get: () => (cellView ? cellView.state.doc.toString() : ''),
+      set: (next) => {
+        if (!cellView) return;
+        const textVal = String(next ?? '');
+        cellView.dispatch({
+          changes: { from: 0, to: cellView.state.doc.length, insert: textVal },
+          selection: { anchor: textVal.length },
+        });
+      },
+    });
+
+    host.addEventListener('mousedown', (e) => e.stopPropagation());
+    host.addEventListener('keydown', (e) => {
+      if (e.target !== host) return;
+      if (e.isComposing || e.keyCode === 229) return;
+      if (handleNavKey(e.key, e.shiftKey, e.altKey)) {
+        e.preventDefault();
+      }
+    });
+    host.addEventListener('focusout', (e) => {
+      if (!active || active.el !== host) return;
+      if (e.relatedTarget && host.contains(e.relatedTarget)) return;
+      // 整个窗口失焦（切到别的应用）不要当成「编辑结束」，否则正在改的内容会被直接写回/关掉
+      if (!document.hasFocus()) return;
+      commit(null, { refocus: false });
+    });
+
+    active = { el: host, view, cellView, info, td, rect };
+    cellView.contentDOM.focus({ preventScroll: true });
+    syncExpanded();
+    extraCleanup = () => {
+      cellView?.destroy();
+      cellView = null;
+    };
+  } else {
+    const ta = document.createElement('textarea');
+    ta.className = 'cm-cell-editor';
+    applyRoleClass(ta);
+    ta.value = value;
+    ta.spellcheck = false;
+    ta.setAttribute('aria-label', '编辑表格单元格');
+    ta.dataset.row = String(info.row);
+    ta.dataset.col = String(info.col);
+    Object.assign(ta.style, { ...baseStyle, height: innerH + 'px' });
+
+    const syncHeight = () => {
+      ta.style.height = 'auto';
+      const nextH = Math.max(innerH, ta.scrollHeight);
+      const capped = Math.min(320, nextH);
+      ta.style.height = capped + 'px';
+      ta.style.overflowY = nextH > 320 ? 'auto' : 'hidden';
+      ta.classList?.toggle?.('is-expanded', nextH > innerH + 2);
+    };
+    ta.addEventListener('input', syncHeight);
+
+    ta.addEventListener('mousedown', (e) => e.stopPropagation());
+    ta.addEventListener('keydown', (e) => {
+      // 中文输入法组字过程中的 Enter/Tab 属于 IME，不能当导航
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeCellEditor();
         return;
       }
-      commit(e.altKey ? 'up' : 'down');
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        commit(e.shiftKey ? 'prev' : 'next');
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          const from = ta.selectionStart;
+          const to = ta.selectionEnd;
+          ta.value = ta.value.slice(0, from) + '\n' + ta.value.slice(to);
+          ta.selectionStart = ta.selectionEnd = from + 1;
+          syncHeight();
+          return;
+        }
+        commit(e.altKey ? 'up' : 'down');
+      }
+    });
+    ta.addEventListener('blur', () => {
+      if (!active || active.el !== ta) return;
+      if (!document.hasFocus()) return;
+      commit(null, { refocus: false });
+    });
+
+    td.classList?.add('is-editing');
+    document.body.appendChild(ta);
+    host = ta;
+    active = { el: ta, view, info, td, rect };
+
+    ta.focus();
+    if (typeof ta.setSelectionRange === 'function') {
+      ta.setSelectionRange(caret, caret);
     }
-  });
-  ta.addEventListener('blur', () => {
-    if (!active || active.el !== ta) return;
-    // 整个窗口失焦（切到别的应用）不要当成「编辑结束」，否则正在改的内容会被直接写回/关掉
-    if (!document.hasFocus()) return;
-    commit(null, { refocus: false });
-  });
-
-  document.body.appendChild(ta);
-  active = { el: ta, view, info, td, rect };
-
-  ta.focus();
-  ta.select();
-  syncHeight();
+    syncHeight();
+  }
 
   // 滚动/改窗口时让浮层跟着单元格走（比「一滚就关」更接近直觉），
   // 单元格整体离开视口才收掉。
-  const scrollWrap = td.closest?.('.cm-table-scroll');
   const onScroll = () => {
-    if (!active || active.el !== ta) return;
+    if (!active || active.el !== host) return;
     const r = td.getBoundingClientRect();
     if (r.bottom < 0 || r.top > window.innerHeight) {
       commit(null, { refocus: false });
       return;
     }
-    ta.style.left = Math.round(r.left) + 'px';
-    ta.style.top = Math.round(r.top) + 'px';
+    host.style.left = r.left + 'px';
+    host.style.top = r.top + 'px';
   };
   view.scrollDOM.addEventListener('scroll', onScroll, { passive: true });
   scrollWrap?.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('resize', onScroll);
   active.cleanup = () => {
+    td.classList?.remove('is-editing');
     view.scrollDOM.removeEventListener('scroll', onScroll);
     scrollWrap?.removeEventListener('scroll', onScroll);
     window.removeEventListener('resize', onScroll);
+    if (extraCleanup) extraCleanup();
   };
 }
 
@@ -213,9 +686,8 @@ async function commit(dir, { refocus = true } = {}) {
   const a = active;
   if (!a) return;
   active = null;
+  const value = a.cellView ? a.cellView.state.doc.toString() : a.el.value;
   if (a.cleanup) a.cleanup();
-
-  const value = a.el.value;
   a.el.remove();
 
   const { view, info } = a;
@@ -270,9 +742,11 @@ async function commit(dir, { refocus = true } = {}) {
   }
 
   if (row > maxRow) {
+    if (view.state.readOnly) return;
     // 越出末行 → 补一行（列数与表头一致）
+    const found = locateTable(view.state.doc, info.tableLine);
     const wrap = findWrap(view, info.tableLine);
-    const at = wrap ? Number(wrap.dataset.to) : info.tableTo;
+    const at = found ? found.to : wrap ? Number(wrap.dataset.to) : info.tableTo;
     const blank = '|' + new Array(info.cols).fill('  ').join('|') + '|';
     view.dispatch({ changes: { from: at, insert: '\n' + blank } });
     await settle();
@@ -319,12 +793,19 @@ function locateTable(doc, lineNo) {
  * 不沿用 widget 上的 from/to：格子刚提交过的话，末尾偏移已经变了。
  */
 export async function editTable(view, lineNo, mutate) {
+  if (view.state.readOnly) return false;
   if (active) await commit(null, { refocus: false });
+  if (view.state.readOnly) return false;
   const found = locateTable(view.state.doc, lineNo);
   if (!found) return false;
   const raw = view.state.doc.sliceString(found.from, found.to);
   const rows = raw.split('\n').filter((line) => line.trim()).map(splitCells);
   if (rows.length < 2) return false;
+  const maxCols = Math.max(...rows.map((r) => r.length));
+  rows.forEach((r, idx) => {
+    const fill = idx === 1 ? '---' : '';
+    while (r.length < maxCols) r.push(fill);
+  });
   const copy = cloneTableRows(rows);
   if (mutate(copy) === false) return false;
   const text = copy.map(joinRow).join('\n');
@@ -377,7 +858,9 @@ function specFor(align, width) {
  * 只改源码排版，不改变单元格内容。
  */
 export async function formatTable(view, lineNo) {
+  if (view.state.readOnly) return false;
   if (active) await commit(null, { refocus: false });
+  if (view.state.readOnly) return false;
   const found = locateTable(view.state.doc, lineNo);
   if (!found) return false;
   const raw = view.state.doc.sliceString(found.from, found.to);

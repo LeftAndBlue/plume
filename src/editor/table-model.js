@@ -238,8 +238,11 @@ export function moveTableRow(rows, visualRow, delta) {
 
 export function moveTableCol(rows, col, delta) {
   const to = col + delta;
-  if (!delta || col < 0 || to < 0 || col >= rows[0].length || to >= rows[0].length) return false;
-  rows.forEach((row) => {
+  if (!delta || !rows[0] || col < 0 || to < 0 || col >= rows[0].length || to >= rows[0].length) return false;
+  const cols = rows[0].length;
+  rows.forEach((row, idx) => {
+    const fill = idx === 1 ? '---' : '';
+    while (row.length < cols) row.push(fill);
     const [cell] = row.splice(col, 1);
     row.splice(to, 0, cell);
   });
@@ -274,14 +277,18 @@ export function moveTableColsBlock(rows, selCols, delta) {
   const colCount = rows[0].length;
   if (delta < 0) {
     if (first <= 0) return false;
-    rows.forEach((row) => {
+    rows.forEach((row, idx) => {
+      const fill = idx === 1 ? '---' : '';
+      while (row.length < colCount) row.push(fill);
       const [left] = row.splice(first - 1, 1);
       row.splice(last, 0, left);
     });
     return true;
   }
   if (last >= colCount - 1) return false;
-  rows.forEach((row) => {
+  rows.forEach((row, idx) => {
+    const fill = idx === 1 ? '---' : '';
+    while (row.length < colCount) row.push(fill);
     const [right] = row.splice(last + 1, 1);
     row.splice(first, 0, right);
   });

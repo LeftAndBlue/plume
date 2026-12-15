@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseAst } from 'rollup/parseAst';
 
 import { EditorState, RangeSet } from '@codemirror/state';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
@@ -23,8 +24,14 @@ import { slugify } from '../src/editor/slugify.js';
 import {
   MIN_COL_WIDTH,
   buildTableMarkdown,
+  cloneTableRows,
   insertTableRow,
+  insertTableCol,
+  deleteTableRow,
   deleteTableCol,
+  sortTableRows,
+  moveTableRow,
+  moveTableCol,
   clearTableCells,
   computeColumnPercentages,
   estimateTableColumnWeights,
@@ -37,9 +44,41 @@ import {
   serializeTableSelection,
   setAlign,
   setAlignCols,
+  setTableColumnWidth,
   setTableColumnWidths,
+  visualToSourceRow,
 } from '../src/editor/table-model.js';
-import { scanTables } from '../src/editor/rich-doc.js';
+import {
+  isTableDelimiterRow,
+  isTableRow,
+  scanTables,
+  splitTableRow,
+} from '../src/editor/rich-doc.js';
+import {
+  clearTableSelection,
+  getActiveTableSelection,
+  getTableSelection,
+  paintTableSelection,
+  selectedCols,
+  selectedRows,
+  setTableSelection,
+  tableSelectionBounds,
+} from '../src/editor/table-selection.js';
+import {
+  buildCellInlineRanges,
+  cancelCellEditor,
+  commitCellEditor,
+  editTable,
+  formatTable,
+  mapVisibleOffsetToRaw,
+  openCellEditor,
+  tableCursorAt,
+} from '../src/editor/table-edit.js';
+import { TableWidget } from '../src/editor/widgets/table-widget.js';
+import { DetailsWidget, TaskWidget } from '../src/editor/widgets/basic-widgets.js';
+import { ImageWidget } from '../src/editor/widgets/image-widget.js';
+import { FootnoteDefWidget, MermaidWidget } from '../src/editor/rich-widgets.js';
+import { createEditorContext } from '../src/editor/editor-context.js';
 import {
   EMOJI_LIST,
   SLASH_COMMANDS,
@@ -1559,4 +1598,1088 @@ test('i18n 中英双语词条键集合完全对齐', () => {
   const missingInZh = [...enKeys].filter((k) => !zhKeys.has(k));
   assert.deepEqual(missingInEn, [], `en 缺少词条: ${missingInEn.join(', ')}`);
   assert.deepEqual(missingInZh, [], `zhCN 缺少词条: ${missingInZh.join(', ')}`);
+});
+
+test('src 目录下全部 JS 与 Vue 脚本无未声明标识符（防 ReferenceError 回归）', () => {
+  const GLOBALS = new Set([
+    'window', 'document', 'navigator', 'location', 'localStorage', 'sessionStorage', 'console',
+    'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'requestAnimationFrame',
+    'cancelAnimationFrame', 'queueMicrotask', 'URL', 'Blob', 'File', 'FileReader', 'TextEncoder',
+    'TextDecoder', 'ClipboardItem', 'ClipboardEvent', 'DataTransfer', 'Event', 'MouseEvent',
+    'KeyboardEvent', 'CustomEvent', 'MutationObserver', 'ResizeObserver', 'IntersectionObserver',
+    'Element', 'HTMLElement', 'HTMLInputElement', 'HTMLSelectElement', 'HTMLTextAreaElement',
+    'Node', 'getComputedStyle', 'alert', 'confirm', 'prompt', 'btoa', 'atob', 'fetch',
+    'AbortController', 'performance', 'crypto', 'Intl', 'Object', 'Array', 'String', 'Number',
+    'Boolean', 'Symbol', 'BigInt', 'Math', 'Date', 'RegExp', 'Error', 'TypeError', 'RangeError',
+    'SyntaxError', 'Map', 'Set', 'WeakMap', 'WeakSet', 'Promise', 'JSON', 'Reflect', 'Proxy',
+    'Uint8Array', 'Uint16Array', 'Uint32Array', 'Int8Array', 'Int16Array', 'Int32Array',
+    'Float32Array', 'Float64Array', 'ArrayBuffer', 'DataView', 'isNaN', 'isFinite', 'parseInt',
+    'parseFloat', 'encodeURIComponent', 'decodeURIComponent', 'encodeURI', 'decodeURI',
+    'undefined', 'NaN', 'Infinity', 'globalThis', 'arguments', 'defineProps', 'defineEmits',
+    'defineExpose', 'withDefaults', 'URLSearchParams', 'structuredClone', 'Image', 'Audio',
+    'DOMParser', 'XMLSerializer',
+  ]);
+  const walk = (dir, out = []) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, ent.name);
+      if (ent.isDirectory()) walk(p, out);
+      else if (ent.name.endsWith('.js') || ent.name.endsWith('.vue')) out.push(p);
+    }
+    return out;
+  };
+  const collectPat = (pat, set) => {
+    if (!pat) return;
+    if (pat.type === 'Identifier') set.add(pat.name);
+    else if (pat.type === 'AssignmentPattern') collectPat(pat.left, set);
+    else if (pat.type === 'RestElement') collectPat(pat.argument, set);
+    else if (pat.type === 'ArrayPattern') pat.elements.forEach((e) => collectPat(e, set));
+    else if (pat.type === 'ObjectPattern') pat.properties.forEach((p) => collectPat(p.type === 'RestElement' ? p.argument : p.value, set));
+  };
+  const allIssues = [];
+  for (const file of walk(path.join(ROOT, 'src'))) {
+    const raw = fs.readFileSync(file, 'utf8');
+    const code = file.endsWith('.vue') ? (/<script\b[^>]*>([\s\S]*?)<\/script>/.exec(raw)?.[1] || '') : raw;
+    if (!code.trim()) continue;
+    const ast = parseAst(code);
+    const hoist = (node, scope) => {
+      if (!node || typeof node !== 'object') return;
+      if ((node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') && node.id) scope.add(node.id.name);
+      if (node.type === 'VariableDeclaration') node.declarations.forEach((d) => collectPat(d.id, scope));
+      if (node.type === 'ImportDeclaration') node.specifiers.forEach((s) => scope.add(s.local.name));
+      if ((node.type === 'ExportNamedDeclaration' || node.type === 'ExportDefaultDeclaration') && node.declaration) hoist(node.declaration, scope);
+    };
+    const isDecl = (name, scopes) => GLOBALS.has(name) || scopes.some((s) => s.has(name));
+    const visitDefaults = (pat, scopes) => {
+      if (!pat) return;
+      if (pat.type === 'AssignmentPattern') { visitDefaults(pat.left, scopes); visit(pat.right, scopes); }
+      else if (pat.type === 'RestElement') visitDefaults(pat.argument, scopes);
+      else if (pat.type === 'ArrayPattern') pat.elements.forEach((e) => visitDefaults(e, scopes));
+      else if (pat.type === 'ObjectPattern') pat.properties.forEach((p) => { if (p.computed) visit(p.key, scopes); visitDefaults(p.type === 'RestElement' ? p.argument : p.value, scopes); });
+    };
+    const checkBlock = (stmts, parent) => {
+      const sc = new Set();
+      stmts.forEach((st) => hoist(st, sc));
+      const next = [...parent, sc];
+      stmts.forEach((st) => visit(st, next));
+    };
+    const visit = (node, scopes) => {
+      if (!node || typeof node !== 'object') return;
+      switch (node.type) {
+        case 'Program':
+        case 'BlockStatement': checkBlock(node.body, scopes); return;
+        case 'FunctionDeclaration':
+        case 'FunctionExpression':
+        case 'ArrowFunctionExpression': {
+          const sc = new Set();
+          if (node.id) sc.add(node.id.name);
+          node.params.forEach((p) => { visitDefaults(p, [...scopes, sc]); collectPat(p, sc); });
+          const next = [...scopes, sc];
+          if (node.body.type === 'BlockStatement') checkBlock(node.body.body, next);
+          else visit(node.body, next);
+          return;
+        }
+        case 'ClassDeclaration':
+        case 'ClassExpression': {
+          const sc = new Set();
+          if (node.id) sc.add(node.id.name);
+          const next = [...scopes, sc];
+          if (node.superClass) visit(node.superClass, next);
+          for (const el of node.body.body) { if (el.computed) visit(el.key, next); if (el.value) visit(el.value, next); }
+          return;
+        }
+        case 'CatchClause': {
+          const sc = new Set();
+          if (node.param) collectPat(node.param, sc);
+          checkBlock(node.body.body, [...scopes, sc]);
+          return;
+        }
+        case 'ForStatement': {
+          const sc = new Set();
+          if (node.init) { hoist(node.init, sc); visit(node.init, [...scopes, sc]); }
+          const next = [...scopes, sc];
+          visit(node.test, next); visit(node.update, next); visit(node.body, next);
+          return;
+        }
+        case 'ForInStatement':
+        case 'ForOfStatement': {
+          const sc = new Set();
+          if (node.left.type === 'VariableDeclaration') hoist(node.left, sc);
+          else visit(node.left, scopes);
+          const next = [...scopes, sc];
+          visit(node.right, next); visit(node.body, next);
+          return;
+        }
+        case 'SwitchStatement': {
+          visit(node.discriminant, scopes);
+          const sc = new Set();
+          node.cases.forEach((c) => c.consequent.forEach((st) => hoist(st, sc)));
+          const next = [...scopes, sc];
+          node.cases.forEach((c) => { visit(c.test, next); c.consequent.forEach((st) => visit(st, next)); });
+          return;
+        }
+        case 'VariableDeclarator': visit(node.init, scopes); return;
+        case 'ImportDeclaration':
+        case 'ExportAllDeclaration':
+        case 'BreakStatement':
+        case 'ContinueStatement':
+        case 'MetaProperty': return;
+        case 'ExportNamedDeclaration':
+          if (node.declaration) visit(node.declaration, scopes);
+          else if (!node.source) node.specifiers.forEach((sp) => { if (!isDecl(sp.local.name, scopes)) allIssues.push(`${path.relative(ROOT, file)}:${sp.local.name}`); });
+          return;
+        case 'MemberExpression': visit(node.object, scopes); if (node.computed) visit(node.property, scopes); return;
+        case 'Property':
+        case 'MethodDefinition': if (node.computed) visit(node.key, scopes); visit(node.value, scopes); return;
+        case 'LabeledStatement': visit(node.body, scopes); return;
+        case 'UnaryExpression': if (node.operator === 'typeof' && node.argument.type === 'Identifier') return; visit(node.argument, scopes); return;
+        case 'Identifier':
+          if (!isDecl(node.name, scopes)) allIssues.push(`${path.relative(ROOT, file)}:${node.name}`);
+          return;
+        default:
+          for (const k of Object.keys(node)) {
+            if (k === 'start' || k === 'end') continue;
+            const v = node[k];
+            if (Array.isArray(v)) v.forEach((c) => visit(c, scopes));
+            else if (v && typeof v === 'object' && v.type) visit(v, scopes);
+          }
+      }
+    };
+    visit(ast, []);
+  }
+  assert.deepEqual(allIssues, [], `发现未声明标识符: ${allIssues.join(', ')}`);
+});
+
+/* ---------------- 表格全链路单元测试（解析 / 数据模型 / 选区 / 就地编辑 / Widget / 右键菜单 / 导出） ---------------- */
+
+test('表格解析 rich-doc：转义竖线、行内代码竖线、省略外侧管道、跳过代码块与空行容错', () => {
+  // splitTableRow 跳过转义竖线 \| 与反引号内竖线，精确保留源码偏移
+  const line = '| `a|b` | ``c|d`` | x\\|y | 普通 |';
+  const cells = splitTableRow(line, 100);
+  assert.equal(cells.length, 4);
+  assert.deepEqual(
+    cells.map((c) => ({ text: c.text, raw: c.raw })),
+    [
+      { text: '`a|b`', raw: '`a|b`' },
+      { text: '``c|d``', raw: '``c|d``' },
+      { text: 'x|y', raw: 'x\\|y' },
+      { text: '普通', raw: '普通' },
+    ],
+  );
+  for (const c of cells) {
+    assert.equal(line.slice(c.from - 100, c.to - 100), c.raw);
+  }
+
+  // 省略行首/行尾管道符的宽松表格行
+  const loose = splitTableRow('col1 | col2 | col3');
+  assert.deepEqual(loose.map((c) => c.text), ['col1', 'col2', 'col3']);
+
+  // 分隔行校验
+  assert.equal(isTableDelimiterRow('| :--- | :---: | ---: |', 3), true);
+  assert.equal(isTableDelimiterRow('| --- | --- |', 3), false);
+  assert.equal(isTableDelimiterRow('| abc | --- |', 2), false);
+
+  // 非表格行排除（引用、标题、围栏、列表、空行）
+  assert.equal(isTableRow('', 2), false);
+  assert.equal(isTableRow('> a | b', 2), false);
+  assert.equal(isTableRow('## a | b', 2), false);
+  assert.equal(isTableRow('```a | b', 2), false);
+  assert.equal(isTableRow('- a | b', 2), false);
+  assert.equal(isTableRow('a | b', 2), true);
+  assert.equal(isTableRow('a | b', 3), false);
+
+  // scanTables 跳过文首 Front Matter 与围栏代码块，保留对齐方式、补齐短行并容错单个空行
+  const md = [
+    '---',
+    'title: demo',
+    '---',
+    '```md',
+    '| 假表头 | 假列 |',
+    '| --- | --- |',
+    '| 1 | 2 |',
+    '```',
+    '',
+    'A | B | C',
+    ':--- | :---: | ---:',
+    '| 1 | 2 |',
+    '',
+    '3 | 4 | 5',
+  ].join('\n');
+  const doc = EditorState.create({ doc: md }).doc;
+  const tables = scanTables(doc);
+  assert.equal(tables.length, 1);
+  assert.equal(tables[0].startLine, 10);
+  assert.equal(tables[0].endLine, 14);
+  assert.equal(tables[0].cols, 3);
+  assert.deepEqual(tables[0].aligns, ['', 'center', 'right']);
+  assert.equal(tables[0].rows.length, 3); // 表头 + 2 数据行
+  assert.deepEqual(tables[0].rows[1].cells.map((c) => c.text), ['1', '2', '']); // 短行补齐
+  assert.deepEqual(tables[0].rows[2].cells.map((c) => c.text), ['3', '4', '5']);
+  // 同一 doc 命中 WeakMap 缓存
+  assert.equal(scanTables(doc), tables);
+});
+
+test('table-model 全量数据操作：行列增删、边界保护、排序、单行列移动与粘贴自动扩展', () => {
+  // buildTableMarkdown 钳制范围与非法值兜底
+  const minTbl = buildTableMarkdown(0, 1);
+  assert.equal(minTbl.trim().split('\n').length, 3); // 1 表头 + 1 分隔 + 1 数据行
+  const maxTbl = buildTableMarkdown(99, 99);
+  assert.equal(maxTbl.trim().split('\n').length, 31); // 1 表头 + 1 分隔 + 29 数据行
+  assert.equal(splitTableRow(maxTbl.split('\n')[0]).length, 20);
+  const nanTbl = buildTableMarkdown('abc', NaN);
+  assert.equal(nanTbl.trim().split('\n').length, 3);
+
+  assert.equal(visualToSourceRow(0), 0);
+  assert.equal(visualToSourceRow(1), 2);
+  assert.equal(visualToSourceRow(3), 4);
+
+  const base = [
+    ['名称', '分值'],
+    ['---', '---'],
+    ['条目10', '10'],
+    ['条目2', '2'],
+    ['条目1', '1'],
+  ];
+  const rows = cloneTableRows(base);
+  assert.notEqual(rows, base);
+  assert.notEqual(rows[0], base[0]);
+
+  // 升序 / 降序自然数字排序（不打乱表头和分隔行）
+  sortTableRows(rows, 1, false);
+  assert.deepEqual(rows.slice(2).map((r) => r[1]), ['1', '2', '10']);
+  sortTableRows(rows, 1, true);
+  assert.deepEqual(rows.slice(2).map((r) => r[1]), ['10', '2', '1']);
+  assert.deepEqual(rows[0], ['名称', '分值']);
+
+  // 单行移动：表头不可移动，数据行边界受保护
+  assert.equal(moveTableRow(rows, 0, 1), false);
+  assert.equal(moveTableRow(rows, 1, -1), false);
+  assert.equal(moveTableRow(rows, 3, 1), false);
+  assert.equal(moveTableRow(rows, 1, 1), true);
+  assert.deepEqual(rows.slice(2).map((r) => r[1]), ['2', '10', '1']);
+
+  // 单列移动与插列
+  assert.equal(moveTableCol(rows, 0, -1), false);
+  assert.equal(moveTableCol(rows, 0, 1), true);
+  assert.deepEqual(rows[0], ['分值', '名称']);
+  insertTableCol(rows, 0);
+  assert.equal(rows[0].length, 3);
+  assert.equal(rows[1][1], '---');
+
+  // 删除表头行时提升首条数据行；仅剩表头+分隔行时拒绝删除
+  const tiny = [
+    ['H1', 'H2'],
+    ['---', '---'],
+    ['R1', 'R2'],
+  ];
+  deleteTableRow(tiny, 0);
+  assert.deepEqual(tiny, [
+    ['R1', 'R2'],
+    ['---', '---'],
+  ]);
+  assert.equal(deleteTableRow(tiny, 0), false);
+  assert.equal(deleteTableRow(tiny, 1), false);
+
+  // 仅剩 1 列时拒绝删列
+  deleteTableCol(tiny, 1);
+  assert.equal(tiny[0].length, 1);
+  assert.equal(deleteTableCol(tiny, 0), false);
+
+  // 单列设宽
+  const wRows = [
+    ['A', 'B'],
+    [':---:', '---'],
+    ['1', '2'],
+  ];
+  assert.equal(setTableColumnWidth(wRows, 0, 160), true);
+  assert.ok(wRows[1][0].startsWith(':') && wRows[1][0].endsWith(':') && (wRows[1][0].match(/-/g) || []).length === 20);
+  assert.equal(setTableColumnWidth(wRows, 5, 160), false);
+
+  // 格式切换：* 不误伤 **，null 清除行内格式
+  const fmtRows = [
+    ['H1', 'H2'],
+    ['---', '---'],
+    ['**粗体**', ''],
+    ['普通', '~~删~~'],
+  ];
+  assert.equal(formatTableCells(fmtRows, { r1: 1, r2: 2, c1: 0, c2: 1 }, '*'), true);
+  assert.equal(fmtRows[2][0], '***粗体***');
+  assert.equal(fmtRows[2][1], ''); // 空格子保持空
+  assert.equal(fmtRows[3][0], '*普通*');
+  assert.equal(formatTableCells(fmtRows, { r1: 1, r2: 2, c1: 0, c2: 1 }, null), true);
+  assert.equal(fmtRows[3][0], '普通');
+  assert.equal(fmtRows[3][1], '删');
+
+  // 序列化：含表头输出 <th>、转义 HTML、TSV 清理 <br>
+  const serRows = [
+    ['A<1>', 'B'],
+    [':---:', '---:'],
+    ['x<br>y', 'z'],
+  ];
+  const ser = serializeTableSelection(serRows, { r1: 0, r2: 1, c1: 0, c2: 1 });
+  assert.equal(ser.tsv, 'A<1>\tB\nx y\tz');
+  assert.ok(ser.html.includes('<th>A&lt;1&gt;</th><th>B</th>'));
+  assert.ok(ser.html.includes('<td>x&lt;br&gt;y</td><td>z</td>'));
+  assert.ok(ser.markdown.includes(':---:') && ser.markdown.includes('---:'));
+
+  // 粘贴自动扩展行列并转义竖线
+  const pasteRows = [
+    ['A', 'B'],
+    ['---', '---'],
+    ['1', '2'],
+  ];
+  assert.equal(pasteTableCells(pasteRows, { r1: 1, r2: 1, c1: 1, c2: 1 }, 'x|y\tc2\r\nr2c1\tr2c2\n'), true);
+  assert.equal(pasteRows[0].length, 3);
+  assert.equal(pasteRows[1][2], '---');
+  assert.equal(pasteRows.length, 4);
+  assert.equal(pasteRows[2][1], 'x\\|y');
+  assert.equal(pasteRows[2][2], 'c2');
+  assert.equal(pasteRows[3][1], 'r2c1');
+  assert.equal(pasteRows[3][2], 'r2c2');
+});
+
+test('table-selection 矩形归一化、多表独立清理与 DOM 高亮刷新', () => {
+  clearTableSelection();
+  // 从右下拖到左上仍归一化为 r1<=r2, c1<=c2
+  setTableSelection(5, { row: 3, col: 2 }, { row: 1, col: 0 });
+  assert.deepEqual(tableSelectionBounds(5), { r1: 1, r2: 3, c1: 0, c2: 2 });
+  assert.deepEqual(selectedRows(5), [1, 2, 3]);
+  assert.deepEqual(selectedCols(5), [0, 1, 2]);
+  assert.deepEqual(getTableSelection(5), { anchor: { row: 3, col: 2 }, head: { row: 1, col: 0 } });
+  assert.deepEqual(getActiveTableSelection(), { lineNo: 5, bounds: { r1: 1, r2: 3, c1: 0, c2: 2 } });
+
+  // paintTableSelection 正确切换 is-selected 类名
+  const makeCell = (row, col) => {
+    const classes = new Set();
+    return {
+      _cell: { row, col },
+      classList: {
+        toggle(cls, force) {
+          if (force) classes.add(cls);
+          else classes.delete(cls);
+        },
+        contains: (cls) => classes.has(cls),
+      },
+    };
+  };
+  const cells = [makeCell(0, 0), makeCell(1, 1), makeCell(2, 2), makeCell(3, 3)];
+  const fakeWrap = { querySelectorAll: () => cells };
+  paintTableSelection(fakeWrap, 5);
+  assert.equal(cells[0].classList.contains('is-selected'), false);
+  assert.equal(cells[1].classList.contains('is-selected'), true);
+  assert.equal(cells[2].classList.contains('is-selected'), true);
+  assert.equal(cells[3].classList.contains('is-selected'), false);
+
+  setTableSelection(12, { row: 0, col: 0 }, { row: 0, col: 1 });
+  clearTableSelection(5);
+  assert.equal(tableSelectionBounds(5), null);
+  assert.deepEqual(tableSelectionBounds(12), { r1: 0, r2: 0, c1: 0, c2: 1 });
+  clearTableSelection();
+  assert.equal(getActiveTableSelection(), null);
+});
+
+test('table-edit：editTable、formatTable（中英文列宽对齐）与单元格就地编辑器提交/取消闭环', async () => {
+  const md = [
+    '| 名称 | 说明 | 数值 |',
+    '| --- | :---: | ---: |',
+    '| A | 短 | 1 |',
+    '| 中文较长 | hello | 100 |',
+  ].join('\n');
+
+  let curState = EditorState.create({ doc: md });
+  let focused = 0;
+  const fakeView = {
+    dom: { querySelectorAll: () => [] },
+    scrollDOM: { addEventListener() {}, removeEventListener() {} },
+    get state() { return curState; },
+    dispatch(spec) { curState = curState.update(spec).state; },
+    focus() { focused++; },
+  };
+
+  // editTable 按行号定位并整段写回
+  const okRow = await editTable(fakeView, 1, (rows) => insertTableRow(rows, 1));
+  assert.equal(okRow, true);
+  assert.equal(curState.doc.lines, 5);
+  assert.equal(focused, 1);
+
+  // 未找到表格或无变化返回 false
+  assert.equal(await editTable(fakeView, 99, () => {}), false);
+  assert.equal(await editTable(fakeView, 1, () => false), false);
+
+  // formatTable 按 CJK 双宽对齐，保留左/中/右对齐方式，且二次调用幂等返回 false
+  const okFmt = await formatTable(fakeView, 1);
+  assert.equal(okFmt, true);
+  const formattedLines = curState.doc.toString().split('\n');
+  assert.ok(formattedLines[1].includes(':---') && formattedLines[1].includes(':--') && formattedLines[1].includes('--:'));
+  assert.equal(await formatTable(fakeView, 1), false);
+
+  // 单元格就地编辑器：测试转义竖线（保留行内代码内 `|`）、换行转 <br> 与 cancelCellEditor 取消
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevGCS = globalThis.getComputedStyle;
+
+  const appended = [];
+  let selectCalled = 0;
+  let lastSelRange = null;
+  const makeClassList = () => {
+    const set = new Set();
+    return {
+      add: (...cs) => cs.forEach((c) => set.add(c)),
+      remove: (...cs) => cs.forEach((c) => set.delete(c)),
+      contains: (c) => set.has(c),
+    };
+  };
+  const makeEl = (tag) => {
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      classList: makeClassList(),
+      value: '',
+      style: {},
+      dataset: {},
+      scrollHeight: 28,
+      setAttribute() {},
+      addEventListener(evt, fn) {
+        if (!listeners.has(evt)) listeners.set(evt, []);
+        listeners.get(evt).push(fn);
+      },
+      removeEventListener(evt, fn) {
+        listeners.set(evt, (listeners.get(evt) || []).filter((f) => f !== fn));
+      },
+      trigger(evt, payload = {}) {
+        for (const fn of listeners.get(evt) || []) fn({ preventDefault() {}, stopPropagation() {}, ...payload });
+      },
+      focus() {},
+      select() { selectCalled++; },
+      setSelectionRange(a, b) { lastSelRange = [a, b]; },
+      remove() {
+        const idx = appended.indexOf(el);
+        if (idx >= 0) appended.splice(idx, 1);
+      },
+    };
+    return el;
+  };
+  globalThis.document = {
+    createElement: makeEl,
+    body: { appendChild: (el) => { appended.push(el); return el; } },
+    hasFocus: () => true,
+  };
+  globalThis.window = {
+    innerHeight: 900,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.getComputedStyle = () => ({
+    fontFamily: 'sans-serif',
+    fontSize: '14px',
+    fontWeight: '400',
+    lineHeight: '20px',
+    textAlign: 'left',
+    padding: '4px',
+    color: '#000',
+    // 模拟鼠标悬停行时的半透明 hover 背景色：浮层绝不能继承半透明色，否则会透出底层文字重影
+    backgroundColor: 'rgba(238, 241, 245, 0.55)',
+  });
+
+  try {
+    const cellDoc = '| 列1 | 列2 |\n| --- | --- |\n| 旧值 | 其他 |';
+    curState = EditorState.create({ doc: cellDoc });
+    const tbl = scanTables(curState.doc)[0];
+    const targetCell = tbl.rows[1].cells[0];
+    const td = {
+      tagName: 'TD',
+      classList: makeClassList(),
+      getBoundingClientRect: () => ({ left: 10, top: 20, width: 100, height: 30, bottom: 50 }),
+      closest: () => null,
+      _cell: {
+        row: 1,
+        col: 0,
+        from: targetCell.from,
+        to: targetCell.to,
+        text: targetCell.text,
+        raw: targetCell.raw,
+        tableLine: tbl.startLine,
+        tableTo: tbl.to,
+        rows: tbl.rows.length,
+        cols: tbl.cols,
+      },
+    };
+
+    await openCellEditor(fakeView, td);
+    assert.deepEqual(tableCursorAt(1), { row: 1, col: 0 });
+    assert.equal(appended.length, 1);
+    // 浮层不拷贝半透明 hover 背景色，且底层单元格进入 is-editing 隐藏状态，避免双层重影
+    assert.equal(appended[0].style.backgroundColor, undefined);
+    assert.equal(td.classList.contains('is-editing'), true);
+    // 贴近 Typora：打开单元格直接落光标，不强行全选高亮整格文字
+    assert.equal(selectCalled, 0);
+    assert.deepEqual(lastSelRange, [2, 2]);
+    // 可见偏移到 Markdown 源码偏移映射（如点击 **新功能从零开发** 内部/末尾）
+    assert.equal(mapVisibleOffsetToRaw('**新功能从零开发**', 0), 2);
+    assert.equal(mapVisibleOffsetToRaw('**新功能从零开发**', 3), 5);
+    assert.equal(mapVisibleOffsetToRaw('**新功能从零开发**', 7), 9);
+    assert.equal(mapVisibleOffsetToRaw('[文档](https://a.com) 后缀', 2), 3);
+
+    // 行内实时预览区间：光标在粗体内部时正文保持 cm-strong，仅 ** 淡灰显示；未触及的 `code` 隐藏反引号保持原样式
+    const boldTouched = buildCellInlineRanges('**新功能从零开发**', 9, 9);
+    assert.ok(boldTouched.some((r) => r.kind === 'mark' && r.className === 'cm-strong' && r.from === 2 && r.to === 9));
+    assert.ok(boldTouched.some((r) => r.kind === 'mark' && r.className === 'cm-cell-mark' && r.from === 0 && r.to === 2));
+    assert.ok(boldTouched.some((r) => r.kind === 'mark' && r.className === 'cm-cell-mark' && r.from === 9 && r.to === 11));
+    assert.equal(boldTouched.some((r) => r.kind === 'hide'), false);
+
+    const mixedCell = '`/grill-me` 敲定需求 → `/plan` 确认';
+    // 光标落在“敲定需求”处：两侧行内代码保持隐藏反引号 + cm-inline-code 渲染，零样式跳变
+    const mixedRanges = buildCellInlineRanges(mixedCell, 14, 14);
+    assert.equal(mixedRanges.filter((r) => r.kind === 'hide').length, 4);
+    assert.equal(mixedRanges.filter((r) => r.kind === 'mark' && r.className === 'cm-inline-code').length, 2);
+    // 光标进入第一个 `/grill-me`：第一个淡灰露出反引号，第二个仍隐藏反引号
+    const firstCodeTouched = buildCellInlineRanges(mixedCell, 4, 4);
+    assert.equal(firstCodeTouched.filter((r) => r.kind === 'mark' && r.className === 'cm-cell-mark').length, 2);
+    assert.equal(firstCodeTouched.filter((r) => r.kind === 'hide').length, 2);
+    // 嵌套 **`code`** 不产生重叠 hide 区间
+    const nested = buildCellInlineRanges('**`x`** 尾部', 10, 10);
+    const hides = nested.filter((r) => r.kind === 'hide').sort((a, b) => a.from - b.from);
+    assert.equal(hides.length, 4);
+    for (let k = 1; k < hides.length; k++) {
+      assert.ok(hides[k].from >= hides[k - 1].to, 'hide ranges must not overlap');
+    }
+    // 输入含行内代码竖线 + 普通竖线 + 换行
+    appended[0].value = '`a|b` 与 c|d\n第二行';
+    await commitCellEditor();
+    assert.equal(appended.length, 0);
+    assert.equal(td.classList.contains('is-editing'), false);
+    assert.ok(curState.doc.toString().includes('`a|b` 与 c\\|d<br>第二行'));
+
+    // 再次打开并用 cancelCellEditor 强制作废：不应修改文档且应移除浮层与 is-editing
+    const tbl2 = scanTables(curState.doc)[0];
+    const c2 = tbl2.rows[1].cells[1];
+    const td2 = {
+      tagName: 'TD',
+      classList: makeClassList(),
+      getBoundingClientRect: () => ({ left: 120, top: 20, width: 100, height: 30, bottom: 50 }),
+      closest: () => null,
+      _cell: {
+        row: 1,
+        col: 1,
+        from: c2.from,
+        to: c2.to,
+        text: c2.text,
+        raw: c2.raw,
+        tableLine: tbl2.startLine,
+        tableTo: tbl2.to,
+        rows: tbl2.rows.length,
+        cols: tbl2.cols,
+      },
+    };
+    const beforeCancel = curState.doc.toString();
+    await openCellEditor(fakeView, td2);
+    assert.equal(appended.length, 1);
+    assert.equal(td2.classList.contains('is-editing'), true);
+    appended[0].value = '将被丢弃的内容';
+    cancelCellEditor();
+    assert.equal(appended.length, 0);
+    assert.equal(td2.classList.contains('is-editing'), false);
+    assert.equal(curState.doc.toString(), beforeCancel);
+  } finally {
+    cancelCellEditor();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.getComputedStyle = prevGCS;
+  }
+});
+
+test('TableWidget 与块级 Widget 的 eq()/updateDOM() 契约：仅偏移变化才原地复用，内容变化必须返回 false 立即重绘', () => {
+  const md1 = '| A | B |\n| --- | ---: |\n| 1 | 2 |';
+  const md2 = '新增首行\n\n| A | B |\n| --- | ---: |\n| 1 | 2 |';
+  const md3 = '| A | B |\n| --- | ---: |\n| 1 | 9 |';
+  const md4 = '| A | B |\n| :---: | ---: |\n| 1 | 2 |';
+  const t1 = scanTables(EditorState.create({ doc: md1 }).doc)[0];
+  const t2 = scanTables(EditorState.create({ doc: md2 }).doc)[0];
+  const t3 = scanTables(EditorState.create({ doc: md3 }).doc)[0];
+  const t4 = scanTables(EditorState.create({ doc: md4 }).doc)[0];
+
+  const w1 = new TableWidget(t1.rows, t1.aligns, t1.from, t1.to, t1.startLine, t1.delimiters);
+  const w1Same = new TableWidget(t1.rows, t1.aligns, t1.from, t1.to, t1.startLine, t1.delimiters);
+  const w2 = new TableWidget(t2.rows, t2.aligns, t2.from, t2.to, t2.startLine, t2.delimiters);
+  const w3 = new TableWidget(t3.rows, t3.aligns, t3.from, t3.to, t3.startLine, t3.delimiters);
+  const w4 = new TableWidget(t4.rows, t4.aligns, t4.from, t4.to, t4.startLine, t4.delimiters);
+
+  // 同位置同内容：eq() 直接为 true
+  assert.equal(w1.eq(w1Same), true);
+  // 仅上方插行导致偏移与行号变化：eq() 为 false 以进入 updateDOM 原地刷坐标，且 updateDOM 返回 true 复用 DOM
+  assert.equal(w1.eq(w2), false);
+
+  const fakeCells = t1.rows.map((r, ri) =>
+    r.cells.map((c, ci) => ({
+      _cell: { row: ri, col: ci, from: c.from, to: c.to, tableLine: t1.startLine, tableTo: t1.to },
+    })),
+  );
+  let cleaned = 0;
+  const fakeWrap = {
+    dataset: { line: String(t1.startLine), from: String(t1.from), to: String(t1.to) },
+    querySelectorAll: () => fakeCells.map((row) => ({ children: row })),
+    _plumeTableCleanup: () => { cleaned++; },
+  };
+  assert.equal(w2.updateDOM(fakeWrap, null, w1), true);
+  assert.equal(fakeWrap.dataset.line, String(t2.startLine));
+  assert.equal(fakeWrap.dataset.from, String(t2.from));
+  assert.equal(fakeWrap.dataset.to, String(t2.to));
+  assert.equal(fakeCells[1][0]._cell.from, t2.rows[1].cells[0].from);
+  assert.equal(fakeCells[1][0]._cell.tableLine, t2.startLine);
+  assert.equal(fakeCells[1][0]._cell.tableTo, t2.to);
+
+  // 内容或对齐发生变化时：updateDOM 必须返回 false，让 CM6 立刻重绘 toDOM()，无需点击别处
+  assert.equal(w3.updateDOM(fakeWrap, null, w1), false);
+  assert.equal(w4.updateDOM(fakeWrap, null, w1), false);
+  assert.equal(w3.updateDOM(fakeWrap, null, null), false);
+
+  // 其它定义了 updateDOM 的 Widget 同样遵守该契约
+  const imgA = new ImageWidget('a.png', 'alt', '', 0, 12, false, null, false, '50%', 'center', '{width=50%}');
+  const imgMoved = new ImageWidget('a.png', 'alt', '', 20, 32, false, null, false, '50%', 'center', '{width=50%}');
+  const imgEdited = new ImageWidget('a.png', 'alt', '', 0, 12, false, null, true, '50%', 'center', '{width=50%}');
+  const imgDom = { dataset: { from: '0', to: '12' } };
+  assert.equal(imgMoved.updateDOM(imgDom, null, imgA), true);
+  assert.equal(imgDom.dataset.from, '20');
+  assert.equal(imgEdited.updateDOM(imgDom, null, imgA), false);
+
+  const detA = new DetailsWidget('概要', '正文', false, 0, 30);
+  const detMoved = new DetailsWidget('概要', '正文', false, 10, 40);
+  const detChanged = new DetailsWidget('概要改', '正文', false, 0, 31);
+  const detDom = { dataset: { from: '0', to: '30' } };
+  assert.equal(detMoved.updateDOM(detDom, null, detA), true);
+  assert.equal(detChanged.updateDOM(detDom, null, detA), false);
+
+  const fnA = new FootnoteDefWidget('1', '注释', 0);
+  const fnMoved = new FootnoteDefWidget('1', '注释', 15);
+  const fnChanged = new FootnoteDefWidget('1', '注释改', 0);
+  const fnDom = { dataset: { from: '0' } };
+  assert.equal(fnMoved.updateDOM(fnDom, null, fnA), true);
+  assert.equal(fnChanged.updateDOM(fnDom, null, fnA), false);
+
+  const prevDoc = globalThis.document;
+  globalThis.document = { body: { dataset: { mode: 'light' } } };
+  try {
+    const mA = new MermaidWidget('graph TD; A-->B', 0);
+    const mMoved = new MermaidWidget('graph TD; A-->B', 25);
+    const mChanged = new MermaidWidget('graph TD; A-->C', 0);
+    const mDom = { dataset: { from: '0' } };
+    assert.equal(mMoved.updateDOM(mDom, null, mA), true);
+    assert.equal(mChanged.updateDOM(mDom, null, mA), false);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+
+  w2.destroy(fakeWrap);
+  assert.equal(cleaned, 1);
+  assert.equal(fakeWrap._plumeTableCleanup, null);
+});
+
+test('editor-context 表格右键菜单回归：插行/插列/对齐/排序/格式化/复制/删表均无 ReferenceError', async () => {
+  const prevDoc = globalThis.document;
+  const prevEl = globalThis.Element;
+  const docListeners = [];
+  class FakeElement {
+    constructor(tag) {
+      this.tagName = tag;
+      this.dataset = {};
+      this.listeners = new Map();
+    }
+    addEventListener(evt, fn) {
+      if (!this.listeners.has(evt)) this.listeners.set(evt, []);
+      this.listeners.get(evt).push(fn);
+    }
+    closest(sel) {
+      if (this._closestMap && sel in this._closestMap) return this._closestMap[sel];
+      return null;
+    }
+    contains(node) {
+      return node === this || (this._contained && this._contained.includes(node));
+    }
+    querySelectorAll() {
+      return [];
+    }
+  }
+  globalThis.Element = FakeElement;
+  globalThis.document = {
+    addEventListener(evt, fn, cap) {
+      docListeners.push([evt, fn, cap]);
+    },
+    removeEventListener() {},
+    querySelectorAll: () => [],
+    activeElement: null,
+  };
+
+  try {
+    const initial = [
+      '前文',
+      '',
+      '| 名称 | 分值 |',
+      '| --- | --- |',
+      '| B | 20 |',
+      '| A | 5 |',
+      '',
+      '后文',
+    ].join('\n');
+    let curState = EditorState.create({ doc: initial });
+    const viewDom = new FakeElement('div');
+    const contentDom = new FakeElement('div');
+    const primaryView = {
+      dom: viewDom,
+      contentDOM: contentDom,
+      scrollDOM: { getBoundingClientRect: () => ({ left: 0, right: 800, top: 0, bottom: 600 }) },
+      get state() { return curState; },
+      dispatch(spec) { curState = curState.update(spec).state; },
+      focus() {},
+      posAtCoords: () => 0,
+    };
+
+    const copied = [];
+    const flashes = [];
+    let capturedMenu = null;
+    const ctx = createEditorContext({
+      getPrimaryView: () => primaryView,
+      activeView: () => primaryView,
+      state: { path: null, dir: null },
+      focusPane: () => {},
+      showContextMenu: (_e, items) => { capturedMenu = items; },
+      flash: (m) => flashes.push(m),
+      copyText: (txt, msg) => copied.push({ txt, msg }),
+      askText: async () => null,
+      currentImageFolder: () => 'assets',
+      uploadImageFromMenu: async () => {},
+      headingPosBySlug: () => -1,
+      recordJumpOrigin: () => {},
+      run: () => {},
+    });
+    ctx.bindViewInteractions(primaryView, 'primary');
+
+    const openMenuOnCell = (row, col) => {
+      const tbl = scanTables(curState.doc)[0];
+      const cellInfo = tbl.rows[row].cells[col];
+      const wrap = new FakeElement('div');
+      wrap.dataset = { line: String(tbl.startLine), from: String(tbl.from), to: String(tbl.to) };
+      const cell = new FakeElement(row === 0 ? 'th' : 'td');
+      cell._cell = {
+        row,
+        col,
+        from: cellInfo.from,
+        to: cellInfo.to,
+        text: cellInfo.text,
+        raw: cellInfo.raw,
+        tableLine: tbl.startLine,
+        tableTo: tbl.to,
+        rows: tbl.rows.length,
+        cols: tbl.cols,
+      };
+      cell._closestMap = {
+        '.cm-cell-editor, .cm-image-url': null,
+        '.cm-image': null,
+        'td, th': cell,
+        '.cm-table-wrap': wrap,
+      };
+      viewDom._contained = [wrap, cell];
+      capturedMenu = null;
+      for (const fn of viewDom.listeners.get('contextmenu') || []) {
+        fn({ target: cell, clientX: 50, clientY: 50 });
+      }
+      return capturedMenu;
+    };
+
+    const findItem = (items, label) => {
+      for (const it of items || []) {
+        if (it.label === label) return it;
+        if (it.children) {
+          const hit = findItem(it.children, label);
+          if (hit) return hit;
+        }
+      }
+      return null;
+    };
+
+    // 1. 下方插入行
+    let menu = openMenuOnCell(1, 0);
+    assert.ok(menu && menu.length > 5);
+    await findItem(menu, '下方插入行').action();
+    assert.equal(scanTables(curState.doc)[0].rows.length, 4);
+
+    // 2. 右侧插入列
+    menu = openMenuOnCell(1, 0);
+    await findItem(menu, '右侧插入列').action();
+    assert.equal(scanTables(curState.doc)[0].cols, 3);
+
+    // 3. 按当前列升序排列（按第 3 列数值排）
+    menu = openMenuOnCell(1, 2);
+    await findItem(menu, '按当前列升序排列').action();
+    const afterSort = scanTables(curState.doc)[0].rows.slice(1).map((r) => r.cells[2].text);
+    assert.deepEqual(afterSort, ['', '5', '20']);
+
+    // 4. 居中对齐
+    menu = openMenuOnCell(1, 1);
+    await findItem(menu, '居中').action();
+    assert.equal(scanTables(curState.doc)[0].aligns[1], 'center');
+
+    // 5. 格式化表格源码
+    menu = openMenuOnCell(1, 0);
+    await findItem(menu, '格式化表格源码').action();
+    assert.ok(flashes.length >= 1);
+
+    // 6. 复制表格
+    menu = openMenuOnCell(1, 0);
+    findItem(menu, '复制表格').action();
+    assert.equal(copied.length, 1);
+    assert.ok(copied[0].txt.includes('名称'));
+
+    // 7. 删除表格（回归验证：不再抛 Uncaught ReferenceError: cancelCellEditor is not defined）
+    menu = openMenuOnCell(1, 0);
+    findItem(menu, '删除表格').action();
+    assert.equal(scanTables(curState.doc).length, 0);
+    assert.ok(curState.doc.toString().includes('前文') && curState.doc.toString().includes('后文'));
+  } finally {
+    clearTableSelection();
+    globalThis.document = prevDoc;
+    globalThis.Element = prevEl;
+  }
+});
+
+test('表格多格式渲染与导出闭环：HTML / 公众号 / DOCX / LaTeX / RTF / EPUB', () => {
+  const md = [
+    '| 字段 | 表达式 | 数值 |',
+    '| :--- | :---: | ---: |',
+    '| **状态** | `a|b` | 100 |',
+    '| 转义 | x\\|y | 200 |',
+  ].join('\n');
+
+  // 共享 AST
+  const blocks = parseMarkdownBlocks(md);
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0].type, 'table');
+  assert.deepEqual(blocks[0].aligns, ['left', 'center', 'right']);
+  assert.equal(blocks[0].rows[0][1], '`a|b`');
+  assert.equal(blocks[0].rows[1][1], 'x|y');
+
+  // HTML 渲染
+  const html = renderMarkdown(md);
+  assert.ok(html.includes('<th style="text-align:center">表达式</th>'));
+  assert.ok(html.includes('<td style="text-align:right">100</td>'));
+  assert.ok(html.includes('<code>a|b</code>'));
+  assert.ok(html.includes('<td style="text-align:center">x|y</td>'));
+
+  // 公众号内联样式 HTML 保留表头与单元格对齐
+  const wx = styleWeChatHtml(html, { themeId: 'lapis' });
+  assert.ok(wx.html.includes('text-align:center') && wx.html.includes('text-align:right'));
+
+  // DOCX 导出含完整 <w:tbl> / 行数与粗体
+  const docxXml = Buffer.from(markdownToDocx(md)).toString('utf8');
+  assert.ok(docxXml.includes('<w:tbl>') && (docxXml.match(/<w:tr>/g) || []).length === 3);
+  assert.ok(docxXml.includes('a|b') && docxXml.includes('x|y'));
+
+  // LaTeX 导出对齐列规格与表体
+  const tex = markdownToLatex(md);
+  assert.ok(tex.includes('\\begin{tabular}{|l|c|r|}'));
+  assert.ok(tex.includes('\\texttt{a|b}'));
+
+  // RTF 导出包含表头与数据行
+  const rtf = markdownToRtf(md);
+  assert.ok(rtf.includes('100') && rtf.includes('200'));
+
+  // EPUB 导出为合法 XHTML 表格
+  const epubText = Buffer.from(markdownToEpub(md, '表格测试')).toString('utf8');
+  assert.ok(epubText.includes('<table><thead><tr>') && epubText.includes('<code>a|b</code>'));
+});
+
+test('TaskWidget 点击切换任务勾选态：posAtDOM 返回 [ 起点时不写坏方括号，且只读态拦截', () => {
+  const prevDoc = globalThis.document;
+  const makeSpan = () => {
+    const listeners = new Map();
+    return {
+      className: '',
+      attrs: {},
+      setAttribute(k, v) { this.attrs[k] = v; },
+      addEventListener(evt, fn) {
+        if (!listeners.has(evt)) listeners.set(evt, []);
+        listeners.get(evt).push(fn);
+      },
+      click() {
+        for (const fn of listeners.get('click') || []) fn({ preventDefault() {} });
+      },
+    };
+  };
+  globalThis.document = { createElement: () => makeSpan() };
+  try {
+    let st = EditorState.create({ doc: '- [ ] 待办事项' });
+    const view = {
+      get state() { return st; },
+      posAtDOM: () => 2, // 真实 CM6 中 posAtDOM 返回 `[` 的位置 2，而非空格位置 3
+      dispatch(spec) { st = st.update(spec).state; },
+    };
+    const wUnchecked = new TaskWidget(false, 3);
+    const el1 = wUnchecked.toDOM(view);
+    el1.click();
+    assert.equal(st.doc.toString(), '- [x] 待办事项', '不得覆盖左方括号变成 - x ]');
+
+    const wChecked = new TaskWidget(true, 3);
+    const el2 = wChecked.toDOM(view);
+    el2.click();
+    assert.equal(st.doc.toString(), '- [ ] 待办事项');
+
+    // 阅读模式（只读）下点击勾选框不得改动文档
+    st = EditorState.create({ doc: '- [ ] 只读任务', extensions: [EditorState.readOnly.of(true)] });
+    const elRo = new TaskWidget(false, 3).toDOM(view);
+    elRo.click();
+    assert.equal(st.doc.toString(), '- [ ] 只读任务');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('全量审查回归：短行移列不写 undefined、表格只读拦截、分栏表格菜单、含表头下移选区与 DOCX <br>', async () => {
+  // 1. 短行移动列不得写入 undefined
+  const shortRows = [
+    ['A', 'B', 'C'],
+    ['---', '---', '---'],
+    ['仅一列'],
+  ];
+  assert.equal(moveTableCol(shortRows, 0, 2), true);
+  assert.deepEqual(shortRows[2], ['', '', '仅一列']);
+  assert.equal(moveTableColsBlock(shortRows, [0, 1], 1), true);
+  assert.ok(shortRows[2].every((c) => typeof c === 'string'));
+
+  // 2. 只读态下 editTable / formatTable 直接拒绝修改
+  let roState = EditorState.create({
+    doc: '| A | B |\n| --- | --- |\n| 1 | 2 |',
+    extensions: [EditorState.readOnly.of(true)],
+  });
+  const roView = {
+    dom: { querySelectorAll: () => [] },
+    get state() { return roState; },
+    dispatch(spec) { roState = roState.update(spec).state; },
+    focus() {},
+  };
+  assert.equal(await editTable(roView, 1, (rows) => insertTableRow(rows, 1)), false);
+  assert.equal(await formatTable(roView, 1), false);
+  assert.equal(roState.doc.lines, 3);
+
+  // 3. DOCX 表格单元格内 <br> 转为 <w:br/>
+  const docxBr = Buffer.from(markdownToDocx('| 列1 | 列2 |\n| --- | --- |\n| 第一行<br>第二行 | OK |')).toString('utf8');
+  assert.ok(docxBr.includes('<w:br/>') && !docxBr.includes('&lt;br&gt;'));
+
+  // 4. 分栏表格右键菜单可用 + 阅读模式禁用删表 + 含表头选区整块下移选区准确
+  const prevDoc = globalThis.document;
+  const prevEl = globalThis.Element;
+  class FakeElement {
+    constructor(tag) {
+      this.tagName = tag;
+      this.dataset = {};
+      this.listeners = new Map();
+    }
+    addEventListener(evt, fn) {
+      if (!this.listeners.has(evt)) this.listeners.set(evt, []);
+      this.listeners.get(evt).push(fn);
+    }
+    closest(sel) { return this._closestMap && sel in this._closestMap ? this._closestMap[sel] : null; }
+    contains(node) { return node === this || (this._contained && this._contained.includes(node)); }
+    querySelectorAll() { return []; }
+  }
+  globalThis.Element = FakeElement;
+  globalThis.document = {
+    addEventListener() {},
+    removeEventListener() {},
+    querySelectorAll: () => [],
+    activeElement: null,
+  };
+  try {
+    let primaryState = EditorState.create({ doc: '主栏正文' });
+    let splitState = EditorState.create({
+      doc: '| H1 | H2 |\n| --- | --- |\n| R1 | 1 |\n| R2 | 2 |',
+    });
+    const splitDom = new FakeElement('div');
+    const primaryView = {
+      dom: new FakeElement('div'),
+      contentDOM: new FakeElement('div'),
+      scrollDOM: { getBoundingClientRect: () => ({ left: 0, right: 800, top: 0, bottom: 600 }) },
+      get state() { return primaryState; },
+      dispatch(spec) { primaryState = primaryState.update(spec).state; },
+      focus() {},
+      posAtCoords: () => 0,
+    };
+    const splitView = {
+      dom: splitDom,
+      contentDOM: new FakeElement('div'),
+      scrollDOM: { getBoundingClientRect: () => ({ left: 0, right: 800, top: 0, bottom: 600 }) },
+      get state() { return splitState; },
+      dispatch(spec) { splitState = splitState.update(spec).state; },
+      focus() {},
+      posAtCoords: () => 0,
+    };
+
+    let capturedMenu = null;
+    const ctx = createEditorContext({
+      getPrimaryView: () => primaryView,
+      activeView: () => splitView,
+      state: { path: null, dir: null },
+      focusPane: () => {},
+      showContextMenu: (_e, items) => { capturedMenu = items; },
+      flash: () => {},
+      copyText: () => {},
+      askText: async () => null,
+      currentImageFolder: () => 'assets',
+      uploadImageFromMenu: async () => {},
+      headingPosBySlug: () => -1,
+      recordJumpOrigin: () => {},
+      run: () => {},
+    });
+    ctx.bindViewInteractions(splitView, 'split');
+
+    const openSplitCellMenu = (row, col) => {
+      const tbl = scanTables(splitState.doc)[0];
+      const ci = tbl.rows[row].cells[col];
+      const wrap = new FakeElement('div');
+      wrap.dataset = { line: String(tbl.startLine), from: String(tbl.from), to: String(tbl.to) };
+      const cell = new FakeElement(row === 0 ? 'th' : 'td');
+      cell._cell = {
+        row, col, from: ci.from, to: ci.to, text: ci.text, raw: ci.raw,
+        tableLine: tbl.startLine, tableTo: tbl.to, rows: tbl.rows.length, cols: tbl.cols,
+      };
+      cell._closestMap = { '.cm-cell-editor, .cm-image-url': null, '.cm-image': null, 'td, th': cell, '.cm-table-wrap': wrap };
+      splitDom._contained = [wrap, cell];
+      capturedMenu = null;
+      for (const fn of splitDom.listeners.get('contextmenu') || []) fn({ target: cell, clientX: 10, clientY: 10 });
+      return capturedMenu;
+    };
+    const findItem = (items, label) => {
+      for (const it of items || []) {
+        if (it.label === label) return it;
+        if (it.children) {
+          const hit = findItem(it.children, label);
+          if (hit) return hit;
+        }
+      }
+      return null;
+    };
+
+    // 含表头（row 0）与第一数据行（row 1）一起选中后「整块下移」：选区应更新为实际移动后的 row 2..2
+    setTableSelection(1, { row: 0, col: 0 }, { row: 1, col: 1 });
+    let menu = openSplitCellMenu(1, 0);
+    assert.ok(findItem(menu, '整块下移'), '分栏中也应弹出完整表格右键菜单');
+    await findItem(menu, '整块下移').action();
+    assert.deepEqual(tableSelectionBounds(1), { r1: 2, r2: 2, c1: 0, c2: 1 });
+    assert.equal(scanTables(splitState.doc)[0].rows[1].cells[0].text, 'R2');
+    assert.equal(scanTables(splitState.doc)[0].rows[2].cells[0].text, 'R1');
+
+    // 只读态下删除表格菜单禁用且调用不改文档
+    splitState = EditorState.create({
+      doc: splitState.doc.toString(),
+      extensions: [EditorState.readOnly.of(true)],
+    });
+    const beforeRo = splitState.doc.toString();
+    menu = openSplitCellMenu(1, 0);
+    const delItem = findItem(menu, '删除表格');
+    assert.equal(delItem.disabled, true);
+    delItem.action();
+    assert.equal(splitState.doc.toString(), beforeRo);
+  } finally {
+    clearTableSelection();
+    globalThis.document = prevDoc;
+    globalThis.Element = prevEl;
+  }
 });

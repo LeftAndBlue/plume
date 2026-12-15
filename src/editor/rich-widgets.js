@@ -24,10 +24,14 @@ export class MermaidWidget extends WidgetType {
     this.from = from;
     this.theme = document.body.dataset.mode === 'dark' ? 'dark' : 'light';
   }
-  eq(other) {
-    return other.code === this.code && other.theme === this.theme;
+  sameContent(other) {
+    return !!other && other.code === this.code && other.theme === this.theme;
   }
-  updateDOM(dom) {
+  eq(other) {
+    return other.from === this.from && this.sameContent(other);
+  }
+  updateDOM(dom, _view, oldWidget) {
+    if (!(oldWidget instanceof MermaidWidget) || !this.sameContent(oldWidget)) return false;
     dom.dataset.from = String(this.from);
     return true;
   }
@@ -37,6 +41,7 @@ export class MermaidWidget extends WidgetType {
     el.dataset.from = String(this.from);
     el.textContent = '正在绘制图表…';
     const enterEdit = () => {
+      if (view.state.readOnly) return;
       let anchor = Number(el.dataset.from ?? this.from);
       try {
         anchor = view.posAtDOM(el);
@@ -146,6 +151,7 @@ export class FrontMatterWidget extends WidgetType {
     }
     el.addEventListener('mousedown', (e) => {
       e.preventDefault();
+      if (view.state.readOnly) return;
       view.dispatch({ selection: { anchor: this.from }, scrollIntoView: true });
       view.focus();
     });
@@ -197,10 +203,14 @@ export class FootnoteDefWidget extends WidgetType {
     this.text = text;
     this.from = from;
   }
-  eq(other) {
-    return other.id === this.id && other.text === this.text;
+  sameContent(other) {
+    return !!other && other.id === this.id && other.text === this.text;
   }
-  updateDOM(dom) {
+  eq(other) {
+    return other.from === this.from && this.sameContent(other);
+  }
+  updateDOM(dom, _view, oldWidget) {
+    if (!(oldWidget instanceof FootnoteDefWidget) || !this.sameContent(oldWidget)) return false;
     dom.dataset.from = String(this.from);
     return true;
   }
@@ -215,6 +225,7 @@ export class FootnoteDefWidget extends WidgetType {
     el.append(mark, body);
     el.addEventListener('mousedown', (e) => {
       e.preventDefault();
+      if (view.state.readOnly) return;
       let anchor = Number(el.dataset.from ?? this.from);
       try {
         anchor = view.posAtDOM(el);

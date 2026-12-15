@@ -120,8 +120,9 @@ export class ImageWidget extends WidgetType {
     this.align = align || '';
     this.attrs = attrs || '';
   }
-  eq(other) {
+  sameContent(other) {
     return (
+      !!other &&
       other.src === this.src &&
       other.alt === this.alt &&
       other.title === this.title &&
@@ -133,7 +134,11 @@ export class ImageWidget extends WidgetType {
       other.attrs === this.attrs
     );
   }
-  updateDOM(dom) {
+  eq(other) {
+    return other.from === this.from && other.to === this.to && this.sameContent(other);
+  }
+  updateDOM(dom, _view, oldWidget) {
+    if (!(oldWidget instanceof ImageWidget) || !this.sameContent(oldWidget)) return false;
     dom.dataset.from = String(this.from);
     dom.dataset.to = String(this.to);
     return true;
@@ -186,7 +191,7 @@ export class ImageWidget extends WidgetType {
     });
 
     handle.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || view.state.readOnly) return;
       e.preventDefault();
       e.stopPropagation();
       const startX = e.clientX;

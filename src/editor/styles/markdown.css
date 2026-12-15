@@ -44,21 +44,21 @@
 /* 选择器要带 .cm-editor .cm-line 才有资格盖过上面的栏内边距规则，
    而且只写上下，左右那 40px 正文栏留白不能动。 */
 .cm-editor .cm-line.cm-h1 {
-  font-size: 1.85em;
+  font-size: 2.25em;
   font-weight: 700;
   letter-spacing: -0.015em;
-  line-height: 1.3;
+  line-height: 1.25;
   text-align: var(--h1-align, left);
-  padding-top: 1.35em;
-  padding-bottom: 0.35em;
+  padding-top: 1.05em;
+  padding-bottom: 0.32em;
 }
 .cm-editor .cm-line.cm-h2 {
-  font-size: 1.46em;
+  font-size: 1.75em;
   font-weight: 700;
   letter-spacing: -0.012em;
-  line-height: 1.35;
-  padding-top: 1.45em;
-  padding-bottom: 0.28em;
+  line-height: 1.3;
+  padding-top: 1.15em;
+  padding-bottom: 0.26em;
 }
 
 /* 仅 H1 保留正文栏细分隔线，H2 靠字号与上方大留白建立章节层次，长文更透气。 */
@@ -73,23 +73,27 @@
   pointer-events: none;
 }
 .cm-editor .cm-line.cm-h3 {
-  font-size: 1.24em;
-  line-height: 1.4;
-  padding-top: 1.15em;
-  padding-bottom: 0.22em;
+  font-size: 1.5em;
+  line-height: 1.38;
+  padding-top: 0.95em;
+  padding-bottom: 0.2em;
 }
 .cm-editor .cm-line.cm-h4 {
-  font-size: 1.08em;
-  line-height: 1.5;
-  padding-top: 0.65em;
+  font-size: 1.25em;
+  line-height: 1.45;
+  padding-top: 0.7em;
   padding-bottom: 0.14em;
 }
-.cm-editor .cm-line.cm-h5,
-.cm-editor .cm-line.cm-h6 {
-  font-size: 0.94em;
+.cm-editor .cm-line.cm-h5 {
+  font-size: 1em;
   line-height: 1.5;
-  letter-spacing: 0.03em;
-  padding-top: 0.5em;
+  padding-top: 0.6em;
+  padding-bottom: 0.1em;
+}
+.cm-editor .cm-line.cm-h6 {
+  font-size: 1em;
+  line-height: 1.5;
+  padding-top: 0.6em;
   padding-bottom: 0.1em;
   color: var(--text-muted);
 }
@@ -626,7 +630,27 @@
 
 .cm-hr {
   margin: 0 var(--gutter-x);
-  padding: var(--block-gap) 0;
+  padding: 10px 0;
+}
+
+/* 分割线前后按 Markdown 规范通常各带一个空行，与列表底距/标题顶距叠加会拉出超大断层。
+   仅对非光标空行（cm-blank）和紧随分割线的标题收紧垂直留白；光标进入空行后自动恢复行高。 */
+.cm-editor .cm-line.cm-blank:has(+ .cm-hr),
+.cm-editor .cm-hr + .cm-line.cm-blank {
+  font-size: 4px;
+  line-height: 1;
+}
+
+.cm-editor .cm-line.cm-list-last:has(+ .cm-hr),
+.cm-editor .cm-line.cm-list-last:has(+ .cm-line.cm-blank + .cm-hr),
+.cm-editor .cm-line.cm-quote-last:has(+ .cm-hr),
+.cm-editor .cm-line.cm-quote-last:has(+ .cm-line.cm-blank + .cm-hr) {
+  border-bottom-width: 4px;
+}
+
+.cm-editor .cm-hr + .cm-line.cm-heading,
+.cm-editor .cm-hr + .cm-line.cm-blank + .cm-line.cm-heading {
+  padding-top: 0.35em;
 }
 
 /* ---------------- 目录（[toc]） ---------------- */
@@ -1286,19 +1310,105 @@
   cursor: inherit;
 }
 
-/* 单元格就地编辑浮层：尺寸/字体由 JS 从 td 的计算样式抄过来，这里只管外观 */
+/* 正在原位编辑的单元格隐藏底层已渲染内容（保留盒子尺寸、原背景与边框），避免与编辑浮层重影 */
+.cm-table-wrap th.is-editing,
+.cm-table-wrap td.is-editing {
+  color: transparent !important;
+}
+
+.cm-table-wrap th.is-editing *,
+.cm-table-wrap td.is-editing * {
+  visibility: hidden !important;
+}
+
+/* 单元格就地编辑层：零样式变化（无边框、无阴影、透明承接原单元格底色，直接落光标，与 Typora 一致）。
+   仅在多行输入撑出当前单元格高度时（.is-expanded）才补不透明主题背景，避免盖到下一行文字。 */
 .cm-cell-editor {
   position: fixed;
   z-index: 90;
   margin: 0;
-  border: 1px solid var(--accent);
-  border-radius: 4px;
-  background: var(--panel-bg);
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  caret-color: var(--caret);
   outline: none;
   resize: none;
   overflow: hidden;
-  box-shadow: 0 2px 10px rgba(15, 20, 30, 0.18);
+  box-shadow: none;
   box-sizing: border-box;
+}
+
+.cm-cell-editor.is-expanded {
+  background: var(--bg);
+}
+
+.cm-cell-editor.is-expanded.is-header {
+  background: var(--table-head-bg);
+}
+
+.cm-cell-editor.is-expanded.is-zebra {
+  background: var(--table-zebra);
+}
+
+.cm-cell-editor .cm-editor {
+  height: auto;
+  min-height: 100%;
+  background: transparent;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  outline: none;
+}
+
+.cm-cell-editor .cm-editor.cm-focused {
+  outline: none;
+}
+
+.cm-cell-editor .cm-scroller {
+  overflow: hidden;
+  font: inherit;
+  line-height: inherit;
+}
+
+.cm-cell-editor .cm-content {
+  padding: 0 !important;
+  min-height: 0 !important;
+  width: 100%;
+  font: inherit;
+  line-height: inherit;
+  color: inherit;
+  caret-color: var(--caret);
+  overflow-wrap: anywhere;
+  transition: none !important;
+}
+
+.cm-cell-editor .cm-line {
+  padding: 0 !important;
+  text-align: inherit;
+}
+
+.cm-cell-editor .cm-cursor {
+  border-left-color: var(--caret);
+}
+
+.cm-cell-editor .cm-selectionBackground {
+  background: var(--sel-bg) !important;
+}
+
+.cm-cell-editor .cm-inline-code {
+  padding: 0 0.28em;
+  font-size: 0.86em;
+}
+
+.cm-cell-editor .cm-link {
+  cursor: text;
+}
+
+.cm-cell-mark {
+  color: var(--text-faint);
+  font-weight: 400;
+  font-style: normal;
+  text-decoration: none;
 }
 
 .cm-math {

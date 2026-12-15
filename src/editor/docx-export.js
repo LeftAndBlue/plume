@@ -121,7 +121,10 @@ function inlineRuns(text, baseSize, baseBold = false, baseItalic = false) {
   const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|!\[([^\]]*)\]\([^)]+\)|\[([^\]]+)\]\(([^)\s]+)\))/g;
   let last = 0;
   let m;
-  const src = String(text || '').replace(/<center>([\s\S]*?)<\/center>/gi, '$1').replace(/<\/?span\b[^>]*>/gi, '');
+  const src = String(text || '')
+    .replace(/<br\s*\/?\s*>/gi, '\n')
+    .replace(/<center>([\s\S]*?)<\/center>/gi, '$1')
+    .replace(/<\/?span\b[^>]*>/gi, '');
   while ((m = re.exec(src))) {
     if (m.index > last) pushRun(src.slice(last, m.index));
     const tok = m[0];

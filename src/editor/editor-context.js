@@ -26,7 +26,7 @@ import {
   setTableSelection,
   tableSelectionBounds,
 } from "./table-selection.js";
-import { commitCellEditor, editTable, formatTable } from "./table-edit.js";
+import { cancelCellEditor, commitCellEditor, editTable, formatTable } from "./table-edit.js";
 import { parseImageAttrs, scanTables, splitTableRow } from "./rich-doc.js";
 
 /**
@@ -48,8 +48,8 @@ export function createEditorContext({
   recordJumpOrigin,
   run,
 }) {
-  function readTableGrid(lineNo) {
-    const view = getPrimaryView();
+  function readTableGrid(lineNo, targetView = activeView()) {
+    const view = targetView || getPrimaryView();
     const table = scanTables(view.state.doc).find((tb) => tb.startLine === lineNo);
     if (!table) return null;
     const rows = [];
@@ -59,6 +59,16 @@ export function createEditorContext({
     return rows;
   }
 
+  function repaintTableSelection(targetView, lineNo) {
+    const wraps = targetView?.dom?.querySelectorAll?.(".cm-table-wrap") || [];
+    for (const w of wraps) {
+      if (w.dataset?.line === String(lineNo)) {
+        paintTableSelection(w, lineNo);
+        break;
+      }
+    }
+  }
+
   function clearAllTableSelections() {
     clearTableSelection();
     for (const el of document.querySelectorAll(".cm-table-wrap .is-selected")) {
@@ -66,9 +76,10 @@ export function createEditorContext({
     }
   }
 
-  async function copyTableSelectionArea(lineNo, bounds, { asMarkdown = false, cut = false } = {}) {
-    const view = getPrimaryView();
-    const grid = readTableGrid(lineNo);
+  async function copyTableSelectionArea(lineNo, bounds, { asMarkdown = false, cut = false } = {}, targetView = activeView()) {
+    const view = targetView || getPrimaryView();
+    if (cut && view.state.readOnly) return false;
+    const grid = readTableGrid(lineNo, view);
     if (!grid || !bounds) return false;
     const { tsv, markdown, html } = serializeTableSelection(grid, bounds);
     const plain = asMarkdown ? markdown : tsv;
@@ -102,9 +113,9 @@ export function createEditorContext({
     return true;
   }
 
-  async function pasteIntoTableSelection(lineNo, bounds, textOverride = null) {
-    const view = getPrimaryView();
-    if (!bounds) return false;
+  async function pasteIntoTableSelection(lineNo, bounds, textOverride = null, targetView = activeView()) {
+    const view = targetView || getPrimaryView();
+    if (!bounds || view.state.readOnly) return false;
     let clip = textOverride;
     if (clip == null) {
       try {
@@ -128,7 +139,8 @@ export function createEditorContext({
     if (activeTag === "TEXTAREA" || activeTag === "INPUT") return;
     const activeSel = getActiveTableSelection();
     if (!activeSel) return;
-    const view = getPrimaryView();
+    const view = activeView();
+    const ro = !!view.state.readOnly;
     const { lineNo, bounds } = activeSel;
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
@@ -139,6 +151,13 @@ export function createEditorContext({
       clearAllTableSelections();
       return;
     }
+    if (mod && !e.altKey && !e.shiftKey && k === "c") {
+      e.preventDefault();
+      e.stopPropagation();
+      copyTableSelectionArea(lineNo, bounds, { cut: false }, view);
+      return;
+    }
+    if (ro) return;
     if ((e.key === "Delete" || e.key === "Backspace") && !mod && !e.altKey) {
       e.preventDefault();
       e.stopPropagation();
@@ -148,22 +167,16 @@ export function createEditorContext({
       });
       return;
     }
-    if (mod && !e.altKey && !e.shiftKey && k === "c") {
-      e.preventDefault();
-      e.stopPropagation();
-      copyTableSelectionArea(lineNo, bounds, { cut: false });
-      return;
-    }
     if (mod && !e.altKey && !e.shiftKey && k === "x") {
       e.preventDefault();
       e.stopPropagation();
-      copyTableSelectionArea(lineNo, bounds, { cut: true });
+      copyTableSelectionArea(lineNo, bounds, { cut: true }, view);
       return;
     }
     if (mod && !e.altKey && !e.shiftKey && k === "v") {
       e.preventDefault();
       e.stopPropagation();
-      pasteIntoTableSelection(lineNo, bounds);
+      pasteIntoTableSelection(lineNo, bounds, null, view);
       return;
     }
     if (mod && !e.altKey && !e.shiftKey && (k === "b" || k === "i" || k === "e")) {
@@ -185,13 +198,16 @@ export function createEditorContext({
       e.preventDefault();
       e.stopPropagation();
       const delta = e.key === "ArrowUp" ? -1 : 1;
+      const minR = Math.min(...selR);
+      const maxR = Math.max(...selR);
       editTable(view, lineNo, (rows) => moveTableRowsBlock(rows, selR, delta)).then((ok) => {
         if (ok) {
           setTableSelection(
             lineNo,
-            { row: bounds.r1 + delta, col: bounds.c1 },
-            { row: bounds.r2 + delta, col: bounds.c2 },
+            { row: minR + delta, col: bounds.c1 },
+            { row: maxR + delta, col: bounds.c2 },
           );
+          repaintTableSelection(view, lineNo);
         }
       });
       return;
@@ -209,13 +225,15 @@ export function createEditorContext({
             { row: bounds.r1, col: bounds.c1 + delta },
             { row: bounds.r2, col: bounds.c2 + delta },
           );
+          repaintTableSelection(view, lineNo);
         }
       });
     }
   }, true);
 
-  function tableContextItems(wrap, cell) {
-    const view = getPrimaryView();
+  function tableContextItems(wrap, cell, targetView = activeView()) {
+    const view = targetView || getPrimaryView();
+    const ro = !!view.state.readOnly;
     const info = cell?._cell;
     if (!info) return [];
     const lineNo = info.tableLine;
@@ -230,6 +248,7 @@ export function createEditorContext({
     const manyCols = selCols.length > 1;
     // 结构改动后源码长度变了，旧选区坐标会失效，统一在改完就清掉
     const act = (mutate) => () => {
+      if (view.state.readOnly) return false;
       clearTableSelection(lineNo);
       return editTable(view, lineNo, mutate);
     };
@@ -238,8 +257,10 @@ export function createEditorContext({
       paintTableSelection(wrap, lineNo);
     };
     const copyTable = () => {
-      const from = Number(wrap.dataset.from);
-      const to = Number(wrap.dataset.to);
+      const found = scanTables(view.state.doc).find((tb) => tb.startLine === lineNo);
+      const from = found ? found.from : Number(wrap.dataset.from);
+      const to = found ? found.to : Number(wrap.dataset.to);
+      if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to > view.state.doc.length) return;
       const full = view.state.doc.sliceString(from, to);
       if (!bounds) return copyText(full, "表格 Markdown 已复制");
       // 只复制选中矩形：源码行 0=表头、1=分隔行、2..=数据行；视觉行 r>0 对应源码行 r+1
@@ -250,18 +271,24 @@ export function createEditorContext({
       };
       const head = pick(src[0] || "");
       const delim = pick(src[1] || "");
-      const body = selRows.filter((r) => r > 0).map((r) => pick(src[r + 1] || "")).filter(Boolean);
+      const body = selRows
+        .filter((r) => r > 0 && src[r + 1] != null)
+        .map((r) => pick(src[r + 1]));
       return copyText([head, delim, ...body].join("\n") + "\n", "已复制选中区域");
     };
     const deleteTable = () => {
+      if (view.state.readOnly) return;
       cancelCellEditor();
       clearTableSelection(lineNo);
-      const from = Number(wrap.dataset.from);
-      const to = Number(wrap.dataset.to);
+      const found = scanTables(view.state.doc).find((tb) => tb.startLine === lineNo);
+      const from = found ? found.from : Number(wrap.dataset.from);
+      const to = found ? found.to : Number(wrap.dataset.to);
+      if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to > view.state.doc.length || to < from) return;
       view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
     };
     // 进源码：先把格子里的编辑提交掉，再把光标落到表格首行，之后就是普通文本编辑
     const editSource = async () => {
+      if (view.state.readOnly) return;
       await commitCellEditor();
       if (lineNo < 1 || lineNo > view.state.doc.lines) return;
       const line = view.state.doc.line(lineNo);
@@ -278,6 +305,7 @@ export function createEditorContext({
             {
               label: "清空选中单元格",
               accel: "Delete",
+              disabled: ro,
               action: () =>
                 editTable(view, lineNo, (rows) => clearTableCells(rows, bounds)).then((ok) => {
                   if (ok) flash(`已清空 ${selRows.length * selCols.length} 个单元格`);
@@ -286,27 +314,30 @@ export function createEditorContext({
             {
               label: "复制选中区域",
               accel: "Ctrl+C",
-              action: () => copyTableSelectionArea(lineNo, bounds, { cut: false }),
+              action: () => copyTableSelectionArea(lineNo, bounds, { cut: false }, view),
             },
             {
               label: "剪切选中区域",
               accel: "Ctrl+X",
-              action: () => copyTableSelectionArea(lineNo, bounds, { cut: true }),
+              disabled: ro,
+              action: () => copyTableSelectionArea(lineNo, bounds, { cut: true }, view),
             },
             {
               label: "粘贴到选中区域",
               accel: "Ctrl+V",
-              action: () => pasteIntoTableSelection(lineNo, bounds),
+              disabled: ro,
+              action: () => pasteIntoTableSelection(lineNo, bounds, null, view),
             },
             {
               label: "批量格式",
+              disabled: ro,
               children: [
-                { label: "加粗", accel: "Ctrl+B", action: () => editTable(view, lineNo, (rows) => formatTableCells(rows, bounds, "**")) },
-                { label: "斜体", accel: "Ctrl+I", action: () => editTable(view, lineNo, (rows) => formatTableCells(rows, bounds, "*")) },
-                { label: "行内代码", accel: "Ctrl+E", action: () => editTable(view, lineNo, (rows) => formatTableCells(rows, bounds, "`")) },
-                { label: "删除线", accel: "Ctrl+Shift+X", action: () => editTable(view, lineNo, (rows) => formatTableCells(rows, bounds, "~~")) },
+                { label: "加粗", accel: "Ctrl+B", disabled: ro, action: () => editTable(view, lineNo, (rows) => formatTableCells(rows, bounds, "**")) },
+                { label: "斜体", accel: "Ctrl+I", disabled: ro, action: () => editTable(view, lineNo, (rows) => formatTableCells(rows, bounds, "*")) },
+                { label: "行内代码", accel: "Ctrl+E", disabled: ro, action: () => editTable(view, lineNo, (rows) => formatTableCells(rows, bounds, "`")) },
+                { label: "删除线", accel: "Ctrl+Shift+X", disabled: ro, action: () => editTable(view, lineNo, (rows) => formatTableCells(rows, bounds, "~~")) },
                 { separator: true },
-                { label: "清除行内格式", action: () => editTable(view, lineNo, (rows) => formatTableCells(rows, bounds, null)) },
+                { label: "清除行内格式", disabled: ro, action: () => editTable(view, lineNo, (rows) => formatTableCells(rows, bounds, null)) },
               ],
             },
             { label: "取消选择", accel: "Esc", action: () => { clearTableSelection(lineNo); paintTableSelection(wrap, lineNo); } },
@@ -318,47 +349,57 @@ export function createEditorContext({
       { separator: true },
       {
         label: "插入行",
+        disabled: ro,
         children: [
           {
             label: "上方插入行",
-            disabled: row <= 0,
+            disabled: ro || row <= 0,
             action: act((rows) => {
               if (row <= 0) return false;
               rows.splice(row + 1, 0, Array.from({ length: rows[0].length }, () => ""));
             }),
           },
-          { label: "下方插入行", accel: "Ctrl+Enter", action: act((rows) => insertTableRow(rows, row)) },
+          { label: "下方插入行", accel: "Ctrl+Enter", disabled: ro, action: act((rows) => insertTableRow(rows, row)) },
         ],
       },
       {
         label: "插入列",
+        disabled: ro,
         children: [
           {
             label: "左侧插入列",
+            disabled: ro,
             action: act((rows) => {
               rows.forEach((r, i) => r.splice(col, 0, i === 1 ? "---" : ""));
             }),
           },
-          { label: "右侧插入列", action: act((rows) => insertTableCol(rows, col)) },
+          { label: "右侧插入列", disabled: ro, action: act((rows) => insertTableCol(rows, col)) },
         ],
       },
       {
         label: manyRows ? `移动选中的 ${selRows.filter((r) => r >= 1).length} 行` : "移动该行",
+        disabled: ro,
         children: [
           {
             label: manyRows ? "整块上移" : "上移该行",
             accel: "Alt+↑",
-            disabled: manyRows
-              ? (() => {
-                  const bodySel = selRows.filter((r) => r >= 1);
-                  return !bodySel.length || Math.min(...bodySel) <= 1;
-                })()
-              : row <= 1,
+            disabled:
+              ro ||
+              (manyRows
+                ? (() => {
+                    const bodySel = selRows.filter((r) => r >= 1);
+                    return !bodySel.length || Math.min(...bodySel) <= 1;
+                  })()
+                : row <= 1),
             action: () => {
               const targetRows = manyRows ? selRows.filter((r) => r >= 1) : [row];
+              if (!targetRows.length) return false;
+              const minR = Math.min(...targetRows);
+              const maxR = Math.max(...targetRows);
               return editTable(view, lineNo, (rows) => moveTableRowsBlock(rows, targetRows, -1)).then((ok) => {
                 if (ok && bounds) {
-                  setTableSelection(lineNo, { row: bounds.r1 - 1, col: bounds.c1 }, { row: bounds.r2 - 1, col: bounds.c2 });
+                  setTableSelection(lineNo, { row: minR - 1, col: bounds.c1 }, { row: maxR - 1, col: bounds.c2 });
+                  repaintTableSelection(view, lineNo);
                 }
               });
             },
@@ -366,12 +407,20 @@ export function createEditorContext({
           {
             label: manyRows ? "整块下移" : "下移该行",
             accel: "Alt+↓",
-            disabled: manyRows ? !selRows.some((r) => r >= 1) || Math.max(...selRows) >= lastRow : row <= 0 || row >= lastRow,
+            disabled:
+              ro ||
+              (manyRows
+                ? !selRows.some((r) => r >= 1) || Math.max(...selRows) >= lastRow
+                : row <= 0 || row >= lastRow),
             action: () => {
               const targetRows = manyRows ? selRows.filter((r) => r >= 1) : [row];
+              if (!targetRows.length) return false;
+              const minR = Math.min(...targetRows);
+              const maxR = Math.max(...targetRows);
               return editTable(view, lineNo, (rows) => moveTableRowsBlock(rows, targetRows, 1)).then((ok) => {
                 if (ok && bounds) {
-                  setTableSelection(lineNo, { row: bounds.r1 + 1, col: bounds.c1 }, { row: bounds.r2 + 1, col: bounds.c2 });
+                  setTableSelection(lineNo, { row: minR + 1, col: bounds.c1 }, { row: maxR + 1, col: bounds.c2 });
+                  repaintTableSelection(view, lineNo);
                 }
               });
             },
@@ -380,16 +429,18 @@ export function createEditorContext({
       },
       {
         label: manyCols ? `移动选中的 ${selCols.length} 列` : "移动该列",
+        disabled: ro,
         children: [
           {
             label: manyCols ? "整块左移" : "左移该列",
             accel: "Alt+←",
-            disabled: manyCols ? bounds.c1 <= 0 : col <= 0,
+            disabled: ro || (manyCols ? bounds.c1 <= 0 : col <= 0),
             action: () => {
               const targetCols = manyCols ? selCols : [col];
               return editTable(view, lineNo, (rows) => moveTableColsBlock(rows, targetCols, -1)).then((ok) => {
                 if (ok && bounds) {
                   setTableSelection(lineNo, { row: bounds.r1, col: bounds.c1 - 1 }, { row: bounds.r2, col: bounds.c2 - 1 });
+                  repaintTableSelection(view, lineNo);
                 }
               });
             },
@@ -397,12 +448,13 @@ export function createEditorContext({
           {
             label: manyCols ? "整块右移" : "右移该列",
             accel: "Alt+→",
-            disabled: manyCols ? bounds.c2 >= colCount - 1 : col >= colCount - 1,
+            disabled: ro || (manyCols ? bounds.c2 >= colCount - 1 : col >= colCount - 1),
             action: () => {
               const targetCols = manyCols ? selCols : [col];
               return editTable(view, lineNo, (rows) => moveTableColsBlock(rows, targetCols, 1)).then((ok) => {
                 if (ok && bounds) {
                   setTableSelection(lineNo, { row: bounds.r1, col: bounds.c1 + 1 }, { row: bounds.r2, col: bounds.c2 + 1 });
+                  repaintTableSelection(view, lineNo);
                 }
               });
             },
@@ -411,16 +463,17 @@ export function createEditorContext({
       },
       {
         label: manyCols ? `对齐方式（${selCols.length} 列）` : "对齐方式",
+        disabled: ro,
         children: [
-          { label: "左对齐", action: () => editTable(view, lineNo, (rows) => setAlignCols(rows, manyCols ? selCols : [col], "left")) },
-          { label: "居中", action: () => editTable(view, lineNo, (rows) => setAlignCols(rows, manyCols ? selCols : [col], "center")) },
-          { label: "右对齐", action: () => editTable(view, lineNo, (rows) => setAlignCols(rows, manyCols ? selCols : [col], "right")) },
+          { label: "左对齐", disabled: ro, action: () => editTable(view, lineNo, (rows) => setAlignCols(rows, manyCols ? selCols : [col], "left")) },
+          { label: "居中", disabled: ro, action: () => editTable(view, lineNo, (rows) => setAlignCols(rows, manyCols ? selCols : [col], "center")) },
+          { label: "右对齐", disabled: ro, action: () => editTable(view, lineNo, (rows) => setAlignCols(rows, manyCols ? selCols : [col], "right")) },
         ],
       },
       { separator: true },
       {
         label: manyRows ? `删除选中的 ${selRows.length} 行` : "删除行",
-        disabled: lastRow <= 0,
+        disabled: ro || lastRow <= 0,
         action: act((rows) => {
           if (!manyRows) return deleteTableRow(rows, row);
           for (const r of [...selRows].sort((a, b) => b - a)) deleteTableRow(rows, r);
@@ -428,29 +481,30 @@ export function createEditorContext({
       },
       {
         label: manyCols ? `删除选中的 ${selCols.length} 列` : "删除列",
-        disabled: colCount <= 1,
+        disabled: ro || colCount <= 1,
         action: act((rows) => {
           if (!manyCols) return deleteTableCol(rows, col);
           for (const c of [...selCols].sort((a, b) => b - a)) deleteTableCol(rows, c);
         }),
       },
-      { label: "删除表格", danger: true, action: deleteTable },
+      { label: "删除表格", danger: true, disabled: ro, action: deleteTable },
       { separator: true },
       { label: bounds ? "复制选中区域（Markdown）" : "复制表格", action: copyTable },
-      { label: "格式化表格源码", action: formatSource },
-      { label: "编辑表格源码", action: editSource },
+      { label: "格式化表格源码", disabled: ro, action: formatSource },
+      { label: "编辑表格源码", disabled: ro, action: editSource },
       {
         label: "排序",
+        disabled: ro,
         children: [
-          { label: "按当前列升序排列", action: act((rows) => sortTableRows(rows, col, false)) },
-          { label: "按当前列降序排列", action: act((rows) => sortTableRows(rows, col, true)) },
+          { label: "按当前列升序排列", disabled: ro, action: act((rows) => sortTableRows(rows, col, false)) },
+          { label: "按当前列降序排列", disabled: ro, action: act((rows) => sortTableRows(rows, col, true)) },
         ],
       },
     ];
   }
 
-  function imageSourceRange(el) {
-    const doc = getPrimaryView().state.doc;
+  function imageSourceRange(el, targetView = getPrimaryView()) {
+    const doc = targetView.state.doc;
     let from = Number(el.dataset.from);
     let to = Number(el.dataset.to);
     if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to > doc.length) return null;
@@ -477,8 +531,8 @@ export function createEditorContext({
     return { from, to, src: el.dataset.markdownSrc || "", raw };
   }
 
-  function getImageAttrsFromEl(el) {
-    const info = imageSourceRange(el);
+  function getImageAttrsFromEl(el, targetView = getPrimaryView()) {
+    const info = imageSourceRange(el, targetView);
     if (!info) return { width: el.dataset.width || "", align: el.dataset.align || "" };
     const attrMatch = /\{([^{}]*)\}\s*$/.exec(info.raw);
     const parsed = attrMatch ? parseImageAttrs(attrMatch[1]) : { width: "", align: "" };
@@ -488,9 +542,10 @@ export function createEditorContext({
     };
   }
 
-  function updateImageAttributes(el, { width, align }) {
-    const view = getPrimaryView();
-    const info = imageSourceRange(el);
+  function updateImageAttributes(el, { width, align }, targetView = getPrimaryView()) {
+    const view = targetView;
+    if (view.state.readOnly) return false;
+    const info = imageSourceRange(el, view);
     if (!info || !info.raw.includes("![")) return flash("图片源码位置已变化，请重试");
     const parsed = parseImageMd(info.raw);
     if (!parsed) return flash("无法解析图片语法");
@@ -517,23 +572,24 @@ export function createEditorContext({
     return true;
   }
 
-  function updateImageScale(el, width) {
-    const ok = updateImageAttributes(el, { width });
+  function updateImageScale(el, width, targetView = getPrimaryView()) {
+    const ok = updateImageAttributes(el, { width }, targetView);
     if (ok) flash(width ? `已调整图片尺寸为 ${width}` : "已恢复图片原始尺寸");
   }
 
-  function updateImageAlign(el, align) {
-    const ok = updateImageAttributes(el, { align });
+  function updateImageAlign(el, align, targetView = getPrimaryView()) {
+    const ok = updateImageAttributes(el, { align }, targetView);
     const names = { "": "默认", left: "靠左", center: "居中", right: "靠右" };
     if (ok) flash(`已调整图片对齐为${names[align] || align}`);
   }
 
-  async function promptCustomImageScale(el, currentWidth) {
+  async function promptCustomImageScale(el, currentWidth, targetView = getPrimaryView()) {
+    if (targetView.state.readOnly) return;
     const result = await askText("编辑图片缩放", currentWidth || "100%", "缩放比例", "例如 50%、80% 或 400px");
     if (result === null) return;
     let val = result.trim();
     if (!val || val === "auto" || val === "0") {
-      updateImageScale(el, "");
+      updateImageScale(el, "", targetView);
       return;
     }
     if (/^\d+(\.\d+)?$/.test(val)) {
@@ -543,12 +599,13 @@ export function createEditorContext({
       flash("格式不正确，请输入如 50% 或 400px");
       return;
     }
-    updateImageScale(el, val);
+    updateImageScale(el, val, targetView);
   }
 
-  function editImageSyntax(el) {
-    const view = getPrimaryView();
-    const info = imageSourceRange(el);
+  function editImageSyntax(el, targetView = getPrimaryView()) {
+    const view = targetView;
+    if (view.state.readOnly) return;
+    const info = imageSourceRange(el, view);
     if (!info) return flash("图片源码位置已变化，请重试");
     const anchor = Math.min(info.from + 2, Math.max(info.from, info.to - 1));
     view.dispatch({
@@ -559,9 +616,10 @@ export function createEditorContext({
     view.focus();
   }
 
-  function removeImageReference(el) {
-    const view = getPrimaryView();
-    const info = imageSourceRange(el);
+  function removeImageReference(el, targetView = getPrimaryView()) {
+    const view = targetView;
+    if (view.state.readOnly) return;
+    const info = imageSourceRange(el, view);
     if (!info || !info.raw.includes("![")) return flash("图片源码位置已变化，请重试");
     view.dispatch({ changes: { from: info.from, to: info.to, insert: "" }, selection: { anchor: info.from } });
     flash("已删除图片引用，源文件未改动");
@@ -569,7 +627,8 @@ export function createEditorContext({
 
   async function relocateImage(el, move) {
     const view = getPrimaryView();
-    const info = imageSourceRange(el);
+    if (view.state.readOnly) return;
+    const info = imageSourceRange(el, view);
     if (!info || !state.path || !window.studio) return flash("请先保存文档，再整理本地图片");
     const targetPath = state.path;
     const invoke = move ? window.studio.moveImages : window.studio.collectImages;
@@ -596,56 +655,62 @@ export function createEditorContext({
   }
 
   async function deleteImageAndFile(el) {
-    const info = imageSourceRange(el);
+    const view = getPrimaryView();
+    if (view.state.readOnly) return;
+    const info = imageSourceRange(el, view);
     if (!info || !state.path || !window.studio?.trashImage) return flash("只能删除已保存文档中的本地图片");
     const ok = await window.studio.confirm("确定删除图片引用，并把源文件移到回收站吗？");
     if (!ok) return;
     await window.studio.trashImage(info.src, state.path);
-    removeImageReference(el);
+    removeImageReference(el, view);
     flash("图片引用已删除，源文件已移到回收站");
   }
 
-  function imageContextItems(el) {
-    const local = state.path && window.studio;
-    const { width: currentWidth, align: currentAlign } = getImageAttrsFromEl(el);
+  function imageContextItems(el, targetView = getPrimaryView()) {
+    const ro = !!targetView.state.readOnly;
+    const local = targetView === getPrimaryView() && state.path && window.studio;
+    const { width: currentWidth, align: currentAlign } = getImageAttrsFromEl(el, targetView);
 
     return [
       {
         label: "缩放图片",
+        disabled: ro,
         children: [
-          { label: "25%", checked: currentWidth === "25%", action: () => updateImageScale(el, "25%") },
-          { label: "50%", checked: currentWidth === "50%", action: () => updateImageScale(el, "50%") },
-          { label: "75%", checked: currentWidth === "75%", action: () => updateImageScale(el, "75%") },
-          { label: "100%", checked: currentWidth === "100%", action: () => updateImageScale(el, "100%") },
+          { label: "25%", checked: currentWidth === "25%", disabled: ro, action: () => updateImageScale(el, "25%", targetView) },
+          { label: "50%", checked: currentWidth === "50%", disabled: ro, action: () => updateImageScale(el, "50%", targetView) },
+          { label: "75%", checked: currentWidth === "75%", disabled: ro, action: () => updateImageScale(el, "75%", targetView) },
+          { label: "100%", checked: currentWidth === "100%", disabled: ro, action: () => updateImageScale(el, "100%", targetView) },
           { separator: true },
           {
             label: currentWidth && !["25%", "50%", "75%", "100%"].includes(currentWidth)
               ? `自定义缩放 (${currentWidth})...`
               : "自定义缩放...",
-            action: () => promptCustomImageScale(el, currentWidth),
+            disabled: ro,
+            action: () => promptCustomImageScale(el, currentWidth, targetView),
           },
-          { label: "重置大小", checked: !currentWidth, action: () => updateImageScale(el, "") },
+          { label: "重置大小", checked: !currentWidth, disabled: ro, action: () => updateImageScale(el, "", targetView) },
         ],
       },
-      { label: "编辑缩放...", action: () => promptCustomImageScale(el, currentWidth) },
+      { label: "编辑缩放...", disabled: ro, action: () => promptCustomImageScale(el, currentWidth, targetView) },
       {
         label: "对齐方式",
+        disabled: ro,
         children: [
-          { label: "默认", checked: !currentAlign, action: () => updateImageAlign(el, "") },
-          { label: "居中", checked: currentAlign === "center", action: () => updateImageAlign(el, "center") },
-          { label: "靠左", checked: currentAlign === "left", action: () => updateImageAlign(el, "left") },
-          { label: "靠右", checked: currentAlign === "right", action: () => updateImageAlign(el, "right") },
+          { label: "默认", checked: !currentAlign, disabled: ro, action: () => updateImageAlign(el, "", targetView) },
+          { label: "居中", checked: currentAlign === "center", disabled: ro, action: () => updateImageAlign(el, "center", targetView) },
+          { label: "靠左", checked: currentAlign === "left", disabled: ro, action: () => updateImageAlign(el, "left", targetView) },
+          { label: "靠右", checked: currentAlign === "right", disabled: ro, action: () => updateImageAlign(el, "right", targetView) },
         ],
       },
-      { label: "编辑图片语法", action: () => editImageSyntax(el) },
+      { label: "编辑图片语法", disabled: ro, action: () => editImageSyntax(el, targetView) },
       { separator: true },
       { label: "复制图片地址", action: () => copyText(el.dataset.markdownSrc || "", "图片地址已复制") },
-      { label: "复制图片到配置目录", disabled: !local, action: () => relocateImage(el, false) },
-      { label: "移动图片到配置目录", disabled: !local, action: () => relocateImage(el, true) },
-      { label: "上传图片到图床", disabled: !local, action: () => uploadImageFromMenu(el) },
+      { label: "复制图片到配置目录", disabled: ro || !local, action: () => relocateImage(el, false) },
+      { label: "移动图片到配置目录", disabled: ro || !local, action: () => relocateImage(el, true) },
+      { label: "上传图片到图床", disabled: ro || !local, action: () => uploadImageFromMenu(el) },
       { separator: true },
-      { label: "仅删除图片引用", action: () => removeImageReference(el) },
-      { label: "删除图片及源文件", danger: true, disabled: !local, action: () => deleteImageAndFile(el) },
+      { label: "仅删除图片引用", disabled: ro, action: () => removeImageReference(el, targetView) },
+      { label: "删除图片及源文件", danger: true, disabled: ro || !local, action: () => deleteImageAndFile(el) },
     ];
   }
 
@@ -789,18 +854,16 @@ export function createEditorContext({
       focusPane(paneName);
       const target = e.target instanceof Element ? e.target : null;
       if (!target || target.closest(".cm-cell-editor, .cm-image-url")) return;
-      if (targetView === getPrimaryView()) {
-        const image = target.closest(".cm-image");
-        if (image && targetView.dom.contains(image)) {
-          showContextMenu(e, imageContextItems(image));
-          return;
-        }
-        const cell = target.closest("td, th");
-        const table = target.closest(".cm-table-wrap");
-        if (cell && table && targetView.dom.contains(table)) {
-          showContextMenu(e, tableContextItems(table, cell));
-          return;
-        }
+      const image = target.closest(".cm-image");
+      if (image && targetView.dom.contains(image)) {
+        showContextMenu(e, imageContextItems(image, targetView));
+        return;
+      }
+      const cell = target.closest("td, th");
+      const table = target.closest(".cm-table-wrap");
+      if (cell && table && targetView.dom.contains(table)) {
+        showContextMenu(e, tableContextItems(table, cell, targetView));
+        return;
       }
       const link = target.closest(".cm-link");
       if (link && targetView.dom.contains(link)) {

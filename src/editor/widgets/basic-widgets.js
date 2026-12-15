@@ -47,9 +47,23 @@ export class TaskWidget extends WidgetType {
     el.addEventListener('click', (e) => {
       e.preventDefault();
       if (view.state.readOnly) return;
-      const pos = typeof view.posAtDOM === 'function' ? view.posAtDOM(el) : this.pos;
-      const target = pos >= 0 && pos < view.state.doc.length ? pos : this.pos;
-      if (target < 0 || target >= view.state.doc.length) return;
+      const doc = view.state.doc;
+      let target = this.pos;
+      if (typeof view.posAtDOM === 'function') {
+        // posAtDOM 返回 `[ ]` 替换区间的起点（即 `[` 的位置），方括号内的空格/x 位于 start + 1。
+        const start = view.posAtDOM(el);
+        if (
+          start >= 0 &&
+          start + 2 < doc.length &&
+          doc.sliceString(start, start + 1) === '[' &&
+          doc.sliceString(start + 2, start + 3) === ']'
+        ) {
+          target = start + 1;
+        }
+      }
+      if (target < 1 || target >= doc.length) return;
+      const ch = doc.sliceString(target, target + 1);
+      if (ch !== ' ' && ch !== 'x' && ch !== 'X') return;
       view.dispatch({
         changes: { from: target, to: target + 1, insert: this.checked ? ' ' : 'x' },
       });
@@ -167,6 +181,7 @@ export class TocWidget extends WidgetType {
     box.addEventListener('mousedown', (e) => {
       if (e.target instanceof Element && e.target.closest('.cm-toc-head, .cm-toc-item')) return;
       e.preventDefault();
+      if (view.state.readOnly) return;
       view.dispatch({ selection: { anchor: this.from }, scrollIntoView: true });
       view.focus();
     });
@@ -200,7 +215,7 @@ export class MathWidget extends WidgetType {
     el.title = this.companion ? '编辑上方源码，这里是实时预览' : '点击编辑公式';
     el.addEventListener('mousedown', (e) => {
       e.preventDefault();
-      if (this.companion) return;
+      if (this.companion || view.state.readOnly) return;
       let anchor = this.from;
       try {
         anchor = view.posAtDOM(el);
@@ -229,14 +244,19 @@ export class DetailsWidget extends WidgetType {
     this.from = from;
     this.to = to;
   }
-  eq(other) {
+  sameContent(other) {
     return (
+      !!other &&
       other.summary === this.summary &&
       other.body === this.body &&
       other.open === this.open
     );
   }
-  updateDOM(dom) {
+  eq(other) {
+    return other.from === this.from && other.to === this.to && this.sameContent(other);
+  }
+  updateDOM(dom, _view, oldWidget) {
+    if (!(oldWidget instanceof DetailsWidget) || !this.sameContent(oldWidget)) return false;
     dom.dataset.from = String(this.from);
     dom.dataset.to = String(this.to);
     return true;
@@ -258,6 +278,7 @@ export class DetailsWidget extends WidgetType {
     editBtn.textContent = '源码';
     editBtn.title = '编辑 HTML 源码';
     const jumpSource = () => {
+      if (view.state.readOnly) return;
       let anchor = Number(details.dataset.from ?? this.from);
       try {
         anchor = view.posAtDOM(details);

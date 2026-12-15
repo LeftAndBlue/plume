@@ -189,6 +189,7 @@ export function createEditorFormatting({ getActiveView }) {
   let lastTableSize = { cols: 3, rows: 2 };
 
   function wrap(marker, markerEnd = marker, targetView = getActiveView()) {
+    if (targetView?.state?.readOnly) return;
     const { state: s } = targetView;
     const toggleable = marker === markerEnd && (marker.length === 1 || marker.length === 2);
     targetView.dispatch(
@@ -219,6 +220,7 @@ export function createEditorFormatting({ getActiveView }) {
   }
 
   function applyLinePrefix(prefixFn, targetView = getActiveView()) {
+    if (targetView?.state?.readOnly) return;
     const { state: s } = targetView;
     const lines = new Set();
     for (const r of s.selection.ranges) {
@@ -257,6 +259,7 @@ export function createEditorFormatting({ getActiveView }) {
   }
 
   function insertLink(targetView = getActiveView()) {
+    if (targetView?.state?.readOnly) return;
     const { state: s } = targetView;
     const suffix = '](https://)';
     const hadEmpty = s.selection.ranges.length === 1 && s.selection.main.empty;
@@ -283,6 +286,7 @@ export function createEditorFormatting({ getActiveView }) {
   }
 
   function linkifySelection(raw, targetView = getActiveView()) {
+    if (targetView?.state?.readOnly) return false;
     const url = String(raw || '').trim();
     if (!/^(https?:\/\/|mailto:)\S+$/i.test(url)) return false;
     const { state: s } = targetView;
@@ -317,6 +321,7 @@ export function createEditorFormatting({ getActiveView }) {
   }
 
   function insertAtCursor(text, selectOffset, targetView = getActiveView()) {
+    if (targetView?.state?.readOnly) return;
     const range = targetView.state.selection.main;
     targetView.dispatch({
       changes: { from: range.from, to: range.to, insert: text },
@@ -341,7 +346,7 @@ export function createEditorFormatting({ getActiveView }) {
   }
 
   function handlePastedText(text, targetView = getActiveView()) {
-    if (!text) return false;
+    if (!text || targetView?.state?.readOnly) return false;
     if (targetView.hasFocus && linkifySelection(text, targetView)) return true;
     const sourceMode = !!targetView.state.field(sourceModeField, false);
     if (pasteRemoteImage(text, { sourceMode }, targetView)) return true;
@@ -374,6 +379,7 @@ export function createEditorFormatting({ getActiveView }) {
   }
 
   function insertTable(cols = 3, rows = 2, targetView = getActiveView()) {
+    if (targetView?.state?.readOnly) return;
     const md = buildTableMarkdown(cols, rows);
     const { state: s } = targetView;
     const range = s.selection.main;
@@ -392,6 +398,7 @@ export function createEditorFormatting({ getActiveView }) {
 
   function pickTableSize() {
     const av = getActiveView();
+    if (av?.state?.readOnly) return;
     openTablePicker({
       anchor: insertAnchorAtCaret(av),
       initial: lastTableSize,
@@ -412,6 +419,7 @@ export function createEditorFormatting({ getActiveView }) {
   }
 
   function toggleLinePrefix(prefixFn, targetView = getActiveView()) {
+    if (targetView?.state?.readOnly) return;
     const { state: s } = targetView;
     const lines = new Set();
     for (const r of s.selection.ranges) {
@@ -461,6 +469,7 @@ export function createEditorFormatting({ getActiveView }) {
   }
 
   function clearFormat(targetView = getActiveView()) {
+    if (targetView?.state?.readOnly) return;
     const { state: s } = targetView;
     targetView.dispatch(
       s.changeByRange((range) => {

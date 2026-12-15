@@ -248,6 +248,10 @@ export function createEditorSetup({
         EditorView.domEventHandlers({
           // 注意签名是 (event, view)：CM 内部用 handler.call(plugin, event, view) 调。
           paste(event, v) {
+            if (v.state.readOnly) {
+              event.preventDefault();
+              return true;
+            }
             const data = event.clipboardData;
             if (!data) return false;
             const items = data.items ? [...data.items] : [];
@@ -337,41 +341,44 @@ export function createEditorSetup({
        * 结构键（回车续标记、Tab 调列表层级）必须排在 markdown() 之前。
        */
       Prec.high(
-        keymap.of([
-          { key: "Mod-a", run: selectCodeBlock },
-          { key: "Mod-Shift-c", run: (v) => { copyMarkdownSelection(v); return true; } },
-          { key: "Enter", run: fenceOnEnter },
-          { key: "Enter", run: (v) => codeBlockEnter(v, DEFAULT_INDENT_WIDTH, inCodeBlock) },
-          { key: "Enter", run: (v) => continueList(v, { tabSize: DEFAULT_INDENT_WIDTH, isCodeBlock: inCodeBlock }) },
-          { key: "Enter", run: (v) => continueQuote(v, { tabSize: DEFAULT_INDENT_WIDTH, isCodeBlock: inCodeBlock }) },
-          { key: "Enter", run: newlineAfterLazyQuote },
-          { key: "Shift-Enter", run: (v) => softNewline(v, { isCodeBlock: inCodeBlock }) },
-          { key: "Tab", run: (v) => handleTab(v, { indentWidth: DEFAULT_INDENT_WIDTH, tabSize: DEFAULT_INDENT_WIDTH, isCodeBlock: inCodeBlock }) },
-          { key: "Shift-Tab", run: (v) => handleShiftTab(v, { indentWidth: DEFAULT_INDENT_WIDTH, tabSize: DEFAULT_INDENT_WIDTH, isCodeBlock: inCodeBlock }) },
-          { key: "ArrowLeft", run: (v) => navigateFence(v, "left") },
-          { key: "ArrowRight", run: (v) => navigateFence(v, "right") },
-          { key: "ArrowUp", run: (v) => navigateFence(v, "up") },
-          { key: "ArrowDown", run: (v) => navigateFence(v, "down") },
-          { key: "Backspace", run: exitHeadingOnBackspace },
-          { key: "Delete", run: exitHeadingOnDelete },
-          { key: "Backspace", run: deleteEmptyFence },
-          { key: "Backspace", run: exitListOnBackspace },
-          { key: "Backspace", run: exitQuoteOnBackspace },
-          { key: "Delete", run: deleteEmptyFence },
-          {
-            key: "Backspace",
-            run: (v) => (v.state.field(sourceModeField, false) ? false : protectFenceBackspace(v)),
-          },
-          {
-            key: "Delete",
-            run: (v) => (v.state.field(sourceModeField, false) ? false : protectFenceDelete(v)),
-          },
-          { key: "Backspace", run: (v) => outdentSoftTabOnBackspace(v, DEFAULT_INDENT_WIDTH, inCodeBlock) },
-          { key: "Backspace", run: deletePair },
-          { key: "Delete", run: deletePairForward },
-          { key: "Backspace", run: (v) => deleteInlinePair(v, false) },
-          { key: "Delete", run: (v) => deleteInlinePair(v, true) },
-        ]),
+        keymap.of((() => {
+          const whenEditable = (fn) => (v) => (v.state.readOnly ? false : fn(v));
+          return [
+            { key: "Mod-a", run: selectCodeBlock },
+            { key: "Mod-Shift-c", run: (v) => { copyMarkdownSelection(v); return true; } },
+            { key: "Enter", run: whenEditable(fenceOnEnter) },
+            { key: "Enter", run: whenEditable((v) => codeBlockEnter(v, DEFAULT_INDENT_WIDTH, inCodeBlock)) },
+            { key: "Enter", run: whenEditable((v) => continueList(v, { tabSize: DEFAULT_INDENT_WIDTH, isCodeBlock: inCodeBlock })) },
+            { key: "Enter", run: whenEditable((v) => continueQuote(v, { tabSize: DEFAULT_INDENT_WIDTH, isCodeBlock: inCodeBlock })) },
+            { key: "Enter", run: whenEditable(newlineAfterLazyQuote) },
+            { key: "Shift-Enter", run: whenEditable((v) => softNewline(v, { isCodeBlock: inCodeBlock })) },
+            { key: "Tab", run: whenEditable((v) => handleTab(v, { indentWidth: DEFAULT_INDENT_WIDTH, tabSize: DEFAULT_INDENT_WIDTH, isCodeBlock: inCodeBlock })) },
+            { key: "Shift-Tab", run: whenEditable((v) => handleShiftTab(v, { indentWidth: DEFAULT_INDENT_WIDTH, tabSize: DEFAULT_INDENT_WIDTH, isCodeBlock: inCodeBlock })) },
+            { key: "ArrowLeft", run: (v) => navigateFence(v, "left") },
+            { key: "ArrowRight", run: (v) => navigateFence(v, "right") },
+            { key: "ArrowUp", run: (v) => navigateFence(v, "up") },
+            { key: "ArrowDown", run: (v) => navigateFence(v, "down") },
+            { key: "Backspace", run: whenEditable(exitHeadingOnBackspace) },
+            { key: "Delete", run: whenEditable(exitHeadingOnDelete) },
+            { key: "Backspace", run: whenEditable(deleteEmptyFence) },
+            { key: "Backspace", run: whenEditable(exitListOnBackspace) },
+            { key: "Backspace", run: whenEditable(exitQuoteOnBackspace) },
+            { key: "Delete", run: whenEditable(deleteEmptyFence) },
+            {
+              key: "Backspace",
+              run: whenEditable((v) => (v.state.field(sourceModeField, false) ? false : protectFenceBackspace(v))),
+            },
+            {
+              key: "Delete",
+              run: whenEditable((v) => (v.state.field(sourceModeField, false) ? false : protectFenceDelete(v))),
+            },
+            { key: "Backspace", run: whenEditable((v) => outdentSoftTabOnBackspace(v, DEFAULT_INDENT_WIDTH, inCodeBlock)) },
+            { key: "Backspace", run: whenEditable(deletePair) },
+            { key: "Delete", run: whenEditable(deletePairForward) },
+            { key: "Backspace", run: whenEditable((v) => deleteInlinePair(v, false)) },
+            { key: "Delete", run: whenEditable((v) => deleteInlinePair(v, true)) },
+          ];
+        })()),
       ),
       markdown({
         base: markdownLanguage,
@@ -436,7 +443,7 @@ export function createEditorSetup({
         { key: "Mod-e", run: (v) => (getFormatting().wrap("`", "`", v), true) },
         { key: "Mod-Shift-x", run: (v) => (getFormatting().wrap("~~", "~~", v), true) },
         // historyKeymap 里 Ctrl+Shift+Z 只是 mac 变体，Windows 上要自己补一条（Ctrl+Y 仍然可用）
-        { key: "Mod-Shift-z", run: (v) => (redo(v), true) },
+        { key: "Mod-Shift-z", run: (v) => (v.state.readOnly ? true : (redo(v), true)) },
         // Ctrl+V 交给 Chromium 原生粘贴，纯文本走我们自己的实现（它会读到富文本/图片）
         { key: "Mod-Shift-v", run: () => (run("paste-plain"), true) },
         // 源代码模式：markdown 没有「注释」概念，Mod-/ 不会和 defaultKeymap 抢

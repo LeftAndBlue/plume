@@ -1,10 +1,11 @@
 /**
  * 磁盘文件读写、自动保存、最近打开与外部修改冲突处理（从 runtime.js 抽离）。
  */
-import { Transaction } from '@codemirror/state';
+import { EditorState, Transaction } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
 import { history } from '@codemirror/commands';
 import { ensureSyntaxTree, unfoldEffect } from '@codemirror/language';
-import { refreshDecorations } from './live-preview.js';
+import { refreshDecorations, setSourceMode } from './live-preview.js';
 import { setDocBaseEffect, setEditingImage } from './widgets.js';
 import { clearTableSelection } from './table-selection.js';
 import { detectDocFormat, serializeForDisk, withTrailingBlank } from './doc-format.js';
@@ -18,6 +19,7 @@ export function createFileIO({
   view,
   shell,
   historySlot,
+  readOnlySlot,
   tabs,
   samePath,
   setDirty,
@@ -84,8 +86,16 @@ export function createFileIO({
     const nextBase = window.studio && isFullPath ? docBaseUrl(state.dir) : null;
     setDocBase(nextBase);
     if (previousTab) {
+      const roExts = shell.readMode ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [];
       view.setState(previousTab.editorState);
-      view.dispatch({ effects: setDocBaseEffect.of(nextBase) });
+      view.dispatch({
+        effects: [
+          setDocBaseEffect.of(nextBase),
+          setSourceMode.of(!!shell.sourceMode),
+          ...(readOnlySlot ? [readOnlySlot.reconfigure(roExts)] : []),
+          refreshDecorations.of(null),
+        ],
+      });
     } else if (keepHistory) {
       const changes =
         text !== view.state.doc.toString()

@@ -28,7 +28,7 @@ import { createQuickOpen } from "./quick-open.js";
 import { createSettingsBackup } from "./settings-backup.js";
 import { createUpdater } from "../platform/updater.js";
 import { t } from "../i18n.js";
-import { SIDE_OPEN_KEY, SIDEBAR_WIDTH_KEY } from "./storage-keys.js";
+import { SIDE_KEY, SIDE_OPEN_KEY, SIDEBAR_WIDTH_KEY } from "./storage-keys.js";
 import {
   THEMES,
   applyTheme,
@@ -201,6 +201,8 @@ function toggleReadMode(force) {
   document.body.classList.toggle("read-mode", on);
   shell.setReadMode(on);
   if (on) {
+    cancelCellEditor();
+    clearAllTableSelections();
     const fmt = document.getElementById("fmt-pop");
     if (fmt) fmt.hidden = true;
   } else {
@@ -708,6 +710,7 @@ fileIO = createFileIO({
   view,
   shell,
   historySlot,
+  readOnlySlot,
   tabs,
   samePath,
   setDirty,
@@ -1020,7 +1023,8 @@ const menubar = createMenubar({
 window.addEventListener("keydown", (e) => {
   if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
   const target = e.target;
-  const inEditor = target instanceof Element && !!target.closest(".cm-editor");
+  const inEditor =
+    target instanceof Element && !!target.closest(".cm-editor") && !target.closest(".cm-cell-editor");
   const inEditableField =
     !inEditor &&
     target instanceof Element &&
@@ -1047,11 +1051,11 @@ window.addEventListener("keydown", (e) => {
     } else {
       if (key === "s") cmd = "save-as";
       else if (key === "p") cmd = "quick-open";
-      else if (key === "e") cmd = "export-html";
+      else if (key === "e") cmd = "view-files";
       else if (key === "f") cmd = "search-files";
       else if (key === "l") cmd = "toggle-sidebar";
-      else if (key === "1") cmd = "view-outline";
-      else if (key === "2") cmd = "view-files";
+      else if (e.code === "Digit1" || key === "1" || key === "!") cmd = "view-outline";
+      else if (e.code === "Digit0" || key === "0" || key === ")") cmd = "zoom-reset";
     }
   } else if (!mod && !e.altKey && !e.shiftKey && !inEditableField) {
     if (e.key === "F1") cmd = "shortcuts";

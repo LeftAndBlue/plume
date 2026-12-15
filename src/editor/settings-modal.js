@@ -105,10 +105,10 @@ function openSheet(title, content, options) {
   const card = panel.querySelector(".settings-card");
   card?.classList.toggle("is-wide", !!options?.wide);
   sheetClosable = options?.closable !== false;
-  const closeBtn = panel.querySelector(".settings-close");
+  const closeBtn = panel.querySelector("#settings-close");
   if (closeBtn) closeBtn.disabled = !sheetClosable;
   sheetOnClose = typeof options?.onClose === "function" ? options.onClose : null;
-  body.className = "";
+  body.className = "settings-body";
   body.replaceChildren();
   if (typeof content === "function") content(body, closeSettings);
   else body.innerHTML = content ?? "";
@@ -471,7 +471,7 @@ function closeSettings({ force = false } = {}) {
   const hook = sheetOnClose;
   sheetOnClose = null;
   sheetClosable = true;
-  const closeBtn = panel?.querySelector(".settings-close");
+  const closeBtn = panel?.querySelector("#settings-close");
   if (closeBtn) closeBtn.disabled = false;
   if (sheetKeyHandler) {
     document.removeEventListener("keydown", sheetKeyHandler, true);
