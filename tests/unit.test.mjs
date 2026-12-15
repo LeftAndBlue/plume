@@ -6,8 +6,9 @@ import { fileURLToPath } from 'node:url';
 
 import { EditorState, RangeSet } from '@codemirror/state';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
-import { EditorView } from '@codemirror/view';
+import { EditorView, RectangleMarker } from '@codemirror/view';
 import { highlightSelectionMatches, search } from '@codemirror/search';
+import { fitLine, lineVerticalBounds, trimVertical } from '../src/editor/selection-fit.js';
 import { createFsOpsUI } from '../src/editor/fs-ops-ui.js';
 import { THEMES, DARK_THEME_IDS } from '../src/editor/theme-catalog.js';
 import {
@@ -1217,4 +1218,69 @@ test('updater.js 使用 renderMarkdown 渲染更新说明而非纯文本 pre', (
   const html = renderMarkdown('### 修复\n- 修复 `onClose` 覆盖问题');
   assert.match(html, /<h3[^>]*>修复<\/h3>/);
   assert.match(html, /<ul><li>修复 <code>onClose<\/code> 覆盖问题<\/li><\/ul>/);
+});
+
+test('selection-fit 扣除块外 border/上下 padding 并按软换行视觉行逐条裁剪全选高亮', () => {
+  // 1. 引用/Callout 首尾行的 18px 块外 border 与 9px 内边距应从内容盒扣除
+  const quoteFirst = lineVerticalBounds(
+    { top: 100, bottom: 155 },
+    { borderTopWidth: '18px', borderBottomWidth: '0px', paddingTop: '9px', paddingBottom: '0px' },
+  );
+  assert.deepEqual(quoteFirst, { top: 127, bottom: 155 });
+
+  // 闭合代码围栏仅有 18px border、无正文高度，扣除后内容高为 0
+  const closedFence = lineVerticalBounds(
+    { top: 200, bottom: 218 },
+    { borderTopWidth: '18px', borderBottomWidth: '0px', paddingTop: '0px', paddingBottom: '0px' },
+  );
+  assert.equal(closedFence.bottom - closedFence.top, 0);
+
+  // 2. trimVertical 仅保留命中内容块的部分，纯落在块间留白里的选区直接丢弃
+  const blocks = [
+    { top: 127, bottom: 155, kind: 'line', bands: [] },
+    { top: 210, bottom: 266, kind: 'line', bands: [] },
+  ];
+  const fullMarker = new RectangleMarker('cm-selectionBackground', 44, 100, 712, 200);
+  const trimmed = trimVertical(fullMarker, blocks);
+  assert.equal(trimmed.length, 2);
+  assert.equal(trimmed[0].marker.top, 127);
+  assert.equal(trimmed[0].marker.height, 28);
+  assert.equal(trimmed[1].marker.top, 210);
+  assert.equal(trimmed[1].marker.height, 56);
+
+  const gapOnly = new RectangleMarker('cm-selectionBackground', 44, 160, 712, 30);
+  assert.deepEqual(trimVertical(gapOnly, blocks), []);
+
+  // 3. 软换行折成 3 行的块，全选时每条视觉行应各自按真实文字宽绘制且纵向无缝衔接
+  const wrappedBlock = {
+    top: 210,
+    bottom: 294,
+    kind: 'line',
+    bands: [
+      { top: 214, bottom: 234, left: 58, right: 620 },
+      { top: 242, bottom: 262, left: 58, right: 480 },
+      { top: 270, bottom: 290, left: 58, right: 300 },
+    ],
+  };
+  const sides = { left: 44, right: 756 };
+  const wholeLine = new RectangleMarker('cm-selectionBackground', 44, 210, 712, 84);
+  const fitted = fitLine(wholeLine, wrappedBlock, sides);
+  assert.equal(fitted.length, 3);
+  assert.deepEqual(
+    fitted.map((m) => ({ left: m.left, width: m.width, top: m.top, bottom: m.top + m.height })),
+    [
+      { left: 58, width: 562, top: 210, bottom: 238 },
+      { left: 58, width: 422, top: 238, bottom: 266 },
+      { left: 58, width: 242, top: 266, bottom: 294 },
+    ],
+  );
+
+  // 4. 跨行选区中 between 紧接在首行 band[0].bottom (234) 处开始时，不向未选中的首行左半段渗漏
+  const betweenAfterFirst = new RectangleMarker('cm-selectionBackground', 44, 234, 712, 36);
+  const midOnly = fitLine(betweenAfterFirst, wrappedBlock, sides);
+  assert.equal(midOnly.length, 1);
+  assert.equal(midOnly[0].left, 58);
+  assert.equal(midOnly[0].width, 422);
+  assert.equal(midOnly[0].top, 238);
+  assert.equal(midOnly[0].top + midOnly[0].height, 266);
 });

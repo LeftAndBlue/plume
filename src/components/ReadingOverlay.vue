@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import { ArrowUp } from 'lucide-vue-next';
 import { useShellStore } from '../stores/shell.js';
 
@@ -7,6 +7,7 @@ const shell = useShellStore();
 const progress = ref(0);
 const showBackTop = ref(false);
 const tocHovered = ref(false);
+const tocList = ref(null);
 
 let scrollerEl = null;
 let rafId = 0;
@@ -72,6 +73,35 @@ function backToTop() {
   if (!scrollerEl) return;
   scrollerEl.scrollTo({ top: 0, behavior: 'smooth' });
 }
+
+// 打开悬浮目录时将当前标题滚到可视区居中；已展开时仅在滚出可视区时带回，避免点击条目时在鼠标下跳动。
+async function scrollCurrentIntoView(center = false) {
+  await nextTick();
+  const box = tocList.value;
+  const lit = box?.querySelector('.floating-toc-item.is-current');
+  if (!box || !lit) return;
+  const r = lit.getBoundingClientRect();
+  const b = box.getBoundingClientRect();
+  if (r.height === 0 || b.height === 0) return;
+  if (center) {
+    box.scrollTop = Math.max(0, box.scrollTop + (r.top - b.top) - (b.height - r.height) / 2);
+  } else if (r.top < b.top + 4) {
+    box.scrollTop -= b.top - r.top + 8;
+  } else if (r.bottom > b.bottom - 4) {
+    box.scrollTop += r.bottom - b.bottom + 8;
+  }
+}
+
+watch(tocHovered, (open) => {
+  if (open) scrollCurrentIntoView(true);
+});
+
+watch(
+  () => shell.outlineCurrent,
+  () => {
+    if (tocHovered.value) scrollCurrentIntoView(false);
+  },
+);
 </script>
 
 <template>
@@ -100,7 +130,7 @@ function backToTop() {
     </div>
     <div class="floating-toc-card">
       <div class="floating-toc-head">目录</div>
-      <div class="floating-toc-list">
+      <div ref="tocList" class="floating-toc-list">
         <button
           v-for="(item, index) in shell.outlineItems"
           :key="item.key"

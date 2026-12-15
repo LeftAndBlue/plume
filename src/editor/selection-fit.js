@@ -42,18 +42,49 @@ function mergeRects(rects) {
 }
 
 /**
- * 一个顶层块里真实内容的视觉行盒子（文档坐标）。
- * 绝对定位的标题徽章、围栏语言标签、表格工具栏都落在块盒子外，过滤掉。
+ * 计算普通 .cm-line 的真实内容纵向范围（文档/视口同坐标系）。
+ * Plume 用 border-top/bottom 模拟块外留白（如引用/Callout/列表/围栏的 --block-gap），
+ * 用 padding-top/bottom 模拟块内上下留白与标题/段间距；这些区域不属于文字内容，
+ * 选区不应扩散进去。
  */
-function contentBands(el, box, base) {
+export function lineVerticalBounds(rect, style) {
+  const borderT = parseFloat(style.borderTopWidth) || 0;
+  const borderB = parseFloat(style.borderBottomWidth) || 0;
+  const padT = parseFloat(style.paddingTop) || 0;
+  const padB = parseFloat(style.paddingBottom) || 0;
+  return {
+    top: rect.top + borderT + padT,
+    bottom: rect.bottom - borderB - padB,
+  };
+}
+
+/**
+ * 一个顶层块里真实内容的视觉行盒子（文档坐标）。
+ * 绝对定位的标题徽章、围栏语言标签、表格工具栏不参与选区范围计算。
+ */
+function contentBands(el, box, base, isLine) {
   const range = document.createRange();
-  range.selectNodeContents(el);
   const rects = [];
-  for (const r of range.getClientRects()) {
-    if (r.width < 0.5 || r.height < 1) continue;
-    if (r.bottom <= box.top + 0.5 || r.top >= box.bottom - 0.5) continue;
-    if (r.right <= box.left + 0.5 || r.left >= box.right - 0.5) continue;
-    rects.push(r);
+  const collectRects = (list) => {
+    for (const r of list) {
+      if (r.width < 0.5 || r.height < 1) continue;
+      if (r.bottom <= box.top + 0.5 || r.top >= box.bottom - 0.5) continue;
+      if (r.right <= box.left + 0.5 || r.left >= box.right - 0.5) continue;
+      rects.push(r);
+    }
+  };
+  if (isLine) {
+    for (const node of el.childNodes) {
+      if (node.nodeType === 1) {
+        const cls = node.classList;
+        if (cls.contains('cm-heading-badge') || cls.contains('cm-lang-badge')) continue;
+      }
+      range.selectNode(node);
+      collectRects(range.getClientRects());
+    }
+  } else {
+    range.selectNodeContents(el);
+    collectRects(range.getClientRects());
   }
   return mergeRects(rects).map((b) => ({
     top: (b.top - base.top) / base.scaleY,
@@ -100,32 +131,45 @@ function collect(view) {
   for (const el of view.contentDOM.children) {
     const rect = el.getBoundingClientRect();
     if (rect.height < 0.5) continue;
-    const top = (rect.top - base.top) / base.scaleY;
-    const bottom = (rect.bottom - base.top) / base.scaleY;
-    const left = (rect.left - base.left) / base.scaleX;
-    const right = (rect.right - base.left) / base.scaleX;
     const isLine = el.classList.contains('cm-line');
     const isCode = isLine && el.matches(CODE_LINE);
-    const block = { top, bottom, kind: isCode ? 'code' : isLine ? 'line' : 'widget', bands: [] };
+    const left = (rect.left - base.left) / base.scaleX;
+    const right = (rect.right - base.left) / base.scaleX;
     if (isCode) {
+      const top = (rect.top - base.top) / base.scaleY;
+      const bottom = (rect.bottom - base.top) / base.scaleY;
       const band = codeBand(el, rect, base);
       if (band) codeBands.push(band);
-    } else {
-      block.bands = contentBands(el, rect, base);
-      if (isLine && !block.bands.length) {
+      blocks.push({ top, bottom, kind: 'code', bands: [] });
+      continue;
+    }
+    if (isLine) {
+      const style = getComputedStyle(el);
+      const inner = lineVerticalBounds(rect, style);
+      // 闭合代码围栏（height: 0 + 18px 块外 border）没有真实内容高度，不画选区。
+      if (inner.bottom - inner.top <= 0.5) continue;
+      const top = (inner.top - base.top) / base.scaleY;
+      const bottom = (inner.bottom - base.top) / base.scaleY;
+      const contentBox = { top: inner.top, bottom: inner.bottom, left: rect.left, right: rect.right };
+      let bands = contentBands(el, contentBox, base, true);
+      if (!bands.length) {
         // 空行：在文字起点画一条空格宽的短条，和原生选区对空行的处理一致。
-        const style = getComputedStyle(el);
         const inset = (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.paddingLeft) || 0);
         const fontSize = parseFloat(style.fontSize) || 16;
         const x = left + inset / base.scaleX;
-        block.bands = [{ top, bottom, left: x, right: x + (fontSize * 0.3) / base.scaleX, empty: true }];
+        bands = [{ top, bottom, left: x, right: x + (fontSize * 0.3) / base.scaleX, empty: true }];
       }
-      if (!isLine && !block.bands.length) {
-        // 量不到内容的 widget（如只有一条边框的 hr）退回整个盒子。
-        block.bands = [{ top, bottom, left, right }];
-      }
+      blocks.push({ top, bottom, kind: 'line', bands });
+      continue;
     }
-    blocks.push(block);
+    const top = (rect.top - base.top) / base.scaleY;
+    const bottom = (rect.bottom - base.top) / base.scaleY;
+    let bands = contentBands(el, rect, base, false);
+    if (!bands.length) {
+      // 量不到内容的 widget（如只有一条边框的 hr）退回整个盒子。
+      bands = [{ top, bottom, left, right }];
+    }
+    blocks.push({ top, bottom, kind: 'widget', bands });
   }
   codeBands.sort((a, b) => a.boxTop - b.boxTop);
   return { blocks, codeBands };
@@ -146,12 +190,13 @@ function globalSides(view) {
   };
 }
 
-/** 纵向裁剪：色块只保留落在顶层块盒子里的部分，块间 margin 不画。 */
-function trimVertical(marker, blocks) {
+/** 纵向裁剪：色块只保留落在顶层块内容盒子里的部分，块外 border / 块间留白 / 零高围栏不画。 */
+export function trimVertical(marker, blocks) {
+  if (!blocks.length) return [{ marker, block: null }];
   const top = marker.top;
   const bottom = marker.top + marker.height;
   const hits = blocks.filter((b) => b.bottom > top + 0.5 && b.top < bottom - 0.5);
-  if (!hits.length) return [{ marker, block: null }];
+  if (!hits.length) return [];
   const pieces = [];
   for (const block of hits) {
     const t = Math.max(top, block.top);
@@ -200,37 +245,40 @@ function clipCode(marker, bands) {
   return pieces;
 }
 
-function bandAt(bands, mid) {
-  let best = null;
-  let bestDist = Infinity;
-  for (const b of bands) {
-    if (b.top <= mid && b.bottom >= mid) return b;
-    const dist = mid < b.top ? b.top - mid : mid - b.bottom;
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = b;
-    }
-  }
-  return bestDist < 4 ? best : null;
-}
-
-/** 普通文字行：开放到整行的边收拢到该视觉行真实文字的起止。 */
-function fitLine(marker, block, sides) {
-  const mid = marker.top + marker.height / 2;
-  const band = bandAt(block.bands, mid);
-  if (!band) return [marker];
+/** 普通文字行：按软换行视觉行逐条收拢，开放边贴紧每条视觉行真实文字的起止。 */
+export function fitLine(marker, block, sides) {
   const openL = Math.abs(marker.left - sides.left) < 0.5;
   const openR = Math.abs(marker.left + marker.width - sides.right) < 0.5;
   if (!openL && !openR) return [marker];
-  let left = openL ? band.left : marker.left;
-  let right = openR ? band.right : marker.left + marker.width;
-  if (band.empty) {
-    // 空行短条：无论哪边开放，都只画空格宽的一小段。
-    left = band.left;
-    right = band.right;
+  const bands = block.bands;
+  if (!bands.length) return [];
+
+  const mTop = marker.top;
+  const mBottom = marker.top + marker.height;
+  const pieces = [];
+  for (let i = 0; i < bands.length; i++) {
+    const band = bands[i];
+    const bandH = band.bottom - band.top;
+    const overlap = Math.min(mBottom, band.bottom) - Math.max(mTop, band.top);
+    if (overlap <= Math.min(2, bandH * 0.25)) continue;
+
+    const sliceTop = i === 0 ? block.top : (bands[i - 1].bottom + band.top) / 2;
+    const sliceBottom = i === bands.length - 1 ? block.bottom : (band.bottom + bands[i + 1].top) / 2;
+    const t = Math.max(mTop, sliceTop);
+    const b = Math.min(mBottom, sliceBottom);
+    if (b - t <= 0.5) continue;
+
+    let left = openL ? band.left : marker.left;
+    let right = openR ? band.right : marker.left + marker.width;
+    if (band.empty) {
+      // 空行短条：无论哪边开放，都只画空格宽的一小段。
+      left = band.left;
+      right = band.right;
+    }
+    if (right <= left + 0.5) continue;
+    pieces.push(new RectangleMarker(marker.className, left, t, right - left, b - t));
   }
-  if (right <= left + 0.5) return [marker];
-  return [new RectangleMarker(marker.className, left, marker.top, right - left, marker.height)];
+  return pieces;
 }
 
 /** 块级 widget（图片、表格、公式、目录）：只涂内容自己的盒子。 */
