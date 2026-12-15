@@ -21,18 +21,25 @@ import {
 import { buildInline, blockViewportField, livePreview, sourceModeField } from '../src/editor/live-preview.js';
 import { slugify } from '../src/editor/slugify.js';
 import {
+  MIN_COL_WIDTH,
   buildTableMarkdown,
   insertTableRow,
   deleteTableCol,
   clearTableCells,
+  computeColumnPercentages,
+  estimateTableColumnWeights,
   formatTableCells,
   moveTableColsBlock,
   moveTableRowsBlock,
+  parseTableColumnWidths,
   pasteTableCells,
+  resizeAdjacentColumns,
   serializeTableSelection,
   setAlign,
   setAlignCols,
+  setTableColumnWidths,
 } from '../src/editor/table-model.js';
+import { scanTables } from '../src/editor/rich-doc.js';
 import {
   EMOJI_LIST,
   SLASH_COMMANDS,
@@ -872,6 +879,64 @@ test('表格多选批量操作：清空、格式切换、批量对齐、整块�
   // 整块右移选中的第 0..1 列
   assert.equal(moveTableColsBlock(rows, [0, 1], 1), true);
   assert.deepEqual(rows[0], ['列C', '列A', '列B']);
+});
+
+test('表格列宽：scanTables 透出分隔行、按内容自适应、相邻列联动拖拽与全列写回闭环', () => {
+  // 1. scanTables 应保留分隔行 delimiters，避免误读第一行数据
+  const md = [
+    '| 优先级 | 分类 | 问题描述与 PRD 出处 | 影响范围 | 默认假设 / 建议方案 |',
+    '| --- | --- | --- | --- | --- |',
+    '| P0 | 文档截断 | **2.7 批次效期抽检未写完**：第 29 页在 `2.7.3` 字段表中断，缺少确认按钮校验规则与详情页 | PDA 批次效期作业页与提交校验 | 确认批次/生产日期/过期日期是全必填还是至少填一项 |',
+  ].join('\n');
+  const tables = scanTables(EditorState.create({ doc: md }).doc);
+  assert.equal(tables.length, 1);
+  assert.deepEqual(tables[0].delimiters, ['---', '---', '---', '---', '---']);
+
+  // 2. 默认分隔行返回 null，按内容自适应：短列显著窄于长列，总和 100%
+  assert.equal(parseTableColumnWidths(tables[0].delimiters), null);
+  assert.equal(parseTableColumnWidths(['--------', '--------', '--------']), null);
+  const autoPct = computeColumnPercentages(tables[0].rows, tables[0].cols, tables[0].delimiters);
+  assert.equal(autoPct.length, 5);
+  assert.ok(Math.abs(autoPct.reduce((a, b) => a + b, 0) - 100) < 1e-6);
+  assert.ok(autoPct[0] < 12, `短列「优先级」应显著小于均分 20%，实际 ${autoPct[0].toFixed(2)}%`);
+  assert.ok(autoPct[2] > 28, `长列「问题描述」应显著宽于均分 20%，实际 ${autoPct[2].toFixed(2)}%`);
+  assert.ok(autoPct[2] > autoPct[4] && autoPct[4] > autoPct[3] && autoPct[3] > autoPct[1] && autoPct[1] > autoPct[0]);
+
+  // 空表格应保持等分
+  const emptyPct = estimateTableColumnWeights([{ cells: [{ text: '' }, { text: '' }, { text: '' }] }], 3);
+  assert.ok(emptyPct.every((p) => Math.abs(p - 100 / 3) < 1e-6));
+
+  // 3. 相邻列联动拖拽：左缩右扩、右扩左缩、钳制最小列宽且总宽守恒
+  const base = [200, 300, 500];
+  const shrink0 = resizeAdjacentColumns(base, 0, -120, MIN_COL_WIDTH);
+  assert.deepEqual(shrink0, [80, 420, 500]);
+  const clampLeft = resizeAdjacentColumns(base, 0, -999, MIN_COL_WIDTH);
+  assert.deepEqual(clampLeft, [MIN_COL_WIDTH, 500 - MIN_COL_WIDTH, 500]);
+  const clampRight = resizeAdjacentColumns(base, 0, 999, MIN_COL_WIDTH);
+  assert.deepEqual(clampRight, [500 - MIN_COL_WIDTH, MIN_COL_WIDTH, 500]);
+
+  // 4. 全列写回分隔行后，重新解析得到的比例与拖拽结果一致，且保留对齐方式
+  const srcRows = [
+    ['优先级', '分类', '描述'],
+    [':---:', '---', '---:'],
+    ['P0', '文档截断', '较长描述文本'],
+  ];
+  assert.equal(setTableColumnWidths(srcRows, [80, 160, 560], ['center', '', 'right']), true);
+  assert.ok(srcRows[1][0].startsWith(':') && srcRows[1][0].endsWith(':'));
+  assert.ok(!srcRows[1][1].startsWith(':') && !srcRows[1][1].endsWith(':'));
+  assert.ok(!srcRows[1][2].startsWith(':') && srcRows[1][2].endsWith(':'));
+
+  const parsed = parseTableColumnWidths(srcRows[1]);
+  assert.deepEqual(parsed, [80, 160, 560]);
+  const explicitPct = computeColumnPercentages(srcRows, 3, srcRows[1]);
+  assert.ok(Math.abs(explicitPct[0] - 10) < 1e-6);
+  assert.ok(Math.abs(explicitPct[1] - 20) < 1e-6);
+  assert.ok(Math.abs(explicitPct[2] - 70) < 1e-6);
+
+  // 5. 切换对齐时保留已有列宽，不把分隔行重置回 3 个短横线
+  assert.equal(setAlign(srcRows, 2, 'center'), true);
+  assert.equal((srcRows[1][2].match(/-/g) || []).length, 70);
+  assert.ok(srcRows[1][2].startsWith(':') && srcRows[1][2].endsWith(':'));
 });
 
 test('tabs.js 支持分栏状态同步、聚焦切换、关闭/提升分栏与会话恢复', async () => {

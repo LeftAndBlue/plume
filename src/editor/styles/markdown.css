@@ -1225,6 +1225,12 @@
   border-right: 2px solid var(--accent);
 }
 
+.cm-table-wrap.is-resizing {
+  cursor: col-resize;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 .cm-table-resize {
   position: absolute;
   z-index: 3;
@@ -1239,15 +1245,18 @@
 .cm-table-resize::after {
   content: "";
   position: absolute;
-  top: 20%;
-  bottom: 20%;
+  top: 16%;
+  bottom: 16%;
   right: 3px;
-  width: 1px;
+  width: 2px;
+  border-radius: 1px;
   background: transparent;
+  transition: background-color 0.12s ease;
 }
 
 .cm-table-resize:hover::after,
-.cm-table-resize:active::after {
+.cm-table-resize:active::after,
+.cm-table-resize.is-dragging::after {
   background: var(--accent);
 }
 

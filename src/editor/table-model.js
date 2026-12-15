@@ -30,8 +30,10 @@ export function visualToSourceRow(visualRow) {
 
 export function setAlign(rows, col, mode) {
   if (!rows[1] || col < 0 || col >= rows[0].length) return false;
-  const spec = mode === 'center' ? ':---:' : mode === 'right' ? '---:' : ':---';
   while (rows[1].length < rows[0].length) rows[1].push('---');
+  const dashes = Math.max(3, (String(rows[1][col] || '').match(/-/g) || []).length);
+  const bar = '-'.repeat(dashes);
+  const spec = mode === 'center' ? `:${bar}:` : mode === 'right' ? `${bar}:` : `:${bar}`;
   rows[1][col] = spec;
   return true;
 }
@@ -95,9 +97,133 @@ export function sortTableRows(rows, col, descending) {
   rows.splice(2, body.length, ...body);
 }
 
+export const MIN_COL_WIDTH = 48;
+
+function stripMarkdownForWidth(text) {
+  return String(text || '')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/__(.+?)__/g, '$1')
+    .replace(/~~(.+?)~~/g, '$1')
+    .replace(/==(.+?)==/g, '$1')
+    .replace(/(^|[^*])\*([^*]+)\*/g, '$1$2')
+    .trim();
+}
+
+function textDisplayWidth(text) {
+  let n = 0;
+  for (const ch of String(text || '')) {
+    const cp = ch.codePointAt(0) || 0;
+    const wide =
+      (cp >= 0x1100 && cp <= 0x115f) ||
+      (cp >= 0x2e80 && cp <= 0xa4cf) ||
+      (cp >= 0xac00 && cp <= 0xd7a3) ||
+      (cp >= 0xf900 && cp <= 0xfaff) ||
+      (cp >= 0xfe30 && cp <= 0xfe6f) ||
+      (cp >= 0xff00 && cp <= 0xff60) ||
+      (cp >= 0xffe0 && cp <= 0xffe6) ||
+      (cp >= 0x20000 && cp <= 0x3fffd);
+    n += wide ? 2 : 1;
+  }
+  return n;
+}
+
+/**
+ * 从 Markdown 分隔行解析显式列宽（像素权重）。
+ * 标准的 `---` / `:---:` 等未调宽分隔行返回 null，交由内容自适应算法分配。
+ */
+export function parseTableColumnWidths(delimiters) {
+  if (!Array.isArray(delimiters) || !delimiters.length) return null;
+  const dashes = delimiters.map((spec) => (String(spec || '').match(/-/g) || []).length);
+  const maxDash = Math.max(...dashes);
+  const allEqual = dashes.every((d) => d === dashes[0]);
+  if (maxDash <= 5 || (allEqual && maxDash <= 12)) return null;
+  return dashes.map((d) => Math.max(MIN_COL_WIDTH, d * 8));
+}
+
+/**
+ * 根据表头与单元格内容显示宽度估算各列占比（总和 100%）。
+ * 短列（如「优先级」「状态」）获得紧凑但不折行的基础宽度，长列按亚线性比例瓜分剩余空间。
+ */
+export function estimateTableColumnWeights(rows, cols) {
+  if (!cols || cols <= 0) return [];
+  const weights = [];
+  for (let c = 0; c < cols; c++) {
+    let maxW = 0;
+    for (let r = 0; r < (rows?.length || 0); r++) {
+      const row = rows[r];
+      const cell = Array.isArray(row) ? row[c] : row?.cells?.[c];
+      const raw = typeof cell === 'string' ? cell : (cell?.text ?? '');
+      if (!raw) continue;
+      for (const part of String(raw).split(/<br\s*\/?>|\n/i)) {
+        const w = textDisplayWidth(stripMarkdownForWidth(part));
+        if (w > maxW) maxW = w;
+      }
+    }
+    const capped = Math.min(180, maxW);
+    weights.push(capped > 0 ? Math.pow(capped, 0.68) + 3.5 : 6);
+  }
+  const sum = weights.reduce((a, b) => a + b, 0) || cols;
+  return weights.map((w) => (w / sum) * 100);
+}
+
+/** 计算最终用于 `<colgroup>` 的列宽百分比（显式分隔行优先，否则按内容自适应）。 */
+export function computeColumnPercentages(rows, cols, delimiters) {
+  if (!cols || cols <= 0) return [];
+  const explicit = parseTableColumnWidths(delimiters);
+  if (explicit && explicit.length === cols) {
+    const sum = explicit.reduce((a, b) => a + b, 0) || cols;
+    return explicit.map((w) => (w / sum) * 100);
+  }
+  return estimateTableColumnWeights(rows, cols);
+}
+
+/**
+ * 相邻列联动调整列宽：拖动第 colIndex 列右边缘时，第 colIndex 列与第 colIndex+1 列
+ * 同步增减，保持总宽守恒且两列都不低于 minWidth。
+ */
+export function resizeAdjacentColumns(widths, colIndex, deltaX, minWidth = MIN_COL_WIDTH) {
+  if (!Array.isArray(widths) || colIndex < 0 || colIndex >= widths.length - 1) return widths ? widths.slice() : [];
+  const next = widths.slice();
+  const left = next[colIndex];
+  const right = next[colIndex + 1];
+  const pairTotal = left + right;
+  const floor = Math.min(minWidth, pairTotal / 2);
+  const minDx = floor - left;
+  const maxDx = right - floor;
+  const clamped = Math.max(minDx, Math.min(maxDx, Number(deltaX) || 0));
+  next[colIndex] = left + clamped;
+  next[colIndex + 1] = right - clamped;
+  return next;
+}
+
+function formatDelimiterCell(width, align, prevSpec) {
+  const dashes = Math.max(3, Math.round(Math.max(MIN_COL_WIDTH, Number(width) || MIN_COL_WIDTH) / 8));
+  const bar = '-'.repeat(dashes);
+  const prev = String(prevSpec || '').trim();
+  if (align === 'center' || (!align && prev.startsWith(':') && prev.endsWith(':'))) return `:${bar}:`;
+  if (align === 'right' || (!align && !prev.startsWith(':') && prev.endsWith(':'))) return `${bar}:`;
+  return prev.startsWith(':') ? `:${bar}` : bar;
+}
+
 export function setTableColumnWidth(rows, col, width, align) {
-  const spec = '-'.repeat(Math.max(3, Math.round(width / 8)));
-  rows[1][col] = align === 'center' ? `:${spec}:` : align === 'right' ? `${spec}:` : `:${spec}`;
+  if (!rows[1] || col < 0 || col >= rows[0].length) return false;
+  while (rows[1].length < rows[0].length) rows[1].push('---');
+  rows[1][col] = formatDelimiterCell(width, align, rows[1][col]);
+  return true;
+}
+
+/** 将整张表所有列的当前像素宽一次性写回分隔行，避免单列写回破坏其他列的比例。 */
+export function setTableColumnWidths(rows, widths, aligns = []) {
+  if (!rows[1] || !Array.isArray(widths) || !widths.length) return false;
+  const cols = rows[0].length;
+  while (rows[1].length < cols) rows[1].push('---');
+  for (let c = 0; c < cols; c++) {
+    rows[1][c] = formatDelimiterCell(widths[c], aligns[c], rows[1][c]);
+  }
+  return true;
 }
 
 export function moveTableRow(rows, visualRow, delta) {

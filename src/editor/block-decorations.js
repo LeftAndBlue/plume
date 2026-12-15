@@ -288,7 +288,7 @@ function computeBlockDecos(state) {
         out.push(
           Decoration.replace({
             block: true,
-            widget: new TableWidget(table.rows, table.aligns, table.from, table.to, table.startLine),
+            widget: new TableWidget(table.rows, table.aligns, table.from, table.to, table.startLine, table.delimiters),
           }).range(table.from, table.to)
         );
       }

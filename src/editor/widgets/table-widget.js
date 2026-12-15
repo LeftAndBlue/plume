@@ -1,7 +1,13 @@
 import { WidgetType } from '@codemirror/view';
-import { cancelCellEditor, editTable, openCellEditor, tableCursorAt } from '../table-edit.js';
+import { cancelCellEditor, commitCellEditor, editTable, openCellEditor, tableCursorAt } from '../table-edit.js';
 import { renderInline, isTexReady } from '../inline-text.js';
-import { setAlignCols, setTableColumnWidth } from '../table-model.js';
+import {
+  MIN_COL_WIDTH,
+  computeColumnPercentages,
+  resizeAdjacentColumns,
+  setAlignCols,
+  setTableColumnWidths,
+} from '../table-model.js';
 import {
   bindTableSelectionDismiss,
   getTableSelection,
@@ -23,14 +29,16 @@ export class TableWidget extends WidgetType {
    * @param {number} from 表格首行起点
    * @param {number} to   表格末行终点
    * @param {number} lineNo 表格首行行号（用于提交后按行号重新定位）
+   * @param {string[]} [delimiters] Markdown 分隔行各列原始文本（用于读取显式列宽）
    */
-  constructor(rows, aligns, from, to, lineNo) {
+  constructor(rows, aligns, from, to, lineNo, delimiters = []) {
     super();
     this.rows = rows;
     this.aligns = aligns;
     this.from = from;
     this.to = to;
     this.lineNo = lineNo;
+    this.delimiters = Array.isArray(delimiters) ? delimiters : [];
     this.cols = rows.reduce((n, r) => Math.max(n, r.cells.length), 0);
     // 单元格里的公式依赖 katex；懒加载就绪前后渲染结果不同，eq 要能区分。
     this.texReady = isTexReady();
@@ -42,7 +50,8 @@ export class TableWidget extends WidgetType {
       other.lineNo === this.lineNo &&
       other.texReady === this.texReady &&
       JSON.stringify(other.rows) === JSON.stringify(this.rows) &&
-      JSON.stringify(other.aligns) === JSON.stringify(this.aligns)
+      JSON.stringify(other.aligns) === JSON.stringify(this.aligns) &&
+      JSON.stringify(other.delimiters) === JSON.stringify(this.delimiters)
     );
   }
   toDOM(view) {
@@ -188,13 +197,14 @@ export class TableWidget extends WidgetType {
     const scroll = document.createElement('div');
     scroll.className = 'cm-table-scroll';
     const table = document.createElement('table');
+    if (this.cols > 0) table.style.minWidth = this.cols * MIN_COL_WIDTH + 'px';
     const colgroup = document.createElement('colgroup');
     const colElements = [];
+    const colPercents = computeColumnPercentages(this.rows, this.cols, this.delimiters);
     for (let c = 0; c < this.cols; c++) {
       const col = document.createElement('col');
-      const spec = this.rows[1]?.cells[c]?.raw || '---';
-      const dashes = (spec.match(/-/g) || []).length;
-      col.style.width = Math.max(48, Math.min(480, dashes * 8)) + 'px';
+      const pct = colPercents[c] ?? 100 / Math.max(1, this.cols);
+      col.style.width = pct.toFixed(3) + '%';
       colgroup.appendChild(col);
       colElements.push(col);
     }
@@ -241,33 +251,43 @@ export class TableWidget extends WidgetType {
           cols: this.cols,
         };
         if (this.aligns[i]) cell.style.textAlign = this.aligns[i];
-        if (tag === 'th') {
+        if (tag === 'th' && i < this.cols - 1) {
           const handle = document.createElement('span');
           handle.className = 'cm-table-resize';
           handle.title = '拖动调整列宽';
           handle.addEventListener('mousedown', (e) => {
             e.preventDefault();
             e.stopPropagation();
+            commitCellEditor().catch(() => {});
             const startX = e.clientX;
-            const startWidth = cell.getBoundingClientRect().width;
-            let width = startWidth;
+            const headerCells = Array.from(thead.querySelectorAll('th'));
+            let startWidths = headerCells.map((th) => th.getBoundingClientRect().width);
+            const measuredTotal = startWidths.reduce((a, b) => a + b, 0);
+            if (measuredTotal <= 0 || startWidths.length !== this.cols) {
+              const fallbackTotal = Math.max(scroll.clientWidth || 0, this.cols * 120);
+              startWidths = colPercents.map((pct) => (pct / 100) * fallbackTotal);
+            }
+            let currentWidths = startWidths.slice();
+            let moved = false;
+            wrap.classList.add('is-resizing');
+            handle.classList.add('is-dragging');
             const move = (ev) => {
-              // 其他列按当前实际渲染宽度计：拖拽列不允许把列宽总和顶出容器宽度，
-              // 否则表格会横向溢出、冒出滚动条，视觉上把最后一行压窄。
-              // clientWidth 取不到（未布局）时不施加容器约束，退回原来 48~480 的范围。
-              const others = colElements.reduce(
-                (sum, col, idx) => (idx === i ? sum : sum + col.getBoundingClientRect().width),
-                0,
-              );
-              const avail = scroll.clientWidth;
-              const limit = avail > 0 ? Math.max(48, avail - others) : 480;
-              width = Math.max(48, Math.min(480, limit, startWidth + ev.clientX - startX));
-              colElements[i].style.width = width + 'px';
+              const dx = ev.clientX - startX;
+              if (Math.abs(dx) >= 2) moved = true;
+              currentWidths = resizeAdjacentColumns(startWidths, i, dx, MIN_COL_WIDTH);
+              const sum = currentWidths.reduce((a, b) => a + b, 0) || 1;
+              colElements.forEach((colEl, idx) => {
+                colEl.style.width = ((currentWidths[idx] / sum) * 100).toFixed(3) + '%';
+              });
             };
             const up = () => {
               window.removeEventListener('mousemove', move);
               window.removeEventListener('mouseup', up);
-              act((rows) => setTableColumnWidth(rows, i, width, this.aligns[i]));
+              wrap.classList.remove('is-resizing');
+              handle.classList.remove('is-dragging');
+              if (moved) {
+                act((rows) => setTableColumnWidths(rows, currentWidths, this.aligns));
+              }
             };
             window.addEventListener('mousemove', move);
             window.addEventListener('mouseup', up, { once: true });
@@ -287,21 +307,6 @@ export class TableWidget extends WidgetType {
     table.appendChild(tbody);
     scroll.appendChild(table);
     wrap.appendChild(scroll);
-
-    // 历史文档里可能存了过宽的列宽（总和 > 容器宽度），渲染后会横向溢出、
-    // 冒出滚动条把最后一行挤窄。挂载后按比例压回容器宽度（只影响显示，不改写 markdown）。
-    requestAnimationFrame(() => {
-      if (!scroll.isConnected) return;
-      const avail = scroll.clientWidth;
-      if (!avail) return;
-      const widths = colElements.map((c) => parseFloat(c.style.width) || 48);
-      const total = widths.reduce((a, b) => a + b, 0);
-      if (total <= avail) return;
-      const scale = avail / total;
-      colElements.forEach((c, idx) => {
-        c.style.width = Math.max(48, Math.round(widths[idx] * scale)) + 'px';
-      });
-    });
 
     const lineNo = this.lineNo;
     const paint = () => paintTableSelection(wrap, lineNo);

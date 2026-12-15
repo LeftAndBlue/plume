@@ -687,6 +687,7 @@ export async function runSelfTest(view, ctx) {
     await sleep(100);
   }
   const resize = wrapOf()?.querySelector('.cm-table-resize');
+  const colWidthBefore = wrapOf()?.querySelectorAll('thead th')[0]?.getBoundingClientRect().width || 0;
   const delimiterBefore = doc().slice(insertAt).split('\n').find((line) => /^\|\s*:?-/.test(line) && line.includes('|'));
   if (resize) {
     resize.dispatchEvent(new MouseEvent('mousedown', { clientX: 100, bubbles: true, cancelable: true }));
@@ -695,7 +696,12 @@ export async function runSelfTest(view, ctx) {
     await sleep(240);
   }
   const delimiterAfter = doc().slice(insertAt).split('\n').find((line) => /^\|\s*:?-/.test(line) && line.includes('|'));
-  ok('拖动表头调整列宽并写回源码', !!resize && delimiterAfter !== delimiterBefore, delimiterAfter || '无');
+  const colWidthAfter = wrapOf()?.querySelectorAll('thead th')[0]?.getBoundingClientRect().width || 0;
+  ok(
+    '拖动表头调整列宽并写回源码',
+    !!resize && delimiterAfter !== delimiterBefore && (colWidthBefore === 0 || colWidthAfter > colWidthBefore + 20),
+    `${delimiterAfter || '无'} (${Math.round(colWidthBefore)}px -> ${Math.round(colWidthAfter)}px)`
+  );
   // 表头工具条改成 Typora 式图标条：对齐 + 更多 + 删除表格，插入/排序等条目收进菜单
   const toolbar = wrapOf()?.querySelector('.cm-table-toolbar');
   ok(

@@ -204,8 +204,8 @@ export function scanTables(doc) {
       while (cells.length < cols) cells.push({ text: '', raw: '', from: rowLine.to, to: rowLine.to });
       rows.push({ cells });
     }
-    const aligns = delimiterCells.map((cell) => {
-      const spec = cell.raw.trim();
+    const delimiters = delimiterCells.map((cell) => cell.raw.trim());
+    const aligns = delimiters.map((spec) => {
       if (spec.startsWith(':') && spec.endsWith(':')) return 'center';
       if (spec.endsWith(':')) return 'right';
       return '';
@@ -218,6 +218,7 @@ export function scanTables(doc) {
       cols,
       rows,
       aligns,
+      delimiters,
     });
     i = endLine + 1;
   }
