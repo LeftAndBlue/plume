@@ -18,6 +18,7 @@
 
 /* 左下角的侧栏开关：常态几乎隐形，悬停才显形，不抢正文的注意力 */
 .st-tool {
+  position: relative;
   width: 26px;
   height: 24px;
   display: flex;
@@ -31,12 +32,30 @@
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.st-tool::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 1.5px;
+  width: 10px;
+  height: 1.5px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0;
+  transform: translateX(-50%) scaleX(0);
+  pointer-events: none;
 }
 
 .st-tool:hover {
   background: var(--chrome-hover);
   color: var(--text);
+}
+
+.st-tool:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 1px;
 }
 
 #st-count {
@@ -55,6 +74,16 @@
 .st-tool.is-on {
   background: var(--chrome-active);
   color: var(--text);
+}
+
+.st-tool.is-on::after {
+  opacity: 0.45;
+  transform: translateX(-50%) scaleX(1);
+}
+
+.st-tool.is-on:hover::after {
+  opacity: 0.72;
+  transform: translateX(-50%) scaleX(1.18);
 }
 
 .st-read-pill {

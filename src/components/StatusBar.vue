@@ -1,12 +1,41 @@
 <script setup>
-import { computed } from 'vue';
-import { BookOpen, Code, PanelLeft, PanelTop } from 'lucide-vue-next';
+import { computed, onBeforeUnmount, reactive, watch } from 'vue';
 import { useShellStore } from '../stores/shell.js';
 import { computeWordGoalProgress } from '../editor/extrasText.js';
 import { t } from '../i18n.js';
 
 const shell = useShellStore();
 const run = (cmd) => shell.runtime?.run(cmd);
+
+const popState = reactive({ side: false, source: false, tabs: false, read: false });
+const popTimers = Object.create(null);
+
+function triggerPop(key) {
+  if (typeof document === 'undefined' || !document.body?.classList.contains('motion-ready')) return;
+  if (popTimers[key]) {
+    clearTimeout(popTimers[key]);
+    popTimers[key] = 0;
+  }
+  popState[key] = false;
+  requestAnimationFrame(() => {
+    popState[key] = true;
+    popTimers[key] = setTimeout(() => {
+      popState[key] = false;
+      popTimers[key] = 0;
+    }, 340);
+  });
+}
+
+watch(() => shell.sidebarOpen, () => triggerPop('side'));
+watch(() => shell.sourceMode, () => triggerPop('source'));
+watch(() => shell.tabsVisible, () => triggerPop('tabs'));
+watch(() => shell.readMode, () => triggerPop('read'));
+
+onBeforeUnmount(() => {
+  for (const key of Object.keys(popTimers)) {
+    if (popTimers[key]) clearTimeout(popTimers[key]);
+  }
+});
 
 const goalInfo = computed(() => computeWordGoalProgress(shell.words, shell.wordGoal));
 const readMins = computed(() => (shell.words <= 0 ? 0 : Math.max(1, Math.ceil(shell.words / 400))));
@@ -23,47 +52,103 @@ const formatBadge = computed(() => {
     <button
       id="st-side"
       class="st-tool"
-      :class="{ 'is-on': shell.sidebarOpen }"
+      :class="{ 'is-on': shell.sidebarOpen, 'is-pop': popState.side }"
       :title="t('status.toggleSidebar')"
       :aria-label="t('status.toggleSidebarAria')"
+      :aria-pressed="shell.sidebarOpen"
       @click="run('toggle-sidebar')"
     >
-      <PanelLeft :size="14" :stroke-width="1.8" />
+      <svg
+        class="st-icon st-icon-side"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path class="st-pane-fill" d="M5 3H9V21H5A2 2 0 0 1 3 19V5A2 2 0 0 1 5 3Z" stroke="none" fill="currentColor" />
+        <rect x="3" y="3" width="18" height="18" rx="2" />
+        <path class="st-pane-divider" d="M9 3v18" />
+      </svg>
     </button>
     <button
       id="st-source"
       class="st-tool st-tool-code"
-      :class="{ 'is-on': shell.sourceMode }"
+      :class="{ 'is-on': shell.sourceMode, 'is-pop': popState.source }"
       :title="t('status.sourceMode')"
       :aria-label="t('status.sourceModeAria')"
+      :aria-pressed="shell.sourceMode"
       @click="run('source-mode')"
     >
-      <Code :size="14" :stroke-width="1.8" />
+      <svg
+        class="st-icon st-icon-code"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <polyline class="st-code-left" points="8 6 2 12 8 18" />
+        <path class="st-code-slash" d="M14 5.5L10 18.5" />
+        <polyline class="st-code-right" points="16 18 22 12 16 6" />
+      </svg>
     </button>
     <!-- 标签栏收起后的恢复入口，和标签栏左端的隐藏按钮共用同一个命令 -->
     <button
       id="st-tabs"
       class="st-tool"
-      :class="{ 'is-on': shell.tabsVisible }"
+      :class="{ 'is-on': shell.tabsVisible, 'is-pop': popState.tabs }"
       :title="t('status.toggleTabs')"
       :aria-label="t('status.toggleTabsAria')"
       :aria-pressed="shell.tabsVisible"
       @click="run('toggle-tabs')"
     >
-      <PanelTop :size="14" :stroke-width="1.8" />
+      <svg
+        class="st-icon st-icon-tabs"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path class="st-pane-fill" d="M3 9V5A2 2 0 0 1 5 3H19A2 2 0 0 1 21 5V9Z" stroke="none" fill="currentColor" />
+        <rect x="3" y="3" width="18" height="18" rx="2" />
+        <path class="st-pane-divider" d="M3 9h18" />
+      </svg>
     </button>
     <button
       id="st-read"
       class="st-tool"
-      :class="{ 'is-on': shell.readMode }"
+      :class="{ 'is-on': shell.readMode, 'is-pop': popState.read }"
       :title="t('status.readModeTitle')"
       :aria-label="t('status.readModeAria')"
       :aria-pressed="shell.readMode"
       @click="run('read-mode')"
     >
-      <BookOpen :size="14" :stroke-width="1.8" />
+      <svg
+        class="st-icon st-icon-read"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path class="st-book-page st-book-left" d="M12 7a4 4 0 0 0-4-4H3a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h6a3 3 0 0 1 3 3" />
+        <path class="st-book-page st-book-right" d="M12 7a4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3" />
+        <path class="st-book-spine" d="M12 7v14" />
+      </svg>
     </button>
-    <span v-if="shell.readMode" class="st-read-pill">{{ t('status.readMode') }}</span>
+    <Transition name="st-read-pill">
+      <span v-if="shell.readMode" class="st-read-pill">{{ t('status.readMode') }}</span>
+    </Transition>
     <span class="st-spacer"></span>
     <button
       v-if="shell.saveError"

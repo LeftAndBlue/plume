@@ -1057,8 +1057,269 @@ body.read-mode .cm-content {
   transition: left 60ms ease-out, top 60ms ease-out;
 }
 
+/* ---------------- 状态栏左下角工具按钮微动效 ---------------- */
+
+@keyframes st-tool-pop {
+  0% {
+    transform: scale(0.86);
+  }
+  52% {
+    transform: scale(1.1);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.st-tool .st-icon {
+  overflow: visible;
+  transform-origin: center;
+}
+
+body.motion-ready .st-tool {
+  transition:
+    background-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body.motion-ready .st-tool::after {
+  transition:
+    transform 0.24s cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity 0.18s ease;
+}
+
+.st-tool:active {
+  transform: scale(0.9);
+  transition-duration: 0.08s;
+}
+
+body.motion-ready .st-tool.is-pop .st-icon {
+  animation: st-tool-pop 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 1. 侧栏开关：左栏色块平滑展开，竖分割线随开合与悬停轻滑 */
+.st-icon-side .st-pane-fill {
+  transform-box: view-box;
+  transform-origin: 3px 12px;
+  opacity: 0;
+  transform: scaleX(0);
+}
+
+.st-icon-side .st-pane-divider {
+  transform: translateX(-1.4px);
+}
+
+body.motion-ready .st-icon-side .st-pane-fill,
+body.motion-ready .st-icon-side .st-pane-divider {
+  transition:
+    transform 0.28s cubic-bezier(0.34, 1.4, 0.64, 1),
+    opacity 0.2s ease;
+}
+
+#st-side:hover .st-icon-side .st-pane-divider {
+  transform: translateX(-0.2px);
+}
+
+#st-side:hover .st-icon-side .st-pane-fill {
+  opacity: 0.1;
+  transform: scaleX(0.75);
+}
+
+#st-side.is-on .st-icon-side .st-pane-divider {
+  transform: translateX(0);
+}
+
+#st-side.is-on .st-icon-side .st-pane-fill {
+  opacity: 0.22;
+  transform: scaleX(1);
+}
+
+#st-side.is-on:hover .st-icon-side .st-pane-divider {
+  transform: translateX(-1px);
+}
+
+#st-side.is-on:hover .st-icon-side .st-pane-fill {
+  opacity: 0.16;
+  transform: scaleX(0.82);
+}
+
+/* 2. 源代码模式：尖括号 < > 轻盈张合，开启时中间斜杠 / 描边浮现 */
+.st-icon-code .st-code-left,
+.st-icon-code .st-code-right {
+  transform: translateX(0);
+}
+
+.st-icon-code .st-code-slash {
+  stroke-dasharray: 16;
+  stroke-dashoffset: 16;
+  opacity: 0;
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+}
+
+body.motion-ready .st-icon-code .st-code-left,
+body.motion-ready .st-icon-code .st-code-right {
+  transition: transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+body.motion-ready .st-icon-code .st-code-slash {
+  transition:
+    stroke-dashoffset 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.18s ease,
+    transform 0.24s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+#st-source:hover .st-icon-code .st-code-left {
+  transform: translateX(-1.3px);
+}
+
+#st-source:hover .st-icon-code .st-code-right {
+  transform: translateX(1.3px);
+}
+
+#st-source.is-on .st-icon-code .st-code-left {
+  transform: translateX(-1.1px);
+}
+
+#st-source.is-on .st-icon-code .st-code-right {
+  transform: translateX(1.1px);
+}
+
+#st-source.is-on .st-icon-code .st-code-slash {
+  stroke-dashoffset: 0;
+  opacity: 1;
+}
+
+#st-source.is-on:hover .st-icon-code .st-code-left {
+  transform: translateX(-1.8px);
+}
+
+#st-source.is-on:hover .st-icon-code .st-code-right {
+  transform: translateX(1.8px);
+}
+
+#st-source.is-on:hover .st-icon-code .st-code-slash {
+  transform: rotate(5deg);
+}
+
+/* 3. 标签栏开关：顶栏色块平滑下拉展开，横分割线随开合与悬停轻滑 */
+.st-icon-tabs .st-pane-fill {
+  transform-box: view-box;
+  transform-origin: 12px 3px;
+  opacity: 0;
+  transform: scaleY(0);
+}
+
+.st-icon-tabs .st-pane-divider {
+  transform: translateY(-1.4px);
+}
+
+body.motion-ready .st-icon-tabs .st-pane-fill,
+body.motion-ready .st-icon-tabs .st-pane-divider {
+  transition:
+    transform 0.28s cubic-bezier(0.34, 1.4, 0.64, 1),
+    opacity 0.2s ease;
+}
+
+#st-tabs:hover .st-icon-tabs .st-pane-divider {
+  transform: translateY(-0.2px);
+}
+
+#st-tabs:hover .st-icon-tabs .st-pane-fill {
+  opacity: 0.1;
+  transform: scaleY(0.75);
+}
+
+#st-tabs.is-on .st-icon-tabs .st-pane-divider {
+  transform: translateY(0);
+}
+
+#st-tabs.is-on .st-icon-tabs .st-pane-fill {
+  opacity: 0.22;
+  transform: scaleY(1);
+}
+
+#st-tabs.is-on:hover .st-icon-tabs .st-pane-divider {
+  transform: translateY(-1px);
+}
+
+#st-tabs.is-on:hover .st-icon-tabs .st-pane-fill {
+  opacity: 0.16;
+  transform: scaleY(0.82);
+}
+
+/* 4. 阅读模式：左右书页沿书脊舒展微启，进入阅读态时浮起柔和纸页底色 */
+.st-icon-read .st-book-page {
+  fill: currentColor;
+  fill-opacity: 0;
+  transform-box: view-box;
+  transform-origin: 12px 19px;
+}
+
+body.motion-ready .st-icon-read .st-book-page {
+  transition:
+    transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1),
+    fill-opacity 0.22s ease;
+}
+
+#st-read:hover .st-icon-read .st-book-left {
+  transform: rotate(-6deg);
+  fill-opacity: 0.08;
+}
+
+#st-read:hover .st-icon-read .st-book-right {
+  transform: rotate(6deg);
+  fill-opacity: 0.08;
+}
+
+#st-read.is-on .st-icon-read .st-book-left {
+  transform: rotate(-4deg);
+  fill-opacity: 0.16;
+}
+
+#st-read.is-on .st-icon-read .st-book-right {
+  transform: rotate(4deg);
+  fill-opacity: 0.16;
+}
+
+#st-read.is-on:hover .st-icon-read .st-book-left {
+  transform: rotate(-8deg);
+  fill-opacity: 0.22;
+}
+
+#st-read.is-on:hover .st-icon-read .st-book-right {
+  transform: rotate(8deg);
+  fill-opacity: 0.22;
+}
+
+/* 阅读模式徽章进出场过渡 */
+.st-read-pill-enter-active,
+.st-read-pill-leave-active {
+  transition:
+    opacity 0.2s ease,
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.st-read-pill-enter-from,
+.st-read-pill-leave-to {
+  opacity: 0;
+  transform: translateX(-6px) scale(0.94);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .cm-cursor-primary {
-    transition: none;
+  .cm-cursor-primary,
+  body.motion-ready .st-tool,
+  body.motion-ready .st-tool::after,
+  body.motion-ready .st-tool.is-pop .st-icon,
+  body.motion-ready .st-icon *,
+  .st-read-pill-enter-active,
+  .st-read-pill-leave-active {
+    transition: none !important;
+    animation: none !important;
+  }
+
+  .st-tool:active {
+    transform: none;
   }
 }
