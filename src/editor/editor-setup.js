@@ -6,6 +6,7 @@ import { Autolink } from "@lezer/markdown";
 import { HighlightStyle, indentOnInput, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
+import { createFloatingSearchPanel, openFindPanel, openReplacePanel, replaceExpandedField } from "./search-panel.js";
 import { codeLanguages } from "./code-languages.js";
 import { codeSelectionFit } from "./selection-fit.js";
 import { caretFit, dropCursor } from "./caret-fit.js";
@@ -200,6 +201,7 @@ export function createEditorSetup({
   jumpForward,
   showSide,
   focusFileSearch,
+  getLinkContext,
 }) {
   function createEditorExtensions({ historySlot: slot, getDocState, onUpdate, onFocus }) {
     return [
@@ -236,6 +238,7 @@ export function createEditorSetup({
         onCommand: (cmd) => {
           if (cmd === "insert-table") pickTableSize();
         },
+        getLinkContext,
       }),
       headingFoldExtension(),
       autoPair,
@@ -285,7 +288,7 @@ export function createEditorSetup({
               }
               return true;
             }
-            if (handlePastedText(data.getData("text/plain"), v)) {
+            if (handlePastedText(data.getData("text/plain"), v, { html: data.getData("text/html") })) {
               event.preventDefault();
               return true;
             }
@@ -326,6 +329,38 @@ export function createEditorSetup({
           },
           focus(_event, v) {
             onFocus?.(v);
+            return false;
+          },
+          mousedown(event, v) {
+            if (event.button !== 0) return false;
+            // 防御 CM6 在密集块级组件滚动时偶发 measure 中止导致 view.viewport 与 docView.tile 撕裂：
+            // 此时 CM6 的 basicMouseSelection -> posAtCoords 会对 line === null 读 .length 抛错。
+            const isDesynced = () => {
+              const content = v.contentDOM?.getBoundingClientRect?.();
+              const padTop = v.viewState?.paddingTop ?? 0;
+              if (!content) return false;
+              const yOffset = event.clientY - (content.top + padTop);
+              if (yOffset < 0 || (v.viewState && yOffset > v.viewState.docHeight)) return false;
+              const block = v.elementAtHeight?.(yOffset);
+              if (!block || block.type !== 0) return false;
+              const vp = v.viewport;
+              if (!vp || vp.from >= block.to || vp.to <= block.from) return false;
+              const dv = v.docView;
+              if (!dv || typeof dv.lineAt !== "function") return false;
+              return !dv.lineAt(block.from, 2) && !dv.lineAt(block.from, -2);
+            };
+            try {
+              if (isDesynced()) {
+                v.measure?.();
+                if (isDesynced()) {
+                  v.requestMeasure?.();
+                  return true;
+                }
+              }
+            } catch {
+              v.requestMeasure?.();
+              return true;
+            }
             return false;
           },
         }),
@@ -390,7 +425,8 @@ export function createEditorSetup({
       syntaxHighlighting(codeHighlight),
       // 至少选中 2 个字符才触发同词匹配高亮，避免起手拖选单个字母（如 a）时整页闪烁并打断行内样式。
       highlightSelectionMatches({ minSelectionLength: 2 }),
-      search({ top: true }),
+      replaceExpandedField,
+      search({ top: true, createPanel: createFloatingSearchPanel }),
       zhPhrases,
       docBaseField,
       // 放在 blockDecorations 之前：后者初始化时要读它的值
@@ -437,6 +473,8 @@ export function createEditorSetup({
         { key: "Mod-Shift-1", run: () => (showSide("outline"), true) },
         { key: "Mod-Shift-e", run: () => (showSide("files"), true) },
         { key: "Mod-Shift-f", run: () => (focusFileSearch(), true) },
+        { key: "Mod-f", run: (v) => openFindPanel(v) },
+        { key: "Mod-h", run: (v) => openReplacePanel(v) },
         { key: "Mod-n", run: () => (newDoc(), true) },
         { key: "Mod-Shift-s", run: () => (saveAs(), true) },
         { key: "Mod-p", run: () => (doExportPdf(), true) },

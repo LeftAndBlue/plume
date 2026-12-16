@@ -8,7 +8,19 @@ import { parseAst } from 'rollup/parseAst';
 import { EditorState, RangeSet } from '@codemirror/state';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { EditorView, RectangleMarker } from '@codemirror/view';
-import { highlightSelectionMatches, search } from '@codemirror/search';
+import { highlightSelectionMatches, search, SearchQuery } from '@codemirror/search';
+import { htmlToMarkdown } from '../src/editor/html-to-markdown.js';
+import { countSearchMatches, formatMatchCount } from '../src/editor/search-panel.js';
+import {
+  computeRelativeDocPath,
+  filterAnchorCandidates,
+  filterDocCandidates,
+  matchLinkTrigger,
+  resolveLocalLinkTarget,
+} from '../src/editor/link-complete.js';
+import { canDropIntoDir, sortTreeEntries } from '../src/components/file-tree-utils.js';
+import { extractMarkdownImageRefs, findUnusedImageEntries, formatByteSize } from '../src/editor/image-cleanup.js';
+import { updateImageAttrs } from '../src/editor/extrasText.js';
 import { fitLine, lineVerticalBounds, trimVertical } from '../src/editor/selection-fit.js';
 import { createFsOpsUI } from '../src/editor/fs-ops-ui.js';
 import { THEMES, DARK_THEME_IDS } from '../src/editor/theme-catalog.js';
@@ -19,8 +31,13 @@ import {
   parseViewBox,
   zoomAroundPoint,
 } from '../src/editor/widgets/mermaid-viewer.js';
-import { buildInline, blockViewportField, livePreview, sourceModeField } from '../src/editor/live-preview.js';
+import { buildInline, blockViewportField, computeFocusRange, livePreview, sourceModeField } from '../src/editor/live-preview.js';
+import { shouldExpandTableSource } from '../src/editor/block-decorations.js';
+import { getCodeFences } from '../src/editor/code-fences.js';
 import { slugify } from '../src/editor/slugify.js';
+import { canonicalLanguage, codeLanguages, languageCatalog } from '../src/editor/code-languages.js';
+import { filterLanguageCatalog } from '../src/editor/lang-menu.js';
+import { findFootnoteRefPos } from '../src/editor/rich-widgets.js';
 import {
   MIN_COL_WIDTH,
   buildTableMarkdown,
@@ -102,7 +119,7 @@ import {
   createJumpHistory,
   stepFontSize,
 } from '../src/editor/jump-history.js';
-import { styleWeChatHtml } from '../src/editor/wechat-html.js';
+import { renderWeChatHtml, styleWeChatHtml } from '../src/editor/wechat-html.js';
 import { renderMarkdown, sanitizeExportUrl } from '../src/editor/markdown-render.js';
 import { createTabsManager } from '../src/editor/tabs.js';
 import { resolveSrc, setDocBase } from '../src/editor/widgets.js';
@@ -118,8 +135,16 @@ import { draftBodyKey } from '../src/editor/draft-recovery.js';
 import { parseMarkdownBlocks } from '../src/editor/markdown-blocks.js';
 import { markdownToDocx } from '../src/editor/docx-export.js';
 import { declaredShortcuts, normAccel, shortcutGroups } from '../src/editor/shortcuts.js';
-import { buildOutline } from '../src/editor/outline.js';
+import { applyHeadingNumbersToHtml, buildOutline, computeHeadingNumbers } from '../src/editor/outline.js';
 import { createOutlineSync } from '../src/editor/outline-sync.js';
+import { buildPaletteCommands, createMenus } from '../src/editor/menu-config.js';
+import {
+  formatLogRecord,
+  getRecentLogs,
+  logError,
+  resetLogStateForTest,
+  sanitizeLogContext,
+} from '../src/editor/logger.js';
 import { markdownToEpub, markdownToLatex, markdownToRtf } from '../src/editor/text-export.js';
 import { detectCode } from '../src/editor/paste-code.js';
 import { createEditorFormatting } from '../src/editor/editor-formatting.js';
@@ -2763,4 +2788,784 @@ test('outline-sync 文档变更时实时映射标题 pos：防抖窗口内连续
   st = st.update({ selection: { anchor: h2Pos + 2 } }).state;
   sync.syncOutlineCurrent();
   assert.equal(shell.outlineCurrent, 1);
+});
+
+test('markdown.css 代码块语言徽章默认隐藏，仅在光标进入代码块（.is-on）时显示', () => {
+  const css = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/editor/styles/markdown.css'), 'utf8');
+  const base = /\.cm-lang-badge\s*\{([^}]*)\}/.exec(css);
+  const active = /\.cm-lang-badge\.is-on\s*\{([^}]*)\}/.exec(css);
+  assert.ok(base, '应存在 .cm-lang-badge 基础规则');
+  assert.match(base[1], /opacity:\s*0\b/);
+  assert.match(base[1], /pointer-events:\s*none\b/);
+  assert.ok(active, '应存在 .cm-lang-badge.is-on 激活规则');
+  assert.match(active[1], /opacity:\s*1\b/);
+  assert.match(active[1], /pointer-events:\s*auto\b/);
+});
+
+test('带 YAML Front Matter 且光标在正文时：live-preview 不得跳过根节点 Document，正文语法树装饰完整生效', () => {
+  const doc = [
+    '---',
+    'title: 测试文档',
+    '---',
+    '',
+    '## 二级标题',
+    '',
+    '- **加粗** 与 `代码`',
+    '',
+    '结尾行',
+  ].join('\n');
+  const st = EditorState.create({
+    doc,
+    selection: { anchor: doc.length },
+    extensions: [markdown({ base: markdownLanguage })],
+  });
+  const r = buildInline({ state: st, visibleRanges: [{ from: 0, to: st.doc.length }] });
+  const classes = [];
+  const iter = r.deco.iter();
+  while (iter.value) {
+    if (iter.value.spec.class) classes.push([st.doc.lineAt(iter.from).number, iter.value.spec.class]);
+    iter.next();
+  }
+  const outer = [];
+  const oIter = r.outerDeco.iter();
+  while (oIter.value) {
+    if (oIter.value.spec.class) outer.push([st.doc.lineAt(oIter.from).number, oIter.value.spec.class]);
+    oIter.next();
+  }
+  assert.ok(!classes.some(([ln, cls]) => ln <= 3 && cls.includes('cm-heading')), '收起的 Front Matter 不应被误渲染为标题');
+  assert.ok(classes.some(([ln, cls]) => ln === 5 && cls.includes('cm-h2')), '正文二级标题必须正常渲染');
+  assert.ok(classes.some(([ln, cls]) => ln === 7 && cls.includes('cm-li')), '正文列表项必须正常渲染');
+  assert.ok(classes.some(([ln, cls]) => ln === 7 && cls.includes('cm-inline-code')), '正文行内代码必须正常渲染');
+  assert.ok(outer.some(([ln, cls]) => ln === 7 && cls.includes('cm-strong')), '正文加粗必须正常渲染');
+});
+
+test('code-fences 合法嵌套围栏（4 反引号 / ~~~ 包裹 3 反引号）不被误切分，残缺围栏容错保持不变', () => {
+  const nested = [
+    '````markdown',
+    '```js',
+    'console.log(1);',
+    '```',
+    '````',
+    '',
+    '~~~markdown',
+    '```mermaid',
+    'graph TD',
+    '```',
+    '~~~',
+  ].join('\n');
+  const st1 = EditorState.create({ doc: nested });
+  const blocks1 = getCodeFences(st1);
+  assert.equal(blocks1.length, 2, '两段合法嵌套围栏应各自保持为单一完整代码块');
+  assert.equal(blocks1[0].lang, 'markdown');
+  assert.equal(blocks1[0].open.line.number, 1);
+  assert.equal(blocks1[0].endLineNo, 5);
+  assert.equal(blocks1[1].lang, 'markdown');
+  assert.equal(blocks1[1].open.line.number, 7);
+  assert.equal(blocks1[1].endLineNo, 11);
+
+  // 同为 3 反引号且前一块缺失闭合时，原有容错仍将后一块独立成块
+  const broken = [
+    '```js',
+    'const a = 1;',
+    '',
+    '```python',
+    'print(2)',
+    '```',
+  ].join('\n');
+  const st2 = EditorState.create({ doc: broken });
+  const blocks2 = getCodeFences(st2);
+  assert.equal(blocks2.length, 2);
+  assert.equal(blocks2[0].lang, 'js');
+  assert.equal(blocks2[1].lang, 'python');
+  assert.equal(blocks2[1].endLineNo, 6);
+});
+
+test('logger.js 错误日志脱敏、堆栈记录与同错突发频控', () => {
+  resetLogStateForTest();
+  const safe = sanitizeLogContext({
+    path: 'a.md',
+    token: 'secret-token-123',
+    nested: { password: 'pwd', apiKey: 'ak', ok: 42 },
+  });
+  assert.equal(safe.token, '[REDACTED]');
+  assert.equal(safe.nested.password, '[REDACTED]');
+  assert.equal(safe.nested.apiKey, '[REDACTED]');
+  assert.equal(safe.nested.ok, 42);
+
+  const written = [];
+  const err = new TypeError('boom');
+  for (let i = 0; i < 5; i++) {
+    logError('test.src', err, { readMode: true, token: 'xyz' }, { writer: (r) => written.push(r), now: 1000 + i * 100 });
+  }
+  assert.equal(written.length, 3, '5 秒内相同错误最多写入 3 条');
+  assert.match(written[0].message, /TypeError: boom/);
+  assert.match(written[0].stack, /TypeError: boom/);
+  assert.ok(written[0].context.includes('[REDACTED]') && !written[0].context.includes('xyz'));
+  assert.equal(getRecentLogs().length, 3);
+  assert.equal(formatLogRecord({ source: 'x', error: 'plain' }).message, 'plain');
+  resetLogStateForTest();
+});
+
+test('块级 Widget 均声明合理 estimatedHeight，且 DetailsWidget toggle 通知 requestMeasure', () => {
+  const details = new DetailsWidget('标题', '段落 1\n\n段落 2', false, 0, 20);
+  const table = new TableWidget(
+    [
+      { cells: [{ text: 'A', raw: 'A', from: 0, to: 1 }] },
+      { cells: [{ text: '1', raw: '1', from: 5, to: 6 }] },
+    ],
+    [''],
+    0,
+    10,
+    1,
+  );
+  const img = new ImageWidget('a.png', 'alt', '', 0, 10, false, '', false, '200');
+  const fnDef = new FootnoteDefWidget('1', '说明', 0);
+  assert.ok(details.estimatedHeight >= 40);
+  assert.ok(table.estimatedHeight >= 80);
+  assert.ok(img.estimatedHeight >= 48);
+  assert.ok(fnDef.estimatedHeight >= 40);
+
+  const prevDoc = globalThis.document;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const makeEl = (tag) => {
+    const listeners = new Map();
+    return {
+      tag,
+      className: '',
+      dataset: {},
+      open: false,
+      isConnected: true,
+      children: [],
+      append(...nodes) { this.children.push(...nodes); },
+      appendChild(n) { this.children.push(n); return n; },
+      addEventListener(evt, fn) {
+        if (!listeners.has(evt)) listeners.set(evt, []);
+        listeners.get(evt).push(fn);
+      },
+      dispatch(evt) {
+        for (const fn of listeners.get(evt) || []) fn({});
+      },
+      getBoundingClientRect() { return { height: this.open ? 140 : 40 }; },
+    };
+  };
+  globalThis.document = { createElement: makeEl };
+  globalThis.requestAnimationFrame = (fn) => fn();
+  try {
+    let measured = 0;
+    const view = { state: EditorState.create({ doc: '<details></details>' }), requestMeasure: () => { measured++; } };
+    const dom = details.toDOM(view);
+    dom.open = true;
+    dom.dispatch('toggle');
+    assert.ok(measured >= 1, 'DetailsWidget 切换展开/收起必须触发 view.requestMeasure');
+    assert.ok(details.estimatedHeight >= 140, '展开后应缓存实测高度供滚动回收复用');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.requestAnimationFrame = prevRaf;
+  }
+});
+
+test('引用与 Callout 兜底隐藏 > 且背景宽度对齐正文栏（即使位于长文档末尾）', () => {
+  const filler = '普通段落内容。'.repeat(600) + '\n\n';
+  const doc = filler + '> [!WARNING]\n> 提示正文\n\n';
+  const st = EditorState.create({
+    doc,
+    selection: { anchor: doc.length },
+    extensions: [markdown({ base: markdownLanguage })],
+  });
+  const warnLine = st.doc.lines - 3;
+  const bodyLine = st.doc.lines - 2;
+  const r = buildInline({
+    state: st,
+    visibleRanges: [{ from: st.doc.line(warnLine).from, to: st.doc.length }],
+  });
+  const lineClasses = new Map();
+  const hides = [];
+  const it = r.deco.iter();
+  while (it.value) {
+    const ln = st.doc.lineAt(it.from).number;
+    if (it.value.spec.class) lineClasses.set(ln, (lineClasses.get(ln) || '') + ' ' + it.value.spec.class);
+    else if (!it.value.spec.widget && it.to > it.from) hides.push([ln, st.doc.sliceString(it.from, it.to)]);
+    it.next();
+  }
+  assert.ok((lineClasses.get(warnLine) || '').includes('cm-quote'), 'Callout 首行必须含 cm-quote');
+  assert.ok((lineClasses.get(warnLine) || '').includes('cm-callout-warning'), 'Callout 首行必须含 cm-callout-warning');
+  assert.ok((lineClasses.get(bodyLine) || '').includes('cm-quote'), 'Callout 正文行必须含 cm-quote');
+  assert.ok(hides.some(([ln, s]) => ln === warnLine && s.includes('>')), 'Callout 首行 > 必须被隐藏');
+  assert.ok(hides.some(([ln, s]) => ln === bodyLine && s.includes('>')), 'Callout 正文行 > 必须被隐藏');
+
+  const css = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/editor/styles/markdown.css'), 'utf8');
+  const calloutRule = /\.cm-editor\s+\.cm-line\.cm-callout\s*\{([^}]*)\}/.exec(css);
+  assert.ok(calloutRule && /margin:\s*0\s+var\(--gutter-x\)/.test(calloutRule[1]), '.cm-callout 必须约束 margin 与正文栏对齐');
+});
+
+test('menu-config 设置页已彻底拆分至文件/视图/图片/主题菜单且取消独立设置入口', () => {
+  const palette = buildPaletteCommands();
+  assert.equal(palette.some((c) => c.cmd === 'settings'), false, '命令面板不再出现独立设置页入口');
+  assert.ok(palette.some((c) => c.cmd === 'export-settings') && palette.some((c) => c.cmd === 'import-settings'));
+  assert.ok(palette.some((c) => c.cmd === 'open-logs'));
+
+  const menus = createMenus({
+    readRecent: () => ['C:\\demo\\a.md'],
+    sidebarVisible: () => true,
+    sideView: () => 'files',
+    shell: { tabsVisible: true, readMode: false },
+    isSourceMode: () => false,
+    state: { typewriter: false },
+    getImageOps: () => null,
+    flash: () => {},
+  });
+  const byId = Object.fromEntries(menus.map((m) => [m.id, m]));
+  const fileItems = byId.file.items();
+  const viewItems = byId.view.items();
+  const helpItems = byId.help.items();
+
+  assert.equal([...fileItems, ...viewItems, ...helpItems].some((it) => it.cmd === 'settings'), false, '所有菜单中不应再有 settings 入口');
+  assert.ok(fileItems.some((it) => it.cmd === 'export-settings') && fileItems.some((it) => it.cmd === 'import-settings'));
+  assert.ok(fileItems.some((it) => it.cmd === 'clear-recent'));
+  const exportSub = fileItems.find((it) => it.submenu)?.submenu() || [];
+  assert.ok(exportSub.some((it) => it.cmd === 'export-template:book'));
+  const langSub = viewItems.find((it) => it.submenu)?.submenu() || [];
+  assert.ok(langSub.some((it) => it.cmd === 'locale:zh-CN') && langSub.some((it) => it.cmd === 'locale:en'));
+  assert.equal(typeof byId.image.render, 'function', '图片菜单应为自定义卡片页');
+  assert.equal(typeof byId.theme.render, 'function', '主题菜单应为自定义卡片页');
+  assert.ok(helpItems.some((it) => it.cmd === 'open-logs'));
+});
+
+test('折叠块边距对齐正文栏、禁用 .cm-content padding-top 过渡，且源码切换保持视口锚定', () => {
+  const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/editor');
+  const overlays = fs.readFileSync(path.join(dir, 'styles/overlays.css'), 'utf8');
+  const motion = fs.readFileSync(path.join(dir, 'styles/motion.css'), 'utf8');
+  const chrome = fs.readFileSync(path.join(dir, 'styles/chrome.css'), 'utf8');
+  const cmdRunner = fs.readFileSync(path.join(dir, 'command-runner.js'), 'utf8');
+  const basicWidgets = fs.readFileSync(path.join(dir, 'widgets/basic-widgets.js'), 'utf8');
+
+  const detailsRule = /\.cm-html-details\s*\{([^}]*)\}/.exec(overlays);
+  assert.ok(detailsRule && /margin:\s*[^;]*var\(--gutter-x\)/.test(detailsRule[1]), '.cm-html-details 必须带 var(--gutter-x) 左右外边距');
+  assert.equal(/\.cm-editor\s+\.cm-content\s*\{[^}]*transition\s*:\s*padding-top/i.test(motion), false, '禁止给 .cm-content 的 padding-top 加过渡动画');
+  assert.ok(cmdRunner.includes('EditorView.scrollIntoView(anchorPos') && cmdRunner.includes('focus({ preventScroll: true })'), 'source-mode 应锚定当前视口顶部并防聚焦滚动');
+  assert.ok(basicWidgets.includes('/^<details\\b/i.test('), 'DetailsWidget 跳转源码应校验 posAtDOM 命中 <details>');
+  const sideRule = /\.menu-side\s*\{([^}]*)\}/.exec(chrome);
+  assert.ok(sideRule && /--chrome-bg:\s*#15181e/.test(sideRule[1]), '仅 .menu-side 保持深黑配色');
+  assert.equal(/body\.menu-open\s+#chrome/.test(chrome), false, '顶栏与底栏不应被菜单强制涂黑');
+});
+
+test('code-languages 扩充至 100+ 种语言且每一项动态 import 均可成功加载，搜索过滤生效', async () => {
+  assert.ok(codeLanguages.length >= 100, `语言数量应 >= 100，实际 ${codeLanguages.length}`);
+  assert.equal(languageCatalog.length, codeLanguages.length, '菜单目录与注册表长度必须一致');
+  assert.equal(canonicalLanguage('js'), 'javascript');
+  assert.equal(canonicalLanguage('C++'), 'cpp');
+  assert.equal(canonicalLanguage('cs'), 'csharp');
+  assert.equal(canonicalLanguage('cassandra'), 'cql');
+  assert.equal(canonicalLanguage('tex'), 'latex');
+
+  const cryHits = filterLanguageCatalog('cry');
+  assert.ok(cryHits.some((x) => x.value === 'crystal'), '搜索 cry 应命中 crystal');
+  const cqlHits = filterLanguageCatalog('cql');
+  assert.ok(cqlHits.some((x) => x.value === 'cql'), '搜索 cql 应命中 CQL');
+  const luaHits = filterLanguageCatalog('lua');
+  assert.equal(luaHits[0]?.value, 'lua', '精确搜索 lua 应排首位');
+
+  // 逐一验证每个语言的懒加载 loader 不报错且返回合法 LanguageSupport
+  const broken = [];
+  for (const desc of codeLanguages) {
+    try {
+      const support = await desc.load();
+      if (!support || !support.language) broken.push(`${desc.name}: empty support`);
+    } catch (err) {
+      broken.push(`${desc.name}: ${err?.message || err}`);
+    }
+  }
+  assert.deepEqual(broken, [], `以下语言 loader 失败:\n${broken.join('\n')}`);
+});
+
+test('findFootnoteRefPos 定位正文脚注引用并跳过代码块与定义行，锚点与脚注回跳逻辑完备', () => {
+  const sample = [
+    '# Plume 使用指南',
+    '',
+    '```markdown',
+    '示例代码里的 [^demo] 不应命中',
+    '```',
+    '',
+    '正文里的引用[^demo]在这里。',
+    '',
+    '[^demo]: 这里是脚注说明内容。',
+  ].join('\n');
+  const st = EditorState.create({ doc: sample });
+  const defLine = st.doc.lines;
+  const refPos = findFootnoteRefPos(st.doc, 'demo', defLine);
+  assert.ok(refPos > 0, '必须找到正文中的 [^demo]');
+  assert.equal(st.doc.lineAt(refPos).number, 7, '必须命中正文第 7 行而非代码块第 4 行');
+  assert.equal(st.doc.sliceString(refPos, refPos + 7), '[^demo]');
+
+  const runtimeSrc = fs.readFileSync(path.join(ROOT, 'src/editor/runtime.js'), 'utf8');
+  const ctxSrc = fs.readFileSync(path.join(ROOT, 'src/editor/editor-context.js'), 'utf8');
+  const rwSrc = fs.readFileSync(path.join(ROOT, 'src/editor/rich-widgets.js'), 'utf8');
+  assert.ok(runtimeSrc.includes('e.id.toLowerCase() === lower'), 'headingPosBySlug 必须支持大小写不敏感兜底匹配');
+  assert.ok(ctxSrc.includes('targetView.state.readOnly'), '阅读模式点击链接应直接跳转');
+  assert.ok(rwSrc.includes("back.className = 'cm-fn-back'"), 'FootnoteDefWidget 必须渲染返回正文按钮');
+});
+
+test('标签栏新建不直接落盘：支持未命名内存标签多开、自由切换、不污染会话，且另存后原地转为磁盘标签', async () => {
+  const tabsVue = fs.readFileSync(path.join(ROOT, 'src/components/DocumentTabs.vue'), 'utf8');
+  assert.equal(/api\.fileOps\.create/.test(tabsVue), false, '标签栏 + 不应直接调用 createFsEntry 在旧目录下写盘');
+
+  const store = new Map();
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  const state = { path: 'C:/docs/a.md', dir: 'C:/docs', dirty: false, untitledId: null, untitledTitle: '' };
+  let curState = EditorState.create({ doc: 'doc-a' });
+  const view = { get state() { return curState; } };
+  let synced = [];
+  const shell = { syncTabs: (list) => { synced = list; } };
+  const samePath = (a, b) => !!a && !!b && String(a).toLowerCase() === String(b).toLowerCase();
+  let settleCalls = 0;
+  let allowSettle = true;
+  const loaded = [];
+
+  const mgr = createTabsManager({
+    state,
+    view,
+    shell,
+    samePath,
+    settleCurrentDocument: async () => {
+      settleCalls++;
+      return allowSettle;
+    },
+    openDiskDoc: (r) => {
+      state.path = r.path;
+      state.untitledId = null;
+      state.untitledTitle = '';
+      state.dirty = false;
+      curState = EditorState.create({ doc: r.content });
+      mgr.syncTabs();
+    },
+    loadDoc: (c, p, opts = {}) => {
+      loaded.push({ c, p, untitled: !!opts.untitledTab });
+      if (opts.untitledTab) {
+        state.path = null;
+        state.untitledId = opts.untitledTab.path;
+        state.untitledTitle = opts.untitledTab.title;
+        state.dirty = !!opts.untitledTab.dirty;
+        curState = opts.untitledTab.editorState || EditorState.create({ doc: '' });
+      } else {
+        state.path = p;
+        state.untitledId = null;
+        state.untitledTitle = '';
+        state.dirty = false;
+        curState = EditorState.create({ doc: c });
+      }
+      mgr.syncTabs();
+    },
+    flash: () => {},
+    storage,
+    getStudio: () => ({ readFile: async (p) => ({ path: p, content: 'disk:' + p }) }),
+  });
+
+  mgr.snapshotDocumentTab('C:/docs/a.md');
+  const u1 = mgr.createUntitledTab();
+  const u2 = mgr.createUntitledTab();
+  assert.equal(u1.title, '未命名.md');
+  assert.equal(u2.title, '未命名 2.md');
+
+  // 切换到 u1 并模拟用户输入（脏未保存）
+  state.path = null;
+  state.untitledId = u1.path;
+  state.untitledTitle = u1.title;
+  state.dirty = true;
+  curState = EditorState.create({ doc: '草稿正文' });
+  mgr.snapshotDocumentTab(u1.path);
+  mgr.syncTabs();
+
+  // 会话存储不得写入 untitled:// 假路径
+  const savedSession = JSON.parse(storage.getItem('plume.session.v1') || '{}');
+  assert.deepEqual(savedSession.tabs, ['C:/docs/a.md']);
+
+  // 从脏未命名标签切去磁盘标签 a.md 不打断弹窗，且切回来内容完整保留
+  const settleBefore = settleCalls;
+  await mgr.openTab('C:/docs/a.md');
+  assert.equal(settleCalls, settleBefore, '未命名标签切去其他标签不应触发保存拦截弹窗');
+  await mgr.openTab(u1.path);
+  assert.equal(curState.doc.toString(), '草稿正文', '切回未命名标签必须恢复内存编辑内容');
+  assert.equal(state.dirty, true);
+
+  // 关闭脏未命名标签时必须触发保存确认；用户取消则标签保留
+  const settleBeforeClose = settleCalls;
+  allowSettle = false;
+  await mgr.closeTab(u1.path);
+  assert.equal(settleCalls, settleBeforeClose + 1, '关闭脏未命名标签必须询问保存');
+  assert.ok(mgr.documentTabs.some((t) => t.path === u1.path), '取消关闭后未命名标签不得丢失');
+
+  // 另存为后，未命名标签在原地替换为真实磁盘路径
+  mgr.replaceTabPath(u1.path, 'D:/notes/final.md');
+  state.path = 'D:/notes/final.md';
+  state.untitledId = null;
+  mgr.syncTabs();
+  assert.equal(mgr.documentTabs[1].path, 'D:/notes/final.md', '另存为后应在原位置替换为真实磁盘路径');
+  assert.equal(Boolean(mgr.documentTabs[1].untitled), false);
+  assert.ok(synced.some((t) => t.path === 'D:/notes/final.md' && t.active));
+});
+
+test('专注模式 computeFocusRange 按真实可视区聚焦（光标离屏取屏中段、代码块整块高亮）且具备两侧变灰样式', () => {
+  const lines = [];
+  for (let i = 1; i <= 60; i++) {
+    lines.push(`第 ${i} 段内容`);
+    lines.push('');
+  }
+  const codeStartLine = lines.length + 1;
+  lines.push('```js', 'const a = 1;', '', 'const b = 2;', '```', '');
+  const docText = lines.join('\n');
+  const st = EditorState.create({ doc: docText, selection: { anchor: 0 } });
+
+  // 模拟每行 30px、屏幕高 300px，滚动到 y = 1200（对应第 41~51 行），光标仍在第 1 行（屏外）
+  const mockView = {
+    state: st,
+    scrollDOM: { scrollTop: 1200, clientHeight: 300 },
+    visibleRanges: [{ from: 0, to: st.doc.length }],
+    lineBlockAtHeight: (y) => {
+      const ln = Math.max(1, Math.min(st.doc.lines, Math.floor(y / 30) + 1));
+      const line = st.doc.line(ln);
+      return { from: line.from, to: line.to };
+    },
+  };
+  const offScreenFocus = computeFocusRange(mockView, st);
+  const focusedLine = st.doc.lineAt(offScreenFocus.from).number;
+  assert.ok(focusedLine >= 41 && focusedLine <= 51, `光标离屏时应聚焦屏幕可见段落而非第 1 行，实际第 ${focusedLine} 行`);
+
+  // 光标落在含空行的代码块内部时，应覆盖整个代码围栏
+  const insideCodePos = st.doc.line(codeStartLine + 1).from;
+  const stCode = EditorState.create({ doc: docText, selection: { anchor: insideCodePos } });
+  const codeRange = computeFocusRange({ state: stCode, visibleRanges: [{ from: 0, to: stCode.doc.length }] }, stCode);
+  assert.equal(codeRange.from, stCode.doc.line(codeStartLine).from);
+  assert.equal(codeRange.to, stCode.doc.line(codeStartLine + 4).to);
+
+  const statusCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/statusbar.css'), 'utf8');
+  const overlayCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/overlays.css'), 'utf8');
+  assert.ok(/body\.focus-mode\s+#main::before[\s\S]*backdrop-filter:\s*blur\(/.test(statusCss), '专注模式上下边缘应具备毛玻璃模糊遮罩');
+  assert.ok(/\.cm-dim\s*\{[^}]*filter:\s*blur\(/.test(overlayCss), '专注模式非当前段落应具备纵向模糊淡出');
+  assert.equal(/\.cm-dim:hover/.test(overlayCss), false, '鼠标悬停在模糊段落上不应取消模糊');
+  assert.equal(/body\.focus-mode\s+#main\s*,[\s\S]*background:\s*var\(--chrome-bg\)/.test(statusCss), false, '专注模式不应改变左右两侧背景色');
+});
+
+test('滚动防震荡：installStableTextMeasure 固定默认行高采样、专注模式仅发 refreshFocusOnly、DetailsWidget 过滤初次 toggle', () => {
+  const lpSrc = fs.readFileSync(path.join(ROOT, 'src/editor/live-preview.js'), 'utf8');
+  const bwSrc = fs.readFileSync(path.join(ROOT, 'src/editor/widgets/basic-widgets.js'), 'utf8');
+
+  assert.ok(/export function installStableTextMeasure\(view\)/.test(lpSrc), 'live-preview 必须导出 installStableTextMeasure 防止 CM6 采样样式行高导致 heightMap 震荡');
+  assert.ok(/installStableTextMeasure\(view\)/.test(lpSrc), 'livePreview 构造时必须挂载 installStableTextMeasure');
+  assert.ok(/const refreshFocusOnly = StateEffect\.define\(\)/.test(lpSrc), '专注模式滚动刷新应使用独立的 refreshFocusOnly 效果');
+  assert.ok(/effects:\s*refreshFocusOnly\.of\(null\)/.test(lpSrc), '专注模式滚动不得派发会重建 blockDecorations 的 refreshDecorations');
+  const lpPluginCode = lpSrc.slice(lpSrc.indexOf('export const livePreview')).replace(/\/\/.*$/gm, '');
+  assert.equal(/view\.requestMeasure\s*\(/.test(lpPluginCode), false, 'livePreview 插件内部禁止调用 view.requestMeasure');
+  assert.ok(/if\s*\(details\.open\s*===\s*lastOpen\)\s*return/.test(bwSrc), 'DetailsWidget.toggle 必须过滤 toDOM 恢复 initialOpen 时的初次派发');
+});
+
+test('表格防误触：左侧留白由 .cm-table-wrap padding 承接拦截，跨表拖选/全选不展开源码，单光标与源码内选词正常展开', () => {
+  const md = [
+    '前文段落',
+    '',
+    '| 操作 | 快捷键 |',
+    '| --- | --- |',
+    '| 新建 | `Ctrl+N` |',
+    '',
+    '后文段落',
+  ].join('\n');
+  const baseState = EditorState.create({ doc: md });
+  const tables = scanTables(baseState.doc);
+  assert.equal(tables.length, 1);
+  const t = tables[0];
+
+  // 1. 单点光标在表外：不展开
+  assert.equal(shouldExpandTableSource(EditorState.create({ doc: md, selection: { anchor: 0 } }), t), false);
+  // 2. 单点光标进入表格行（如右键「编辑表格源码」或方向键切入）：展开源码
+  assert.equal(shouldExpandTableSource(EditorState.create({ doc: md, selection: { anchor: t.from } }), t), true);
+  assert.equal(shouldExpandTableSource(EditorState.create({ doc: md, selection: { anchor: t.to } }), t), true);
+  // 3. 源码态下在表格内部局部选词：保留源码态
+  assert.equal(
+    shouldExpandTableSource(EditorState.create({ doc: md, selection: { anchor: t.from + 2, head: t.from + 4 } }), t),
+    true,
+  );
+  // 4. 从上方段落拖选跨进表格：不展开源码
+  assert.equal(
+    shouldExpandTableSource(EditorState.create({ doc: md, selection: { anchor: 0, head: t.from + 10 } }), t),
+    false,
+  );
+  // 5. Ctrl+A 全选或整表原子区间选中：不展开源码
+  assert.equal(
+    shouldExpandTableSource(EditorState.create({ doc: md, selection: { anchor: 0, head: md.length } }), t),
+    false,
+  );
+  assert.equal(
+    shouldExpandTableSource(EditorState.create({ doc: md, selection: { anchor: t.from, head: t.to } }), t),
+    false,
+  );
+
+  // 6. CSS 与事件层：左右留白使用 padding 并同步工具栏缩进，mousedown 阻止冒泡
+  const mdCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/markdown.css'), 'utf8');
+  const twSrc = fs.readFileSync(path.join(ROOT, 'src/editor/widgets/table-widget.js'), 'utf8');
+  assert.ok(/\.cm-table-wrap\s*\{[^}]*margin:\s*0;[^}]*padding:\s*calc\(var\(--block-gap\)\s*\*\s*0\.65\)\s+var\(--gutter-x\);/s.test(mdCss));
+  assert.ok(/\.cm-table-toolbar\s*\{[^}]*left:\s*var\(--gutter-x\);[^}]*right:\s*var\(--gutter-x\);/s.test(mdCss));
+  assert.ok(/wrap\.addEventListener\('mousedown'[\s\S]*e\.preventDefault\(\);\s*e\.stopPropagation\(\);/.test(twSrc));
+});
+
+test('富文本粘贴 htmlToMarkdown：支持标题、行内格式、链接、嵌套/任务列表、表格与代码块，并跳过 IDE 高亮与纯文本', () => {
+  const rich = [
+    'Version:0.9\n<!--StartFragment-->',
+    '<h2>项目概览</h2>',
+    '<p>支持 <strong>加粗</strong>、<em>斜体</em>、<del>删除</del>、<mark>高亮</mark>、<code>a`b</code> 与 <a href="https://example.com">官网</a>。</p>',
+    '<ul><li><input type="checkbox" checked> 已完成</li><li>待办<ul><li>子项</li></ul></li></ul>',
+    '<table><thead><tr><th align="left">项</th><th align="right">值</th></tr></thead><tbody><tr><td>A|B</td><td>100</td></tr></tbody></table>',
+    '<pre><code class="language-js">const x = 1;</code></pre>',
+    '<blockquote><p>引用内容</p></blockquote>',
+    '<!--EndFragment-->',
+  ].join('');
+  const md = htmlToMarkdown(rich);
+  assert.ok(md.includes('## 项目概览'));
+  assert.ok(md.includes('**加粗**'));
+  assert.ok(md.includes('*斜体*'));
+  assert.ok(md.includes('~~删除~~'));
+  assert.ok(md.includes('==高亮=='));
+  assert.ok(md.includes('``a`b``'));
+  assert.ok(md.includes('[官网](https://example.com)'));
+  assert.ok(md.includes('- [x] 已完成'));
+  assert.ok(md.includes('  - 子项'));
+  assert.ok(md.includes('| A\\|B | 100 |'));
+  assert.ok(md.includes('| :--- | ---: |'));
+  assert.ok(md.includes('```js\nconst x = 1;\n```'));
+  assert.ok(md.includes('> 引用内容'));
+
+  // 危险协议过滤
+  const xss = htmlToMarkdown('<p><a href="javascript:alert(1)">点我</a></p>');
+  assert.equal(xss, '点我');
+
+  // 无富文本语义的纯 span / VS Code 代码高亮返回 null 交给原有逻辑
+  assert.equal(htmlToMarkdown('<span>普通文字</span>'), null);
+  assert.equal(
+    htmlToMarkdown('<meta charset="utf-8"><div style="font-family: Consolas, monospace"><span>const a = 1;</span></div>'),
+    null,
+  );
+});
+
+test('悬浮查找面板 countSearchMatches 与 formatMatchCount 准确统计总数、当前序号与上限截断', () => {
+  const doc = 'alpha beta alpha gamma alpha\nAlpha';
+  const qInsensitive = new SearchQuery({ search: 'alpha', caseSensitive: false });
+  const secondFrom = doc.indexOf('alpha', 5);
+  const st = EditorState.create({ doc, selection: { anchor: secondFrom, head: secondFrom + 5 } });
+  const stats = countSearchMatches(st, qInsensitive);
+  assert.deepEqual(stats, { total: 4, current: 2, capped: false });
+  assert.equal(formatMatchCount(qInsensitive, stats), '2 / 4');
+
+  const qSensitive = new SearchQuery({ search: 'alpha', caseSensitive: true });
+  assert.equal(countSearchMatches(st, qSensitive).total, 3);
+
+  const qMissing = new SearchQuery({ search: 'notfound' });
+  const miss = countSearchMatches(st, qMissing);
+  assert.equal(formatMatchCount(qMissing, miss), '无结果');
+
+  const qBadRe = new SearchQuery({ search: '[unclosed', regexp: true });
+  assert.equal(formatMatchCount(qBadRe, countSearchMatches(st, qBadRe)), '正则无效');
+
+  const capped = countSearchMatches(st, qInsensitive, 2);
+  assert.equal(capped.capped, true);
+  assert.equal(formatMatchCount(qInsensitive, capped), '2 / 2+');
+});
+
+test('图片快捷属性 updateImageAttrs 正确读写 width 百分比与 align 并保留其他属性', () => {
+  assert.equal(updateImageAttrs('![图](a.png)', { align: 'left' }), '![图](a.png){align=left}');
+  assert.equal(
+    updateImageAttrs('![图](a.png){align=left}', { width: '50%' }),
+    '![图](a.png){width=50% align=left}',
+  );
+  assert.equal(
+    updateImageAttrs('![图](a.png){width=50% align=left}', { width: '' }),
+    '![图](a.png){align=left}',
+  );
+  assert.equal(
+    updateImageAttrs('![图](a.png){width=75%}', { width: '' }),
+    '![图](a.png)',
+  );
+});
+
+test('标题自动编号 computeHeadingNumbers / applyHeadingNumbersToHtml / 公众号导出一致', async () => {
+  const md = [
+    '# 文档主标题',
+    '## 第一节',
+    '### 子节 A',
+    '#### 三级小节',
+    '### 子节 B',
+    '## 第二节',
+  ].join('\n');
+  const st = EditorState.create({ doc: md });
+  const items = buildOutline(st);
+  const nums = computeHeadingNumbers(items);
+  // 单 H1 不编号，H2 从 1. 起编
+  assert.equal(nums.get(1), undefined);
+  assert.equal(nums.get(2), '1.');
+  assert.equal(nums.get(3), '1.1');
+  assert.equal(nums.get(4), '1.1.1');
+  assert.equal(nums.get(5), '1.2');
+  assert.equal(nums.get(6), '2.');
+
+  // 多 H1 时从 H1 起编
+  const multiNums = computeHeadingNumbers([
+    { level: 1, line: 1 },
+    { level: 2, line: 2 },
+    { level: 1, line: 3 },
+  ]);
+  assert.equal(multiNums.get(1), '1.');
+  assert.equal(multiNums.get(2), '1.1');
+  assert.equal(multiNums.get(3), '2.');
+
+  // 导出 HTML 与公众号富文本注入 .plume-hnum
+  const numbered = applyHeadingNumbersToHtml('<h1>主标题</h1><h2>一节</h2><h3>子节</h3>');
+  assert.ok(!numbered.includes('<h1><span'));
+  assert.ok(numbered.includes('<h2><span class="plume-hnum">1. </span>一节</h2>'));
+  assert.ok(numbered.includes('<h3><span class="plume-hnum">1.1 </span>子节</h3>'));
+
+  const wechat = await renderWeChatHtml(md, { themeId: 'white', headingNumbering: true });
+  assert.ok(wechat.html.includes('1. </span>第一节'));
+  assert.ok(wechat.html.includes('1.1 </span>子节 A'));
+});
+
+test('标签栏固定与拖拽排序：固定归组左侧、会话持久化、防跨组越界且关闭其他/右侧保留固定标签', async () => {
+  const store = new Map();
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  const state = { path: 'C:/docs/a.md', dir: 'C:/docs', dirty: false, untitledId: null };
+  let curSynced = [];
+  const shell = { syncTabs: (list) => { curSynced = list; } };
+  const samePath = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+  const mgr = createTabsManager({
+    state,
+    view: { state: EditorState.create({ doc: '' }) },
+    shell,
+    samePath,
+    settleCurrentDocument: async () => true,
+    openDiskDoc: (r) => { state.path = r.path; mgr.ensureTab(r.path); },
+    loadDoc: (_t, p) => { state.path = p; mgr.syncTabs(); },
+    flash: () => {},
+    storage,
+    getStudio: () => ({ readFile: async (p) => ({ path: p, text: '' }) }),
+  });
+  mgr.ensureTab('C:/docs/a.md');
+  mgr.ensureTab('C:/docs/b.md');
+  mgr.ensureTab('C:/docs/c.md');
+
+  // 固定 c.md 后应自动移到最左侧并写入会话 pinned
+  assert.equal(mgr.togglePinTab('C:/docs/c.md'), true);
+  assert.deepEqual(mgr.documentTabs.map((t) => t.path), ['C:/docs/c.md', 'C:/docs/a.md', 'C:/docs/b.md']);
+  const session = JSON.parse(storage.getItem('plume.session.v1') || '{}');
+  assert.deepEqual(session.pinned, ['C:/docs/c.md']);
+
+  // 普通标签组内拖拽排序（b 拖到 a 之前），不允许跨组拖到固定标签前
+  assert.equal(mgr.reorderTabs('C:/docs/b.md', 'C:/docs/c.md', false), false);
+  assert.equal(mgr.reorderTabs('C:/docs/b.md', 'C:/docs/a.md', false), true);
+  assert.deepEqual(mgr.documentTabs.map((t) => t.path), ['C:/docs/c.md', 'C:/docs/b.md', 'C:/docs/a.md']);
+
+  // 关闭其他标签时必须保留固定标签 c.md
+  await mgr.closeOtherTabs('C:/docs/a.md');
+  assert.deepEqual(mgr.documentTabs.map((t) => t.path), ['C:/docs/c.md', 'C:/docs/a.md']);
+  assert.equal(curSynced[0].pinned, true);
+});
+
+test('锚点与本地文档链接补全及路径解析：支持 ](#、[[、](./ 与带 #anchor 的相对 .md 跳转', () => {
+  const aHit = matchLinkTrigger('参见 [概览](#第一', 10, 11);
+  assert.equal(aHit?.kind, 'anchor');
+  assert.equal(aHit?.query, '第一');
+
+  const wHit = matchLinkTrigger('打开 [[指南', 0, 7);
+  assert.equal(wHit?.kind, 'wikilink');
+  assert.equal(wHit?.query, '指南');
+
+  const dHit = matchLinkTrigger('详见 [说明](./sub/a', 0, 15);
+  assert.equal(dHit?.kind, 'doclink');
+  assert.equal(dHit?.query, './sub/a');
+
+  const anchors = filterAnchorCandidates(
+    [
+      { level: 2, text: '第一章 概览' },
+      { level: 3, text: '安装步骤' },
+    ],
+    '安装',
+  );
+  assert.equal(anchors.length, 1);
+  assert.equal(anchors[0].slug, '安装步骤');
+
+  assert.equal(computeRelativeDocPath('C:/docs/notes', 'C:/docs/notes/sub/a.md'), './sub/a.md');
+  assert.equal(computeRelativeDocPath('C:/docs/notes', 'C:/docs/README.md'), '../README.md');
+
+  const docs = filterDocCandidates(
+    ['C:/docs/a.md', 'C:/docs/sub/guide.md', 'C:/docs/pic.png'],
+    'guide',
+    'C:/docs',
+    'C:/docs/a.md',
+  );
+  assert.equal(docs.length, 1);
+  assert.equal(docs[0].rel, './sub/guide.md');
+
+  assert.deepEqual(
+    resolveLocalLinkTarget('../sub/%E6%8C%87%E5%8D%97.md#安装', 'C:/docs/notes', 'C:/docs'),
+    { path: 'C:/docs/sub/指南.md', anchor: '安装' },
+  );
+  assert.equal(resolveLocalLinkTarget('https://example.com/a.md', 'C:/docs', 'C:/docs'), null);
+  assert.equal(resolveLocalLinkTarget('./pic.png', 'C:/docs', 'C:/docs'), null);
+});
+
+test('文件树排序与拖拽安全校验：目录始终置顶，支持名称/修改时间升降序并拦截非法嵌套拖拽', () => {
+  const sample = [
+    { name: 'b.md', dir: false, mtime: 200 },
+    { name: 'a.md', dir: false, mtime: 500 },
+    { name: 'sub', dir: true, mtime: 100 },
+    { name: 'alpha', dir: true, mtime: 300 },
+  ];
+  assert.deepEqual(
+    sortTreeEntries(sample, 'name-asc').map((e) => e.name),
+    ['alpha', 'sub', 'a.md', 'b.md'],
+  );
+  assert.deepEqual(
+    sortTreeEntries(sample, 'name-desc').map((e) => e.name),
+    ['sub', 'alpha', 'b.md', 'a.md'],
+  );
+  assert.deepEqual(
+    sortTreeEntries(sample, 'mtime-desc').map((e) => e.name),
+    ['alpha', 'sub', 'a.md', 'b.md'],
+  );
+  assert.deepEqual(
+    sortTreeEntries(sample, 'mtime-asc').map((e) => e.name),
+    ['sub', 'alpha', 'b.md', 'a.md'],
+  );
+
+  assert.equal(canDropIntoDir('C:/ws/sub', 'C:/ws/sub'), false);
+  assert.equal(canDropIntoDir('C:/ws/sub', 'C:/ws/sub/deep'), false);
+  assert.equal(canDropIntoDir('C:/ws/sub/a.md', 'C:/ws/sub'), false);
+  assert.equal(canDropIntoDir('C:/ws/sub/a.md', 'C:/ws'), true);
+  assert.equal(canDropIntoDir('C:/ws/a.md', 'C:/ws/sub'), true);
+});
+
+test('本地未引用图片扫描：识别 Markdown 与 HTML 图片引用（含空格编码与相对路径）并准确筛出孤儿图', () => {
+  const md = [
+    '![图1](assets/used%20pic.png "说明")',
+    '![](<assets/sub/kept.webp>)',
+    '<img src="./assets/html-img.svg" width="120">',
+    '![外链](https://example.com/remote.png)',
+  ].join('\n');
+  const refs = extractMarkdownImageRefs(md);
+  assert.equal(refs.length, 4);
+
+  const unused = findUnusedImageEntries(
+    [
+      { abs: 'C:/docs/assets/used pic.png', size: 1000 },
+      { abs: 'C:/docs/assets/sub/kept.webp', size: 2000 },
+      { abs: 'C:/docs/assets/html-img.svg', size: 500 },
+      { abs: 'C:/docs/assets/orphan.png', size: 4096 },
+    ],
+    [{ path: 'C:/docs/note.md', content: md }],
+  );
+  assert.deepEqual(unused.map((u) => u.abs), ['C:/docs/assets/orphan.png']);
+  assert.equal(formatByteSize(4096), '4.0 KB');
 });

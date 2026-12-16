@@ -5,6 +5,7 @@ import { EditorSelection } from '@codemirror/state';
 import { syntaxTree } from '@codemirror/language';
 import { sourceModeField } from './live-preview.js';
 import { pasteAsCodeBlock } from './paste-code.js';
+import { htmlToMarkdown } from './html-to-markdown.js';
 import { buildTableMarkdown } from './table-model.js';
 import { openTablePicker } from './table-picker.js';
 
@@ -345,12 +346,20 @@ export function createEditorFormatting({ getActiveView }) {
     return true;
   }
 
-  function handlePastedText(text, targetView = getActiveView()) {
-    if (!text || targetView?.state?.readOnly) return false;
-    if (targetView.hasFocus && linkifySelection(text, targetView)) return true;
+  function handlePastedText(text, targetView = getActiveView(), { html = '' } = {}) {
+    if ((!text && !html) || targetView?.state?.readOnly) return false;
+    if (text && targetView.hasFocus && linkifySelection(text, targetView)) return true;
     const sourceMode = !!targetView.state.field(sourceModeField, false);
-    if (pasteRemoteImage(text, { sourceMode }, targetView)) return true;
-    return pasteAsCodeBlock(targetView, text, { sourceMode });
+    if (text && pasteRemoteImage(text, { sourceMode }, targetView)) return true;
+    // 富文本粘贴转 Markdown：仅在所见即所得正文区生效，源码模式与代码块内部保留纯文本粘贴
+    if (html && !sourceMode && !inCodeBlock(targetView.state, targetView.state.selection.main.from)) {
+      const converted = htmlToMarkdown(html);
+      if (converted && converted !== String(text || '').trim()) {
+        insertAtCursor(converted, undefined, targetView);
+        return true;
+      }
+    }
+    return text ? pasteAsCodeBlock(targetView, text, { sourceMode }) : false;
   }
 
   function insertFence(targetView = getActiveView()) {

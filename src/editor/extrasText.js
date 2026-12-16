@@ -29,28 +29,55 @@ export function resolveImageFolder(template, docPath) {
 }
 
 /**
- * 更新 Markdown 图片语法的 `{width=N}` 属性，保留原有 alt、src、title 及 align 等其他属性。
- * 例：`![a](x.png){align=center}` -> `![a](x.png){width=420 align=center}`
+ * 更新 Markdown 图片语法的属性块 `{width=... align=...}`，保留原有 alt、src、title 及其他属性。
+ * - `width`: 传 `'50%'` / `'420'` 等非空值写入；传 `''` 或 `null` 删除 width 属性（恢复默认 100%）
+ * - `align`: 传 `'left'` / `'center'` / `'right'` 写入；传 `''` 或 `null` 删除 align 属性
  */
-export function updateImageWidthAttr(rawMd, widthPx) {
-  const w = Math.max(40, Math.min(2400, Math.round(Number(widthPx) || 0)));
-  if (!w) return String(rawMd || '');
+export function updateImageAttrs(rawMd, patch = {}) {
   const s = String(rawMd || '');
   const m = /^(!\[[^\]]*\]\([^)]*\))(?:\s*\{([^}]*)\})?$/.exec(s.trim());
   if (!m) return s;
   const base = m[1];
   const existing = (m[2] || '').trim();
   const tokens = existing ? existing.split(/\s+/).filter(Boolean) : [];
-  let replaced = false;
-  const nextTokens = tokens.map((tok) => {
-    if (/^width\s*=/i.test(tok)) {
-      replaced = true;
-      return `width=${w}`;
+  const next = [];
+  let hasWidth = false;
+  let hasAlign = false;
+
+  const wantWidth = Object.prototype.hasOwnProperty.call(patch, 'width');
+  const wantAlign = Object.prototype.hasOwnProperty.call(patch, 'align');
+  const cleanWidth = wantWidth && patch.width != null ? String(patch.width).trim() : '';
+  const cleanAlign =
+    wantAlign && patch.align != null && /^(?:left|center|right)$/i.test(String(patch.align).trim())
+      ? String(patch.align).trim().toLowerCase()
+      : '';
+
+  for (const tok of tokens) {
+    if (wantWidth && /^width\s*=/i.test(tok)) {
+      hasWidth = true;
+      if (cleanWidth) next.push(`width=${cleanWidth}`);
+      continue;
     }
-    return tok;
-  });
-  if (!replaced) nextTokens.unshift(`width=${w}`);
-  return `${base}{${nextTokens.join(' ')}}`;
+    if (wantAlign && /^align\s*=/i.test(tok)) {
+      hasAlign = true;
+      if (cleanAlign) next.push(`align=${cleanAlign}`);
+      continue;
+    }
+    next.push(tok);
+  }
+  if (wantWidth && !hasWidth && cleanWidth) next.unshift(`width=${cleanWidth}`);
+  if (wantAlign && !hasAlign && cleanAlign) next.push(`align=${cleanAlign}`);
+  return next.length ? `${base}{${next.join(' ')}}` : base;
+}
+
+/**
+ * 更新 Markdown 图片语法的 `{width=N}` 属性，保留原有 alt、src、title 及 align 等其他属性。
+ * 例：`![a](x.png){align=center}` -> `![a](x.png){width=420 align=center}`
+ */
+export function updateImageWidthAttr(rawMd, widthPx) {
+  const w = Math.max(40, Math.min(2400, Math.round(Number(widthPx) || 0)));
+  if (!w) return String(rawMd || '');
+  return updateImageAttrs(rawMd, { width: String(w) });
 }
 
 /**

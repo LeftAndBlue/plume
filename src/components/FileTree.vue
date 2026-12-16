@@ -1,10 +1,16 @@
 <script setup>
-import { reactive, ref, watch, provide, onUnmounted } from 'vue';
-import { FileText } from 'lucide-vue-next';
+import { computed, reactive, ref, watch, provide, onUnmounted } from 'vue';
+import { ArrowDownAZ, ArrowDownWideNarrow, ArrowUpAZ, ArrowUpNarrowWide, FileText } from 'lucide-vue-next';
 import { useShellStore } from '../stores/shell.js';
 import FileTreeEntry from './FileTreeEntry.vue';
 import { t } from '../i18n.js';
-import { stripMdExt } from './file-tree-utils.js';
+import {
+  TREE_SORT_KEY,
+  TREE_SORT_MODES,
+  canDropIntoDir,
+  sortTreeEntries,
+  stripMdExt,
+} from './file-tree-utils.js';
 
 const props = defineProps({ query: String, hits: Array, truncated: Boolean, error: String });
 const shell = useShellStore();
@@ -12,6 +18,58 @@ const shell = useShellStore();
 const rootEntries = ref(null);
 const openDirs = reactive(new Set());
 const children = reactive({});
+const draggingPath = ref('');
+let hoverExpandTimer = null;
+
+function loadSortMode() {
+  try {
+    const saved = localStorage.getItem(TREE_SORT_KEY);
+    if (TREE_SORT_MODES.includes(saved)) return saved;
+  } catch {
+    /* ignore */
+  }
+  return 'name-asc';
+}
+const sortMode = ref(loadSortMode());
+function setSortMode(mode) {
+  if (!TREE_SORT_MODES.includes(mode)) return;
+  sortMode.value = mode;
+  try {
+    localStorage.setItem(TREE_SORT_KEY, mode);
+  } catch {
+    /* ignore */
+  }
+}
+function showSortMenu(event) {
+  const api = shell.runtime;
+  if (!api?.contextMenu) {
+    const idx = TREE_SORT_MODES.indexOf(sortMode.value);
+    setSortMode(TREE_SORT_MODES[(idx + 1) % TREE_SORT_MODES.length]);
+    return;
+  }
+  const labels = {
+    'name-asc': t('tree.sortNameAsc'),
+    'name-desc': t('tree.sortNameDesc'),
+    'mtime-desc': t('tree.sortMtimeDesc'),
+    'mtime-asc': t('tree.sortMtimeAsc'),
+  };
+  api.contextMenu(
+    event,
+    TREE_SORT_MODES.map((m) => ({
+      label: (sortMode.value === m ? '✓ ' : '　') + labels[m],
+      action: () => setSortMode(m),
+    })),
+  );
+}
+const sortLabel = computed(() => {
+  if (sortMode.value === 'name-desc') return t('tree.sortNameDesc');
+  if (sortMode.value === 'mtime-desc') return t('tree.sortMtimeDesc');
+  if (sortMode.value === 'mtime-asc') return t('tree.sortMtimeAsc');
+  return t('tree.sortNameAsc');
+});
+const sortedRootEntries = computed(() =>
+  rootEntries.value === null ? null : sortTreeEntries(rootEntries.value, sortMode.value),
+);
 
 const samePath = (a, b) =>
   !!a && !!b && a.replace(/\\/g, '/').toLowerCase() === b.replace(/\\/g, '/').toLowerCase();
@@ -99,6 +157,7 @@ const stopFsWatch = window.studio?.onFsChanged?.((changedDir) => {
   else loadRoot();
 });
 onUnmounted(() => {
+  clearTimeout(hoverExpandTimer);
   stopFsWatch?.();
 });
 
@@ -120,7 +179,7 @@ async function toggle(path) {
     }
   }
 }
-const childrenOf = (path) => children[path];
+const childrenOf = (path) => (children[path] ? sortTreeEntries(children[path], sortMode.value) : children[path]);
 
 function showContext(event, entry) {
   const api = shell.runtime;
@@ -164,20 +223,62 @@ provide('fileTree', {
   samePath,
   showContext,
   onDragStart(event, entry) {
+    draggingPath.value = entry.path;
     event.dataTransfer?.setData('application/x-plume-path', entry.path);
     if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
   },
-  onDragOver(event) {
-    if (event.dataTransfer?.types.includes('application/x-plume-path')) {
-      event.preventDefault();
-      event.currentTarget.classList.add('is-drop-target');
+  onDragOver(event, entry) {
+    if (!event.dataTransfer?.types.includes('application/x-plume-path')) return;
+    if (draggingPath.value && !canDropIntoDir(draggingPath.value, entry.path)) return;
+    event.preventDefault();
+    event.currentTarget.classList.add('is-drop-target');
+    // 拖拽悬停在折叠目录上 550ms 自动展开，方便直接拖进深层子目录
+    if (entry.dir && !openDirs.has(entry.path) && !hoverExpandTimer) {
+      hoverExpandTimer = setTimeout(() => {
+        hoverExpandTimer = null;
+        if (draggingPath.value && !openDirs.has(entry.path)) toggle(entry.path);
+      }, 550);
     }
   },
+  onDragLeave(event) {
+    clearTimeout(hoverExpandTimer);
+    hoverExpandTimer = null;
+    event.currentTarget.classList.remove('is-drop-target');
+  },
+  onDragEnd() {
+    clearTimeout(hoverExpandTimer);
+    hoverExpandTimer = null;
+    draggingPath.value = '';
+  },
+  canDropIntoDir,
 });
+
+function onRootDragOver(event) {
+  if (!shell.dir || !event.dataTransfer?.types.includes('application/x-plume-path')) return;
+  if (draggingPath.value && !canDropIntoDir(draggingPath.value, shell.dir)) return;
+  event.preventDefault();
+  event.currentTarget.classList.add('is-drop-target');
+}
+function onRootDrop(event) {
+  event.preventDefault();
+  event.currentTarget.classList.remove('is-drop-target');
+  const src = event.dataTransfer?.getData('application/x-plume-path') || draggingPath.value;
+  draggingPath.value = '';
+  if (src && shell.dir && canDropIntoDir(src, shell.dir)) {
+    shell.runtime?.fileOps.move(src, shell.dir);
+  }
+}
 </script>
 
 <template>
-  <div id="file-tree" class="sb-panel" role="tabpanel">
+  <div
+    id="file-tree"
+    class="sb-panel"
+    role="tabpanel"
+    @dragover="(e) => { if (e.target === e.currentTarget) onRootDragOver(e); }"
+    @dragleave="$event.currentTarget.classList.remove('is-drop-target')"
+    @drop="(e) => { if (e.target === e.currentTarget) onRootDrop(e); }"
+  >
     <!-- 跨文件搜索结果（含命中行上下文预览） -->
     <template v-if="query">
       <p v-if="error" class="ft-empty ft-search-error">{{ error }}</p>
@@ -213,15 +314,29 @@ provide('fileTree', {
         <div
           class="ft-root"
           :title="shell.dir"
-          @dragover="($event) => { if ($event.dataTransfer?.types.includes('application/x-plume-path')) { $event.preventDefault(); $event.currentTarget.classList.add('is-drop-target'); } }"
+          @dragover="onRootDragOver"
           @dragleave="$event.currentTarget.classList.remove('is-drop-target')"
-          @drop="($event) => { $event.preventDefault(); $event.currentTarget.classList.remove('is-drop-target'); const src = $event.dataTransfer?.getData('application/x-plume-path'); if (src && shell.dir) shell.runtime?.fileOps.move(src, shell.dir); }"
-        >{{ shell.dir.split(/[\\/]/).pop() || shell.dir }}</div>
-        <p v-if="rootEntries === null" class="ft-empty">{{ t('tree.loading') }}</p>
+          @drop="onRootDrop"
+        >
+          <span class="ft-root-name">{{ shell.dir.split(/[\\/]/).pop() || shell.dir }}</span>
+          <button
+            type="button"
+            class="ft-sort-btn"
+            :title="`${t('tree.sortTip')}：${sortLabel}`"
+            :aria-label="`${t('tree.sortTip')}：${sortLabel}`"
+            @click.stop="showSortMenu($event)"
+          >
+            <ArrowDownAZ v-if="sortMode === 'name-asc'" :size="13" :stroke-width="1.8" />
+            <ArrowUpAZ v-else-if="sortMode === 'name-desc'" :size="13" :stroke-width="1.8" />
+            <ArrowDownWideNarrow v-else-if="sortMode === 'mtime-desc'" :size="13" :stroke-width="1.8" />
+            <ArrowUpNarrowWide v-else :size="13" :stroke-width="1.8" />
+          </button>
+        </div>
+        <p v-if="sortedRootEntries === null" class="ft-empty">{{ t('tree.loading') }}</p>
         <template v-else>
-          <FileTreeEntry v-for="entry in rootEntries" :key="entry.path" :entry="entry" :depth="0" />
-          <p v-if="!rootEntries.length" class="ft-empty">{{ t('tree.empty') }}</p>
-          <div v-if="rootEntries.length >= 300" class="ft-too-many">
+          <FileTreeEntry v-for="entry in sortedRootEntries" :key="entry.path" :entry="entry" :depth="0" />
+          <p v-if="!sortedRootEntries.length" class="ft-empty">{{ t('tree.empty') }}</p>
+          <div v-if="sortedRootEntries.length >= 300" class="ft-too-many">
             <div class="ft-too-many-mask"></div>
             <p class="ft-too-many-text">{{ t('tree.tooMany') }}</p>
           </div>

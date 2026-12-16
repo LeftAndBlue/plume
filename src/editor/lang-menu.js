@@ -1,45 +1,11 @@
 /**
  * 代码块语言选择弹层。
  *
- * Typora 的代码块在右下角用一个小框显示语言名，点一下弹出语言列表，
- * 选完立刻换语法高亮；列表里没有的语言可以「手动输入」——在弹层里直接输入，
- * 不需要让 ``` 围栏显形。
- * 这里对齐这套交互，顺便把常用语言按知名度排好，省得记 ```cpp 还是 ```c++。
- *
- * 不复用 menubar：那个控件绑死在顶栏上（Alt 助记键、左右切菜单、F10），
- * 挂到别处会带进来一堆用不上的行为。
+ * Typora 的代码块在右下角用一个小框显示语言名，点一下弹出可搜索语言列表（115+ 种语言），
+ * 输入关键词即可实时筛选，选完立刻换语法高亮；未收录的语言也可直接回车或点「手动输入」。
  */
-import { canonicalLanguage as canonical } from './code-languages.js';
+import { canonicalLanguage as canonical, languageCatalog } from './code-languages.js';
 import { t } from '../i18n.js';
-
-/** 语言表：value 会原样写进围栏行，必须能匹配 code-languages.js 中的名称或别名 */
-const LANGS = [
-  ['javascript', 'JavaScript'],
-  ['typescript', 'TypeScript'],
-  ['python', 'Python'],
-  ['java', 'Java'],
-  ['c', 'C'],
-  ['cpp', 'C++'],
-  ['csharp', 'C#'],
-  ['go', 'Go'],
-  ['rust', 'Rust'],
-  ['php', 'PHP'],
-  ['ruby', 'Ruby'],
-  ['swift', 'Swift'],
-  ['kotlin', 'Kotlin'],
-  ['sql', 'SQL'],
-  ['bash', 'Shell'],
-  ['powershell', 'PowerShell'],
-  ['html', 'HTML'],
-  ['css', 'CSS'],
-  ['scss', 'SCSS'],
-  ['json', 'JSON'],
-  ['yaml', 'YAML'],
-  ['xml', 'XML'],
-  ['markdown', 'Markdown'],
-  ['diff', 'Diff'],
-  ['dockerfile', 'Dockerfile'],
-];
 
 let pop = null;
 let closeCurrent = null;
@@ -49,6 +15,25 @@ let manualInput = null;
 /** 关掉当前弹层（切文档、失焦、Esc 都要能关） */
 function closeLangMenu() {
   if (closeCurrent) closeCurrent();
+}
+
+/** 按关键词过滤语言列表：前缀命中优先，其次包含命中，空白时返回全量（常用置顶）。 */
+export function filterLanguageCatalog(query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return languageCatalog;
+  const scored = [];
+  for (const item of languageCatalog) {
+    const val = item.value.toLowerCase();
+    const lbl = item.label.toLowerCase();
+    const aliases = item.alias.map((a) => a.toLowerCase());
+    let score = 0;
+    if (val === q || lbl === q || aliases.includes(q)) score = 100;
+    else if (val.startsWith(q) || lbl.startsWith(q) || aliases.some((a) => a.startsWith(q))) score = 60;
+    else if (val.includes(q) || lbl.includes(q) || aliases.some((a) => a.includes(q))) score = 30;
+    if (score > 0) scored.push({ item, score: score + (item.popular ? 5 : 0) });
+  }
+  scored.sort((a, b) => b.score - a.score || a.item.label.localeCompare(b.item.label));
+  return scored.map((s) => s.item);
 }
 
 /**
@@ -63,25 +48,46 @@ export function openLangMenu(anchor, current, onPick) {
   pop.className = 'lang-pop';
   pop.setAttribute('role', 'menu');
 
-  // 列表可滚动，底部两条（纯文本 / 手动输入）钉住 —— 它们是「没有我要的语言」时的出口，
-  // 不能因为列表滚到哪儿而找不到。
+  // 顶部搜索框 + 中间可滚动语言列表 + 底部钉住的「纯文本 / 手动输入」
+  const searchWrap = document.createElement('div');
+  searchWrap.className = 'lang-search-wrap';
+  const searchInput = document.createElement('input');
+  searchInput.type = 'text';
+  searchInput.className = 'lang-search';
+  searchInput.placeholder = t('lang.searchPh');
+  searchInput.spellcheck = false;
+  searchInput.autocomplete = 'off';
+  searchInput.setAttribute('aria-label', t('lang.searchPh'));
+  searchWrap.appendChild(searchInput);
+
   const list = document.createElement('div');
   list.className = 'lang-list';
   const foot = document.createElement('div');
   foot.className = 'lang-foot';
-  pop.append(list, foot);
+  pop.append(searchWrap, list, foot);
 
   const cur = canonical(current);
-  const rows = [];
-  const values = [];
-  const manuals = [];
+  let rows = [];
+  let values = [];
+  let manuals = [];
+  let active = 0;
 
-  const addRow = (parent, value, label, kind) => {
+  const paint = (i) => {
+    if (!rows.length) {
+      active = -1;
+      return;
+    }
+    active = Math.max(0, Math.min(i, rows.length - 1));
+    rows.forEach((r, k) => r.classList.toggle('is-active', k === active));
+    if (rows[active]) rows[active].scrollIntoView({ block: 'nearest' });
+  };
+
+  const makeRow = (value, label, kind) => {
     const row = document.createElement('div');
     row.className = 'lang-row' + (kind === 'manual' ? ' is-manual' : '');
     row.setAttribute('role', 'menuitem');
     row.tabIndex = -1;
-    if (value && canonical(value) === cur) row.classList.add('is-current');
+    if (value && kind === 'lang' && canonical(value) === cur) row.classList.add('is-current');
 
     const tick = document.createElement('span');
     tick.className = 'lang-tick';
@@ -106,29 +112,56 @@ export function openLangMenu(anchor, current, onPick) {
       e.stopPropagation();
       pick(value, kind === 'manual');
     });
-    row.addEventListener('mouseenter', () => paint(rows.indexOf(row)));
-
-    rows.push(row);
-    values.push(value);
-    manuals.push(kind === 'manual');
-    parent.appendChild(row);
+    row.addEventListener('mouseenter', () => {
+      const idx = rows.indexOf(row);
+      if (idx >= 0) paint(idx);
+    });
+    return row;
   };
 
-  for (const [value, label] of LANGS) addRow(list, value, label);
+  const footSep = document.createElement('div');
+  footSep.className = 'lang-sep';
+  const plainRow = makeRow('', t('lang.plain'), 'plain');
+  const manualRow = makeRow('', t('lang.manual'), 'manual');
+  foot.append(footSep, plainRow, manualRow);
 
-  const sep = document.createElement('div');
-  sep.className = 'lang-sep';
-  foot.appendChild(sep);
-  // 纯文本 = 去掉语言标记，不再高亮；手动输入 = 弹层内输入，围栏保持隐藏
-  addRow(foot, '', t('lang.plain'), 'plain');
-  addRow(foot, '', t('lang.manual'), 'manual');
+  const renderList = (query = '') => {
+    list.replaceChildren();
+    rows = [];
+    values = [];
+    manuals = [];
 
-  let active = rows.findIndex((r) => r.classList.contains('is-current'));
-  const paint = (i) => {
-    active = i;
-    rows.forEach((r, k) => r.classList.toggle('is-active', k === i));
-    if (rows[i]) rows[i].scrollIntoView({ block: 'nearest' });
+    const matched = filterLanguageCatalog(query);
+    for (const item of matched) {
+      const row = makeRow(item.value, item.label, 'lang');
+      list.appendChild(row);
+      rows.push(row);
+      values.push(item.value);
+      manuals.push(false);
+    }
+
+    const trimmed = String(query || '').trim();
+    if (trimmed && !matched.some((m) => m.value.toLowerCase() === trimmed.toLowerCase())) {
+      const customRow = makeRow(trimmed, t('lang.useCustom', { name: trimmed }), 'custom');
+      list.appendChild(customRow);
+      rows.push(customRow);
+      values.push(trimmed);
+      manuals.push(false);
+    }
+
+    rows.push(plainRow, manualRow);
+    values.push('', '');
+    manuals.push(false, true);
+
+    const curIdx = query ? 0 : rows.findIndex((r) => r.classList.contains('is-current'));
+    paint(curIdx >= 0 ? curIdx : 0);
   };
+
+  renderList('');
+
+  searchInput.addEventListener('input', () => {
+    renderList(searchInput.value);
+  });
 
   document.body.appendChild(pop);
 
@@ -142,8 +175,11 @@ export function openLangMenu(anchor, current, onPick) {
   pop.style.left = `${Math.round(left)}px`;
   pop.style.top = `${Math.round(top)}px`;
 
-  if (active < 0) active = 0;
-  paint(active);
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      if (pop && searchInput.isConnected) searchInput.focus({ preventScroll: true });
+    });
+  }
 
   function showManual() {
     manualMode = true;
@@ -166,9 +202,9 @@ export function openLangMenu(anchor, current, onPick) {
     pop.append(label, manualInput, hint);
 
     // 定位仍在原标签旁边，但输入框比菜单窄，重新夹一下右边界。
-    const r = anchor.getBoundingClientRect();
-    pop.style.left = `${Math.round(Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8)))}px`;
-    manualInput.focus();
+    const rect = anchor.getBoundingClientRect();
+    pop.style.left = `${Math.round(Math.max(8, Math.min(rect.left, window.innerWidth - pop.offsetWidth - 8)))}px`;
+    manualInput.focus({ preventScroll: true });
     manualInput.select();
   }
 
@@ -224,10 +260,11 @@ export function openLangMenu(anchor, current, onPick) {
       e.preventDefault();
       e.stopPropagation();
       const n = rows.length;
-      paint((active + (e.key === 'ArrowDown' ? 1 : -1) + n) % n);
+      if (n > 0) paint((active + (e.key === 'ArrowDown' ? 1 : -1) + n) % n);
       return;
     }
-    if (e.key === 'Enter' || e.key === ' ') {
+    const inSearch = document.activeElement === searchInput;
+    if (e.key === 'Enter' || (!inSearch && e.key === ' ')) {
       e.preventDefault();
       e.stopPropagation();
       const row = rows[active];

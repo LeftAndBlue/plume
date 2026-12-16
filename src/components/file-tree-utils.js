@@ -35,3 +35,44 @@ export function fileSnippet(raw, plainInline) {
 }
 
 export const stripMdExt = (name) => name.replace(/\.(md|markdown|txt)$/i, '');
+
+export const TREE_SORT_KEY = 'plume.treeSort.v1';
+
+export const TREE_SORT_MODES = ['name-asc', 'name-desc', 'mtime-desc', 'mtime-asc'];
+
+const zhCollator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
+
+/**
+ * 按指定方式排序文件树节点（始终保持目录在前、文件在后）。
+ * @param {Array<{name?: string, dir?: boolean, mtime?: number}>} entries
+ * @param {'name-asc'|'name-desc'|'mtime-desc'|'mtime-asc'} mode
+ */
+export function sortTreeEntries(entries, mode = 'name-asc') {
+  if (!Array.isArray(entries)) return entries;
+  const list = entries.slice();
+  list.sort((a, b) => {
+    const dirDiff = Number(!!b?.dir) - Number(!!a?.dir);
+    if (dirDiff !== 0) return dirDiff;
+    if (mode === 'mtime-desc' || mode === 'mtime-asc') {
+      const ma = Number(a?.mtime || 0);
+      const mb = Number(b?.mtime || 0);
+      if (ma !== mb) return mode === 'mtime-desc' ? mb - ma : ma - mb;
+    }
+    const cmp = zhCollator.compare(String(a?.name || ''), String(b?.name || ''));
+    return mode === 'name-desc' ? -cmp : cmp;
+  });
+  return list;
+}
+
+/** 校验拖拽移动是否合法：禁止把目录拖进自身或其子目录，也不必移动已在目标目录下的直接子项。 */
+export function canDropIntoDir(sourcePath, targetDir) {
+  if (!sourcePath || !targetDir) return false;
+  const norm = (p) => String(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const src = norm(sourcePath);
+  const dst = norm(targetDir);
+  if (!src || !dst) return false;
+  if (src === dst || dst.startsWith(src + '/')) return false;
+  const parent = src.replace(/\/[^/]+$/, '');
+  if (parent === dst) return false;
+  return true;
+}

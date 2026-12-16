@@ -18,9 +18,11 @@ export function createExportCommands({ state, view, getActiveDoc, flash, browser
    * （深色主题会自动退回浅色配色，纸上才可读）。
    */
   function exportOptions(mode, extra = {}) {
+    const prefs = getAppearance();
     return {
       theme: currentThemeId(),
-      template: getAppearance().exportTemplate || "doc",
+      template: prefs.exportTemplate || "doc",
+      headingNumbering: !!prefs.headingNumbering,
       mode,
       ...extra,
     };

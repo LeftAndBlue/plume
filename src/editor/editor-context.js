@@ -28,6 +28,7 @@ import {
 } from "./table-selection.js";
 import { cancelCellEditor, commitCellEditor, editTable, formatTable } from "./table-edit.js";
 import { parseImageAttrs, scanTables, splitTableRow } from "./rich-doc.js";
+import { resolveLocalLinkTarget } from "./link-complete.js";
 
 /**
  * 编辑器交互与右键上下文菜单控制器：
@@ -46,6 +47,7 @@ export function createEditorContext({
   uploadImageFromMenu,
   headingPosBySlug,
   recordJumpOrigin,
+  openLocalDoc = null,
   run,
 }) {
   function readTableGrid(lineNo, targetView = activeView()) {
@@ -803,7 +805,10 @@ export function createEditorContext({
         /* 非法的 % 序列就按原样比 */
       }
       const pos = headingPosBySlug(slug, targetView);
-      if (pos < 0) return false;
+      if (pos < 0) {
+        flash("未找到对应标题：" + url);
+        return false;
+      }
       if (targetView === getPrimaryView()) recordJumpOrigin();
       const isFirstLine = targetView.state.doc.lineAt(pos).number === 1;
       targetView.contentDOM.focus({ preventScroll: true });
@@ -825,7 +830,13 @@ export function createEditorContext({
         ?.catch((e) => flash("无法打开链接：" + (e?.message || e)));
       return true;
     }
-    flash("编辑器不打开相对路径：" + url);
+    const localTarget = resolveLocalLinkTarget(url, state.dir, state.dir);
+    if (localTarget && typeof openLocalDoc === "function") {
+      if (targetView === getPrimaryView()) recordJumpOrigin();
+      openLocalDoc(localTarget.path, localTarget.anchor);
+      return true;
+    }
+    flash("无法识别的相对路径：" + url);
     return false;
   }
 
@@ -888,9 +899,10 @@ export function createEditorContext({
       showContextMenu(e, baseEditorContextItems(targetView));
     });
 
-    // Ctrl / Cmd + 点击正文里的链接
+    // Ctrl / Cmd + 点击正文里的链接；阅读模式下直接左键点击即可打开/跳转
     targetView.contentDOM.addEventListener("mousedown", (e) => {
-      if (!(e.ctrlKey || e.metaKey) || e.button !== 0) return;
+      if (e.button !== 0) return;
+      if (!(e.ctrlKey || e.metaKey || targetView.state.readOnly)) return;
       const el = e.target instanceof Element ? e.target.closest(".cm-link") : null;
       if (el) {
         e.preventDefault();

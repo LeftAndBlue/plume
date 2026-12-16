@@ -27,6 +27,7 @@ import { slugify } from "./slugify.js";
 import { createQuickOpen } from "./quick-open.js";
 import { createSettingsBackup } from "./settings-backup.js";
 import { createUpdater } from "../platform/updater.js";
+import { logError } from "./logger.js";
 import { t } from "../i18n.js";
 import { SIDE_KEY, SIDE_OPEN_KEY, SIDEBAR_WIDTH_KEY } from "./storage-keys.js";
 import {
@@ -76,15 +77,39 @@ function fail(msg) {
   }
   el.textContent += msg + "\n";
 }
-window.addEventListener("error", (e) =>
-  fail("运行错误：" + (e.message || e.error)),
-);
-window.addEventListener("unhandledrejection", (e) =>
-  fail(
-    "Promise 错误：" +
-      (e.reason && e.reason.message ? e.reason.message : e.reason),
-  ),
-);
+function runtimeLogContext() {
+  try {
+    return {
+      pane: shell.activePane,
+      readMode: shell.readMode,
+      sourceMode: shell.sourceMode,
+      focusMode: document.body?.classList?.contains("focus-mode") || false,
+      lines: shell.lines,
+    };
+  } catch {
+    return {};
+  }
+}
+
+window.addEventListener("error", (e) => {
+  const msg = e.message || (e.error && e.error.message) || String(e.error || "未知运行错误");
+  logError(
+    "window.error",
+    e.error || new Error(msg),
+    {
+      ...runtimeLogContext(),
+      file: e.filename || "",
+      line: e.lineno || 0,
+      col: e.colno || 0,
+    },
+  );
+  fail("运行错误：" + msg);
+});
+window.addEventListener("unhandledrejection", (e) => {
+  const msg = e.reason && e.reason.message ? e.reason.message : String(e.reason || "Promise 拒绝");
+  logError("window.unhandledrejection", e.reason || new Error(msg), runtimeLogContext());
+  fail("Promise 错误：" + msg);
+});
 
 /* ---------------- 语法高亮（只作用于代码块内部） ---------------- */
 
@@ -139,7 +164,7 @@ const { createEditorExtensions } = createEditorSetup({
   attachImage: (buf, ext) => attachImage(buf, ext),
   insertAtCursor: (text, offset, targetView) => insertAtCursor(text, offset, targetView),
   flash: (msg) => flash(msg),
-  handlePastedText: (text, targetView) => handlePastedText(text, targetView),
+  handlePastedText: (text, targetView, opts) => handlePastedText(text, targetView, opts),
   copyMarkdownSelection: (v) => copyMarkdownSelection(v),
   run: (cmd) => run(cmd),
   openFile: () => openFile(),
@@ -153,6 +178,7 @@ const { createEditorExtensions } = createEditorSetup({
   jumpForward,
   showSide,
   focusFileSearch,
+  getLinkContext: () => getWorkspaceLinkContext(),
 });
 
 const view = new EditorView({
@@ -165,7 +191,7 @@ const view = new EditorView({
         historySlot,
         getDocState: () => state,
         getDocView: () => view,
-        onFocus: () => focusPane("primary"),
+        onFocus: () => splitPane?.focusPane?.("primary"),
         onUpdate: (u) => {
           if (u.docChanged) {
             setDirty(true);
@@ -334,9 +360,20 @@ function currentJumpLoc() {
   };
 }
 
-function recordJumpOrigin() {
+function recordJumpOrigin(explicitPos) {
+  if (typeof explicitPos === "number" && explicitPos >= 0 && explicitPos <= view.state.doc.length) {
+    jumpHistory.record(
+      { path: state.path, pos: explicitPos, line: view.state.doc.lineAt(explicitPos).number },
+      { force: true },
+    );
+    return;
+  }
   jumpHistory.record(currentJumpLoc(), { force: true });
 }
+
+document.addEventListener("plume-record-jump", (e) => {
+  recordJumpOrigin(e?.detail?.pos);
+});
 
 function trackCursorJump(u) {
   const loc = currentJumpLoc();
@@ -423,7 +460,7 @@ const { clearDraft, writeDraft, scheduleDraft, openDraftRecoveryModal, offerDraf
 function syncWindowChrome() {
   const { state: activeS } = activeDocContext();
   const ss = splitStateProxy();
-  const name = activeS.path ? activeS.path.split(/[\\/]/).pop() : "未命名.md";
+  const name = activeS.path ? activeS.path.split(/[\\/]/).pop() : (activeS.untitledTitle || "未命名.md");
   window.studio?.setDirty(!!(state.dirty || ss.dirty));
   window.studio?.setTitle((activeS.dirty ? "• " : "") + name + " — Plume");
 }
@@ -435,7 +472,7 @@ function setDirty(v, { preserveDraft = false } = {}) {
     shell.setSaveError("");
     if (!preserveDraft) clearDraft();
   } else scheduleDraft();
-  shell.syncDoc({ path: state.path, dir: state.dir });
+  shell.syncDoc({ path: state.path, dir: state.dir, fileName: state.untitledTitle || "未命名.md" });
   shell.setDirty(v);
   syncWindowChrome();
 }
@@ -586,11 +623,91 @@ const {
 } = formatting;
 
 function headingPosBySlug(slug, targetView = activeView()) {
+  const want = String(slug || "").trim();
+  if (!want) return -1;
   const used = new Set();
-  for (const h of buildOutline(targetView.state)) {
-    if (slugify(h.text, used) === slug) return h.pos;
+  const entries = buildOutline(targetView.state).map((h) => ({
+    pos: h.pos,
+    id: slugify(h.text, used),
+  }));
+  const exact = entries.find((e) => e.id === want);
+  if (exact) return exact.pos;
+  const lower = want.toLowerCase();
+  const folded = entries.find((e) => e.id.toLowerCase() === lower);
+  return folded ? folded.pos : -1;
+}
+
+/** 缓存工作区 Markdown 文件清单，供 `[[` / `](./` 补全即时联想（按目录与 fileTreeVersion 懒刷新）。 */
+const workspaceDocsCache = { key: "", files: [], loading: false };
+
+function refreshWorkspaceDocsCache(dir, version) {
+  const key = `${dir || ""}|${version}`;
+  if (!dir || !window.studio?.listDir || workspaceDocsCache.loading || workspaceDocsCache.key === key) return;
+  workspaceDocsCache.loading = true;
+  (async () => {
+    const collected = [];
+    const queue = [{ dir, depth: 0 }];
+    while (queue.length && collected.length < 400) {
+      const { dir: cur, depth } = queue.shift();
+      let entries = [];
+      try {
+        entries = (await window.studio.listDir(cur)) || [];
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (!entry?.path) continue;
+        if (entry.dir) {
+          if (depth < 2 && !/^\./.test(entry.name || "")) queue.push({ dir: entry.path, depth: depth + 1 });
+        } else {
+          collected.push(entry.path);
+        }
+      }
+    }
+    workspaceDocsCache.key = key;
+    workspaceDocsCache.files = collected;
+  })()
+    .catch(() => {})
+    .finally(() => {
+      workspaceDocsCache.loading = false;
+    });
+}
+
+function getWorkspaceLinkContext() {
+  const rootDir = shell.dir || state.dir || "";
+  if (rootDir) refreshWorkspaceDocsCache(rootDir, shell.fileTreeVersion);
+  const files = [...workspaceDocsCache.files];
+  for (const tab of shell.tabs || []) {
+    if (tab?.path && !tab.untitled) files.push(tab.path);
   }
-  return -1;
+  for (const p of readRecent() || []) {
+    if (p) files.push(p);
+  }
+  return {
+    dir: state.dir || rootDir,
+    path: state.path || "",
+    files,
+  };
+}
+
+async function openLocalDocLink(targetPath, anchor = "") {
+  if (!targetPath) return;
+  if (state.path && samePath(targetPath, state.path)) {
+    if (anchor) openLink("#" + anchor, view);
+    return;
+  }
+  if (!window.studio?.readFile) {
+    flash("当前模式无法读取本地文档：" + targetPath);
+    return;
+  }
+  await openTreePath(targetPath);
+  if (anchor) {
+    requestAnimationFrame(() => {
+      if (state.path && samePath(state.path, targetPath)) {
+        openLink("#" + anchor, view);
+      }
+    });
+  }
 }
 
 /**
@@ -623,6 +740,7 @@ const {
   uploadImageFromMenu: (el) => uploadImageFromMenu(el),
   headingPosBySlug,
   recordJumpOrigin,
+  openLocalDoc: (targetPath, anchor) => openLocalDocLink(targetPath, anchor),
   run: (cmd) => run(cmd),
 });
 bindViewInteractions(view, "primary");
@@ -648,6 +766,7 @@ const {
   pickImage,
   settlePastedImages,
   uploadDocumentImages,
+  cleanUnusedImages,
   uploadImageFromMenu,
 } = imageOps;
 
@@ -739,6 +858,8 @@ const {
   syncTabs,
   openTab,
   closeTab,
+  togglePinTab,
+  reorderTabs,
   closeOtherTabs,
   closeTabsToRight,
 } = tabs;
@@ -781,21 +902,13 @@ const doExportEpub = async () => (await loadExportCommands()).doExportEpub();
 const doExportPng = async () => (await loadExportCommands()).doExportPng();
 const doExportPdf = async () => (await loadExportCommands()).doExportPdf();
 
-/* ---------------- 设置 / 主题商店 / 许可弹窗（已抽离至 settings-modal.js） ---------------- */
+/* ---------------- 通用弹层 / 主题商店 / 许可弹窗（已抽离至 settings-modal.js） ---------------- */
 const {
   openSheet,
   closeSettings,
   showLicense,
   openThemeStore,
-  openSettings,
-  openImageSettings,
-} = createSettingsModal({
-  state,
-  flash: (msg) => flash(msg),
-  getImageOps: () => imageOps,
-  exportSettings: () => exportSettings(),
-  importSettings: () => importSettings(),
-});
+} = createSettingsModal();
 
 const quickOpen = createQuickOpen({
   state,
@@ -812,10 +925,12 @@ const quickOpen = createQuickOpen({
   runCommand: (cmd) => run(cmd),
 });
 
+let menubar = null;
+
 const { exportSettings, importSettings } = createSettingsBackup({
   flash,
   browserDownload,
-  openSettings,
+  onImported: () => menubar?.refresh?.(),
   updateAppearance,
 });
 
@@ -929,7 +1044,10 @@ function bindSidebarSplit() {
 const updater = createUpdater({
   openSheet,
   flash,
-  settle: async () => (await settleCurrentDocument()) && (await settleSplitDocument()),
+  settle: async () =>
+    (await settleCurrentDocument()) &&
+    (await settleSplitDocument()) &&
+    (await tabs.settleDirtyUntitledTabs()),
 });
 
 const { run, commands, openFolder, copyMarkdownSelection } = createCommandRunner({
@@ -956,7 +1074,9 @@ const { run, commands, openFolder, copyMarkdownSelection } = createCommandRunner
   doExportEpub,
   doExportLatex,
   doExportPng,
-  openSettings,
+  openMenu: (id) => menubar?.open?.(id),
+  exportSettings: () => exportSettings(),
+  importSettings: () => importSettings(),
   openThemeStore,
   showLicense,
   requestClose,
@@ -964,7 +1084,7 @@ const { run, commands, openFolder, copyMarkdownSelection } = createCommandRunner
   insertLink,
   pickImage,
   uploadDocumentImages,
-  openImageSettings,
+  cleanUnusedImages,
   pickTableSize,
   insertToc,
   insertFence,
@@ -1008,9 +1128,11 @@ const MENUS = createMenus({
   shell,
   isSourceMode,
   state,
+  getImageOps: () => imageOps,
+  flash,
 });
 
-const menubar = createMenubar({
+menubar = createMenubar({
   bar: document.getElementById("menubar"),
   pop: document.getElementById("menu-pop"),
   menus: MENUS,
@@ -1385,7 +1507,11 @@ window.__plumeUnsaved = askUnsaved;
 
 /** 统一的关闭出口：先处理未保存文档，再真正退出。 */
 async function requestClose() {
-  if ((await settleCurrentDocument()) && (await settleSplitDocument())) {
+  if (
+    (await settleCurrentDocument()) &&
+    (await settleSplitDocument()) &&
+    (await tabs.settleDirtyUntitledTabs())
+  ) {
     window.studio?.quit();
   }
 }
@@ -1428,11 +1554,16 @@ return {
   flash,
   openPath: openTreePath,
   openFolder,
-  settleAllDocuments: async () => (await settleCurrentDocument()) && (await settleSplitDocument()),
+  settleAllDocuments: async () =>
+    (await settleCurrentDocument()) &&
+    (await settleSplitDocument()) &&
+    (await tabs.settleDirtyUntitledTabs()),
   reloadModifiedFiles: reloadAllModifiedFiles,
   openSearchHit: openSearchedFile,
   openTab,
   closeTab,
+  togglePinTab,
+  reorderTabs,
   closeOtherTabs,
   closeTabsToRight,
   openSplit,

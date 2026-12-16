@@ -1,7 +1,8 @@
 import { Decoration, EditorView, ViewPlugin } from '@codemirror/view';
-import { Prec } from '@codemirror/state';
+import { Prec, StateEffect } from '@codemirror/state';
 import { syntaxTree } from '@codemirror/language';
 import { getCodeFences, isFenceDraft } from './code-fences.js';
+import { buildOutline, computeHeadingNumbers } from './outline.js';
 import { isCursorStrictlyInside } from './typing-ergonomics.js';
 import { computeBlockWindow, scanStyledInlineHtml, shouldRefreshBlockWindow } from './extrasText.js';
 import { footnoteDef, imageBraceAfter, scanFrontMatter, scanInlineHtml, scanTables } from './rich-doc.js';
@@ -158,7 +159,107 @@ function orderedNumber(doc, lineNo, width, depth = 0) {
 
 /* ---------------- 行内装饰（ViewPlugin：只在视口内计算） ---------------- */
 
-export function buildInline(view) {
+/**
+ * 计算专注模式的纵向聚焦区间（起止文档偏移）：
+ * - 优先使用 CM6 measure 阶段测得的真实屏幕可视区 screenWindow（避免在 update() 内读布局报错），
+ *   光标在屏内时聚焦光标所在完整段落/代码块；光标离屏时聚焦屏幕中央阅读视线处（45% 高度）的段落。
+ */
+export function computeFocusRange(view, state = view?.state, fences = null, screenWindow = null) {
+  const doc = state.doc;
+  if (!doc.length) return { from: 0, to: 0 };
+  let head = state.selection.main.head;
+  let screenFrom = 0;
+  let screenTo = doc.length;
+  let midPos = head;
+  if (screenWindow && typeof screenWindow.from === 'number' && typeof screenWindow.to === 'number') {
+    screenFrom = Math.max(0, Math.min(screenWindow.from, doc.length));
+    screenTo = Math.max(screenFrom, Math.min(screenWindow.to, doc.length));
+    midPos = Math.max(0, Math.min(screenWindow.mid ?? screenFrom, doc.length));
+  } else {
+    const sc = view?.scrollDOM;
+    let measured = false;
+    if (sc && sc.clientHeight > 0 && typeof view.lineBlockAtHeight === 'function') {
+      try {
+        const st = sc.scrollTop;
+        const ch = sc.clientHeight;
+        screenFrom = view.lineBlockAtHeight(Math.max(0, st)).from;
+        screenTo = view.lineBlockAtHeight(Math.max(0, st + ch)).to;
+        midPos = view.lineBlockAtHeight(Math.max(0, st + ch * 0.45)).from;
+        measured = true;
+      } catch {
+        /* update 期间禁止读布局，退回 visibleRanges 并在下一帧由 requestMeasure 补齐 */
+      }
+    }
+    if (!measured && view?.visibleRanges?.length) {
+      screenFrom = view.visibleRanges[0].from;
+      screenTo = view.visibleRanges[view.visibleRanges.length - 1].to;
+      midPos = screenFrom;
+    }
+  }
+  const inScreen = head >= screenFrom && head <= screenTo;
+  const anchor = Math.max(0, Math.min(inScreen ? head : midPos, doc.length));
+
+  const blocks = fences || getCodeFences(state);
+  for (const block of blocks) {
+    if (anchor >= block.from && anchor <= block.to) {
+      return { from: block.from, to: block.to };
+    }
+  }
+
+  let a = doc.lineAt(anchor).number;
+  if (!doc.line(a).text.trim()) {
+    const maxScreenLine = doc.lineAt(Math.min(screenTo, doc.length)).number;
+    let down = a;
+    while (down < maxScreenLine && !doc.line(down).text.trim()) down++;
+    if (doc.line(down).text.trim()) {
+      a = down;
+    } else {
+      while (a > 1 && !doc.line(a).text.trim()) a--;
+    }
+  }
+  const inAnyFence = (ln) => {
+    const lineFrom = doc.line(ln).from;
+    return blocks.some((bl) => lineFrom >= bl.from && lineFrom <= bl.to);
+  };
+  let b = a;
+  while (a > 1 && doc.line(a - 1).text.trim() && !inAnyFence(a - 1)) a--;
+  while (b < doc.lines && doc.line(b + 1).text.trim() && !inAnyFence(b + 1)) b++;
+
+  // 向前后各顺带纳入 1 个紧邻段落（最多各 6 行），避免只剩 1–2 行时清晰可视区过窄
+  const expandPrev = (startLine, maxExtraLines = 6) => {
+    let p = startLine - 1;
+    let blanks = 0;
+    while (p >= 1 && !doc.line(p).text.trim()) {
+      blanks++;
+      p--;
+    }
+    if (p < 1 || blanks > 2 || inAnyFence(p)) return startLine;
+    let top = p;
+    while (top > 1 && doc.line(top - 1).text.trim() && !inAnyFence(top - 1) && p - top + 1 < maxExtraLines) {
+      top--;
+    }
+    return top;
+  };
+  const expandNext = (endLine, maxExtraLines = 6) => {
+    let p = endLine + 1;
+    let blanks = 0;
+    while (p <= doc.lines && !doc.line(p).text.trim()) {
+      blanks++;
+      p++;
+    }
+    if (p > doc.lines || blanks > 2 || inAnyFence(p)) return endLine;
+    let bot = p;
+    while (bot < doc.lines && doc.line(bot + 1).text.trim() && !inAnyFence(bot + 1) && bot - p + 1 < maxExtraLines) {
+      bot++;
+    }
+    return bot;
+  };
+  a = expandPrev(a);
+  b = expandNext(b);
+  return { from: doc.line(a).from, to: doc.line(b).to };
+}
+
+export function buildInline(view, screenWindow = null) {
   const { state } = view;
   const doc = state.doc;
   // 源代码模式：行内标记（**、`、链接语法）也原样显示
@@ -264,28 +365,17 @@ export function buildInline(view) {
 
   // 语法树已经当 Image 处理过的区间：兜底扫描要跳过，否则同一张图渲染两遍
   const treeImages = [];
+  // 语法树已经隐藏过 `>` 标记的行号：避免长文档末尾未解析区域漏藏，也避免重复添加 replace 区间
+  const quoteMarkLines = new Set();
 
-  /* 专注模式：除当前段落外整体淡出 */
+  /* 专注模式：除当前段落外整体淡出（按真实可视区判定，光标离屏时自动聚焦屏幕中央段落） */
   const focusMode = typeof document !== 'undefined' && !!document.body?.classList?.contains('focus-mode');
   let focusFrom = 0;
   let focusTo = 0;
   if (focusMode) {
-    let head = state.selection.main.head;
-    // 光标不在可视区（刚打开文档时光标在文末、页面却在顶部）时，改用视口首行作锚点，
-    // 否则整屏都会被判成「非当前段落」而全部淡出。
-    // 布局尚未完成时 visibleRanges 为空，此时退回首行。
-    const ranges = view.visibleRanges;
-    const inView = ranges.some((r) => head >= r.from && head <= r.to);
-    if (!inView) head = ranges.length ? ranges[0].from : 0;
-    let a = doc.lineAt(head).number;
-    let b = a;
-    // 空行回退到最近的非空行
-    while (a > 1 && !doc.line(a).text.trim()) a--;
-    b = a;
-    while (a > 1 && doc.line(a - 1).text.trim()) a--;
-    while (b < doc.lines && doc.line(b + 1).text.trim()) b++;
-    focusFrom = doc.line(a).from;
-    focusTo = doc.line(b).to;
+    const fr = computeFocusRange(view, state, getCodeFences(state), screenWindow);
+    focusFrom = fr.from;
+    focusTo = fr.to;
   }
 
   const frontMatter = scanFrontMatter(doc);
@@ -365,7 +455,8 @@ export function buildInline(view) {
         const from = ref.from;
         const to = ref.to;
         const node = ref.node;
-        if (frontClosed && from >= frontMatter.from && from < frontMatter.to) return false;
+        // 仅跳过完全落在已收起 Front Matter 区间内的节点，避免根节点 Document (from=0) 被误跳过导致全文语法树渲染失效。
+        if (frontClosed && from >= frontMatter.from && to <= frontMatter.to) return false;
         // 表格由块级 TableWidget 完整接管；语法树不再向其中添加强调、链接或图片装饰。
         // 尤其是省略行首 | 的宽松表格，过去会在这里与块级替换区间发生冲突。
         if (tableRanges.some((table) => from >= table.from && to <= table.to)) return false;
@@ -525,9 +616,12 @@ export function buildInline(view) {
             ? doc.sliceString(from + 1, Math.max(from + 1, urlNode.from - 2))
             : doc.sliceString(from, to);
           const href = urlNode ? doc.sliceString(urlNode.from, urlNode.to) : '';
-          // data-href：Ctrl/Cmd + 点击时从这里取地址（见 index.js 的 openLink）。
-          // 普通点击仍然是「把光标放进文字里改」——链接在编辑器里首先是文本。
-          mark(from, to, 'cm-link', { title: href || label, 'data-href': href });
+          // data-href：Ctrl/Cmd + 点击时从这里取地址（阅读模式可直接左键点击）。
+          // 普通点击在编辑模式下仍然是「把光标放进文字里改」——链接在编辑器里首先是文本。
+          const linkTip = href
+            ? `${href}（Ctrl+点击${href.startsWith('#') ? '跳转' : '打开'}）`
+            : label;
+          mark(from, to, 'cm-link', { title: linkTip, 'data-href': href });
           for (const k of kids) {
             if (k.name === 'LinkMark' || k.name === 'URL') hide(k.from, k.to);
           }
@@ -570,6 +664,7 @@ export function buildInline(view) {
           // 刚敲出来、还没跟空格的裸 > 仍按源码显示，等空格提交；
           // 退出引用由 exitQuoteOnBackspace 处理，不依赖标记可见。
           if (bareMarkLine(line)) return;
+          quoteMarkLines.add(line.number);
           hide(from, Math.min(eatSpace(doc, to, line.to), line.to));
           return;
         }
@@ -693,12 +788,36 @@ export function buildInline(view) {
         }
       }
 
-      if (!inFence) {
+      if (!inFence && !tableLine) {
         const depth = quoteDepth(text);
-        if (depth && !bareMarkLine(line)) {
+        const isQuoteLine = depth > 0 && !bareMarkLine(line);
+        if (isQuoteLine) {
+          addLine(line.number, 'cm-quote');
           addLine(line.number, 'cm-qd-' + Math.min(depth, 4));
+          const prevLine = line.number > 1 ? doc.line(line.number - 1) : null;
+          const nextLine = line.number < doc.lines ? doc.line(line.number + 1) : null;
+          const prevIsQuote =
+            !!prevLine &&
+            !tableLines.has(prevLine.number) &&
+            !lineClasses.get(prevLine.number)?.has('cm-code-line') &&
+            quoteDepth(prevLine.text) > 0 &&
+            !bareMarkLine(prevLine);
+          const nextIsQuote =
+            !!nextLine &&
+            !tableLines.has(nextLine.number) &&
+            !lineClasses.get(nextLine.number)?.has('cm-code-line') &&
+            quoteDepth(nextLine.text) > 0 &&
+            !bareMarkLine(nextLine);
+          if (!prevIsQuote) addLine(line.number, 'cm-quote-first');
+          if (!nextIsQuote) addLine(line.number, 'cm-quote-last');
+          // 长文档末尾刚输入引用/Callout 时，Lezer 语法树可能尚未覆盖该行；
+          // 兜底隐藏行首的 `>` 与紧随的单个空白，保证 `>` 不会残留。
+          if (!quoteMarkLines.has(line.number)) {
+            const qm = /^[ \t]{0,3}((?:>[ \t]?)+)/.exec(text);
+            if (qm) hide(line.from, line.from + qm[0].length);
+          }
         }
-        const callout = calloutInfo(doc, line.number);
+        const callout = isQuoteLine ? calloutInfo(doc, line.number) : null;
         if (callout) {
           addLine(line.number, 'cm-callout');
           addLine(line.number, 'cm-callout-' + callout.type);
@@ -864,22 +983,126 @@ export function buildInline(view) {
     }
   }
 
+  const showHeadingNumbers =
+    typeof document !== 'undefined' && document.documentElement?.dataset?.headingNum === '1';
+  const headingNumMap = showHeadingNumbers ? computeHeadingNumbers(buildOutline(state)) : null;
+
   for (const [no, set] of lineClasses) {
-    deco.push(Decoration.line({ class: [...set].join(' ') }).range(doc.line(no).from));
+    const hnum = headingNumMap && set.has('cm-heading') ? headingNumMap.get(no) : null;
+    const spec = hnum
+      ? { class: [...set].join(' '), attributes: { 'data-hnum': hnum } }
+      : { class: [...set].join(' ') };
+    deco.push(Decoration.line(spec).range(doc.line(no).from));
   }
 
   return { deco: Decoration.set(deco, true), outerDeco: Decoration.set(outerDeco, true), atomic: Decoration.set(atomic, true) };
 }
 
+/**
+ * 稳定 CM6 的默认行高基准采样：
+ * `@codemirror/view` 的 `docView.measureTextSize()` 会优先抓取视口内第一条「纯 ASCII 且 ≤20 字符、无子 span」的
+ * `.cm-line` 当作全篇默认行高。但在 WYSIWYG Markdown 中，这类行往往落在 `.cm-code-line`（22px）、
+ * `.cm-code-body-first/.cm-code-body-last`（34~38px）或标题行上，滚过不同区域时 `heightOracle.lineHeight`
+ * 会剧烈跳变并反复清空重建整篇 `heightMap`，引发 `Measure loop restarted more than 5 times`、页面狂跳和内容截断。
+ * 改为始终测量一条无额外样式的标准 `.cm-line`（复用 CM6 自身兜底逻辑，同时完整保留字号/主题自适应）。
+ */
+export function installStableTextMeasure(view) {
+  const docView = view?.docView;
+  if (!docView || typeof docView.measureTextSize !== 'function' || docView._plumeStableMeasure) return;
+  const orig = docView.measureTextSize.bind(docView);
+  docView._plumeStableMeasure = true;
+  docView.measureTextSize = function measureStableTextSize() {
+    const parent = this.tile?.dom || view.contentDOM;
+    if (!parent || typeof document === 'undefined') return orig();
+    const dummy = document.createElement('div');
+    dummy.className = 'cm-line';
+    dummy.style.width = '99999px';
+    dummy.style.position = 'absolute';
+    dummy.style.visibility = 'hidden';
+    dummy.style.pointerEvents = 'none';
+    dummy.textContent = 'abc def ghi jkl mno pqr stu';
+    let lineHeight = 0;
+    let charWidth = 7;
+    let textHeight = 0;
+    const run = () => {
+      parent.appendChild(dummy);
+      try {
+        lineHeight = dummy.getBoundingClientRect().height;
+        let rect = null;
+        if (dummy.firstChild && typeof document.createRange === 'function') {
+          const range = document.createRange();
+          range.selectNodeContents(dummy.firstChild);
+          const rects = range.getClientRects();
+          rect = rects && rects.length ? rects[0] : range.getBoundingClientRect();
+        }
+        charWidth = rect && rect.width ? rect.width / 27 : 7;
+        textHeight = rect && rect.height ? rect.height : lineHeight;
+      } finally {
+        dummy.remove();
+      }
+    };
+    if (this.view?.observer?.ignore) this.view.observer.ignore(run);
+    else run();
+    return lineHeight > 0 ? { lineHeight, charWidth, textHeight } : orig();
+  };
+}
+
+/** 仅刷新 livePreview 的专注模式淡出区间，绝不触发 blockDecorations 重建任何块级控件。 */
+const refreshFocusOnly = StateEffect.define();
+
 export const livePreview = ViewPlugin.fromClass(
   class {
     constructor(view) {
+      installStableTextMeasure(view);
       this._vpScheduled = false;
-      const r = buildInline(view);
+      this._focusRaf = 0;
+      this._lastFocusKey = '';
+      this._screenWindow = null;
+      this._view = view;
+      const r = buildInline(view, this._screenWindow);
       this.decorations = r.deco;
       this.outerDeco = r.outerDeco;
       this.atomics = r.atomic;
       this._syncLargeDocViewport(view);
+      this._scheduleFocusSync = () => {
+        if (this._focusRaf) return;
+        if (typeof document === 'undefined' || !document.body?.classList?.contains('focus-mode')) return;
+        this._focusRaf = requestAnimationFrame(() => {
+          this._focusRaf = 0;
+          if (!view.dom.isConnected || !document.body?.classList?.contains('focus-mode')) return;
+          const sc = view.scrollDOM;
+          if (!sc || sc.clientHeight <= 0) return;
+          let win = null;
+          try {
+            const st = sc.scrollTop;
+            const ch = sc.clientHeight;
+            win = {
+              from: view.lineBlockAtHeight(Math.max(0, st)).from,
+              to: view.lineBlockAtHeight(Math.max(0, st + ch)).to,
+              mid: view.lineBlockAtHeight(Math.max(0, st + ch * 0.45)).from,
+            };
+          } catch {
+            return;
+          }
+          this._screenWindow = win;
+          const fr = computeFocusRange(view, view.state, null, win);
+          const key = `${fr.from}:${fr.to}`;
+          if (key !== this._lastFocusKey) {
+            this._lastFocusKey = key;
+            view.dispatch({ effects: refreshFocusOnly.of(null) });
+          }
+        });
+      };
+      this._onFocusScroll = () => {
+        if (typeof document === 'undefined' || !document.body?.classList?.contains('focus-mode')) return;
+        this._scheduleFocusSync();
+      };
+      view.scrollDOM?.addEventListener('scroll', this._onFocusScroll, { passive: true });
+      this._scheduleFocusSync();
+    }
+    destroy() {
+      if (this._focusRaf) cancelAnimationFrame(this._focusRaf);
+      this._view?.scrollDOM?.removeEventListener('scroll', this._onFocusScroll);
     }
     _syncLargeDocViewport(view) {
       const doc = view.state.doc;
@@ -898,17 +1121,36 @@ export const livePreview = ViewPlugin.fromClass(
       });
     }
     update(u) {
+      if (u.view?.docView && !u.view.docView._plumeStableMeasure) {
+        installStableTextMeasure(u.view);
+      }
       const forced = u.transactions.some((tr) =>
         tr.effects.some((e) => e.is(refreshDecorations) || e.is(setSourceMode))
+      );
+      const focusOnly = u.transactions.some((tr) =>
+        tr.effects.some((e) => e.is(refreshFocusOnly))
       );
       // 整篇替换（如外部编辑器 Cursor 修改后自动重载）会触发 Lezer 异步分片解析；
       // 解析完成后 CM 会发一个仅更新 syntaxTree 的空变更事务，这里必须重算装饰，否则样式会停留在半解析状态。
       const treeChanged = syntaxTree(u.startState) !== syntaxTree(u.state);
-      if (u.docChanged || u.selectionSet || u.viewportChanged || u.focusChanged || u.heightChanged || treeChanged || forced) {
-        const r = buildInline(u.view);
+      if (u.docChanged || u.selectionSet || u.viewportChanged || u.focusChanged || u.heightChanged || treeChanged || forced || focusOnly) {
+        const inFocus = typeof document !== 'undefined' && !!document.body?.classList?.contains('focus-mode');
+        if (inFocus) {
+          if (u.docChanged) this._screenWindow = null;
+          const fr = computeFocusRange(u.view, u.state, null, this._screenWindow);
+          this._lastFocusKey = `${fr.from}:${fr.to}`;
+        } else {
+          this._lastFocusKey = '';
+          this._screenWindow = null;
+        }
+        const r = buildInline(u.view, this._screenWindow);
         this.decorations = r.deco;
         this.outerDeco = r.outerDeco;
         this.atomics = r.atomic;
+        // 仅在切换专注模式或文档结构改变时通过普通 rAF 采样一次可视区，绝不在 update() 内调用 view.requestMeasure()
+        if (inFocus && !focusOnly && (forced || u.docChanged)) {
+          this._scheduleFocusSync();
+        }
       }
       if (u.viewportChanged || u.docChanged) {
         this._syncLargeDocViewport(u.view);

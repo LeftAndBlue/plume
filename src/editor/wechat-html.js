@@ -4,6 +4,7 @@
  * - 把 Markdown 渲染为自带 inline style 的 HTML，粘贴进微信公众号编辑器、飞书文档或邮件时保留排版
  */
 import { renderMarkdown } from './markdown-render.js';
+import { applyHeadingNumbersToHtml } from './outline.js';
 
 /** 常用主题的内联兜底色板（在无 DOM 或单元测试环境下也可直接按 themeId 渲染）。 */
 export const WECHAT_THEME_PRESETS = {
@@ -250,9 +251,16 @@ export function styleWeChatHtml(rawHtml, { themeId = 'white', tokens = null } = 
  */
 export async function renderWeChatHtml(
   markdown,
-  { themeId = 'white', tokens = null, imageResolver = null, renderHtml = null } = {}
+  { themeId = 'white', tokens = null, imageResolver = null, renderHtml = null, headingNumbering = false } = {}
 ) {
   const render = renderHtml || renderMarkdown;
-  const rawHtml = render(String(markdown || ''), null, imageResolver);
+  let rawHtml = render(String(markdown || ''), null, imageResolver);
+  if (headingNumbering) {
+    const tk = tokens ? { ...extractThemeTokens(themeId), ...tokens } : extractThemeTokens(themeId);
+    rawHtml = applyHeadingNumbersToHtml(
+      rawHtml,
+      `color:${tk.muted};font-weight:500;margin-right:0.25em;`,
+    );
+  }
   return styleWeChatHtml(rawHtml, { themeId, tokens });
 }

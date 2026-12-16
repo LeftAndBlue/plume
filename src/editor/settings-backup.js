@@ -5,7 +5,7 @@
 import { APPEARANCE_KEY, LOCALE_KEY, SETTINGS_KEYS } from "./storage-keys.js";
 import { setLocale } from "../i18n.js";
 
-export function createSettingsBackup({ flash, browserDownload, openSettings, updateAppearance }) {
+export function createSettingsBackup({ flash, browserDownload, onImported, updateAppearance }) {
   async function exportSettings() {
     const settings = {};
     for (const key of SETTINGS_KEYS) {
@@ -88,7 +88,7 @@ export function createSettingsBackup({ flash, browserDownload, openSettings, upd
       }
     }
     flash("设置已导入，布局类项重启后生效");
-    openSettings(); // 刷新面板里的当前值
+    onImported?.();
   }
 
   return { exportSettings, importSettings };

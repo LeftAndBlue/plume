@@ -95,12 +95,44 @@ export function blockDecorationStats() {
   return { ...blockDebug };
 }
 
+/**
+ * 判断表格是否应展开为 Markdown 源码：
+ * - 单点光标（r.empty）落入表格行：展开（支持右键「编辑表格源码」及方向键进入）。
+ * - 非空拖选且严格位于表格源码内部（非整表原子选中）：保留源码态（支持源码态下拖选改字）。
+ * - 跨段拖选经过表格或 Ctrl+A 全选：保持 TableWidget 渲染，防止拖选误触把表格炸成源码。
+ */
+export function shouldExpandTableSource(state, table) {
+  const doc = state.doc;
+  for (const r of state.selection.ranges) {
+    const a = doc.lineAt(r.from).number;
+    const b = doc.lineAt(Math.min(r.to, doc.length)).number;
+    if (b < table.startLine || a > table.endLine) continue;
+    if (r.empty) return true;
+    if (r.from >= table.from && r.to <= table.to && !(r.from === table.from && r.to === table.to)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function blockActivityKey(state) {
   const sensitive = blockActivityCache.get(state.doc);
   if (!sensitive) return '*';
-  const active = [];
-  for (const line of activeLineSet(state)) if (sensitive.has(line)) active.push(line);
-  return active.sort((a, b) => a - b).join(',');
+  const doc = state.doc;
+  const parts = [];
+  for (const r of state.selection.ranges) {
+    const a = doc.lineAt(r.from).number;
+    const b = doc.lineAt(Math.min(r.to, doc.length)).number;
+    let hit = false;
+    for (let n = a; n <= b; n++) {
+      if (sensitive.has(n)) {
+        hit = true;
+        break;
+      }
+    }
+    if (hit) parts.push(r.empty ? `${a}` : `${a}-${b}:${r.from}:${r.to}`);
+  }
+  return parts.join(',');
 }
 
 function computeBlockDecos(state) {
@@ -329,14 +361,7 @@ function computeBlockDecos(state) {
     const table = tableByLine.get(i);
     if (table) {
       for (let n = table.startLine; n <= table.endLine; n++) sensitive.add(n);
-      let anyActive = false;
-      for (let k = table.startLine; k <= table.endLine; k++) {
-        if (active.has(k)) {
-          anyActive = true;
-          break;
-        }
-      }
-      if (!anyActive) {
+      if (!shouldExpandTableSource(state, table)) {
         out.push(
           Decoration.replace({
             block: true,

@@ -76,7 +76,7 @@ export const useShellStore = defineStore('shell', {
     outlineCollapsed: {},
   }),
   actions: {
-    syncDoc({ path, dir }) {
+    syncDoc({ path, dir, fileName }) {
       this.path = path;
       // 若当前工作区根目录已包含新文档，则保持根工作区不被子目录覆盖
       if (dir) {
@@ -89,7 +89,7 @@ export const useShellStore = defineStore('shell', {
       } else if (!path && !this.dir) {
         this.dir = null;
       }
-      this.fileName = path ? path.split(/[\\/]/).pop() : '未命名.md';
+      this.fileName = path ? path.split(/[\\/]/).pop() : (fileName || '未命名.md');
     },
     setDir(dir) {
       this.dir = dir || null;

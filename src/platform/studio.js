@@ -102,6 +102,9 @@ function createStudio() {
     collectImages: (sources, docPath, folder) => invoke('image_collect', { sources, docPath, folder }),
     moveImages: (sources, docPath, folder) => invoke('image_move', { sources, docPath, folder }),
     trashImage: (source, docPath) => invoke('image_trash', { source, docPath }),
+    scanUnusedImages: (rootDir, currentDocPath, currentDocContent, imageFolder) =>
+      invoke('image_scan_unused', { rootDir, currentDocPath, currentDocContent, imageFolder }),
+    trashUnusedImages: (rootDir, paths) => invoke('image_trash_batch', { rootDir, paths }),
     uploadImage: (absPath, server) => invoke('image_upload', { absPath, server }),
     pingImageUploader: (server) => invoke('image_upload_ping', { server }),
     uploadImageEasyimage: (absPath, base, token) => invoke('image_upload_easyimage', { absPath, base, token }),
@@ -129,6 +132,9 @@ function createStudio() {
     unsaved: () => (window.__plumeUnsaved ? window.__plumeUnsaved() : Promise.resolve('cancel')),
     showInfo: (payload) => invoke('dialog_info', { payload }),
     openThemeFolder: () => invoke('theme_open_folder'),
+    appendLog: (payload) => invoke('log_append', { payload }).catch(() => null),
+    logDirPath: () => invoke('log_dir_path'),
+    openLogFolder: () => invoke('log_open_folder'),
 
     // 拼写检查直接使用 WebView2 的系统引擎，没有 Electron 那种词典下载链路。
     setSpellcheck: () => Promise.resolve({ enabled: true }),

@@ -20,6 +20,15 @@
   color: var(--heading);
 }
 
+/* 标题自动编号（由 live-preview 基于整篇大纲写入 data-hnum，避免 CM6 虚拟滚动重置计数器） */
+:root[data-heading-num="1"] .cm-editor .cm-line.cm-heading[data-hnum]::before {
+  content: attr(data-hnum) " ";
+  color: var(--text-muted);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  margin-right: 0.25em;
+}
+
 /* # 号不占正文流，浮在左侧留白里，点进去标题也不会横跳 */
 .cm-heading-badge {
   position: absolute;
@@ -289,6 +298,7 @@
 }
 
 .cm-editor .cm-line.cm-callout {
+  margin: 0 var(--gutter-x);
   --quote-bar: var(--callout);
 }
 .cm-editor .cm-line.cm-callout-note { --callout: #3b6cf0; background-color: rgba(59, 108, 240, 0.08); }
@@ -412,17 +422,17 @@
   text-align: center;
   cursor: pointer;
   box-shadow: 0 1px 2px rgba(20, 24, 32, 0.06);
-  opacity: 0.58;
-  pointer-events: auto;
+  opacity: 0;
+  pointer-events: none;
   transition: opacity 0.15s ease, color 0.15s ease, background-color 0.15s ease;
 }
 
-.cm-lang-badge.is-on,
-.cm-lang-badge:hover {
+.cm-lang-badge.is-on {
   opacity: 1;
+  pointer-events: auto;
 }
 
-.cm-lang-badge:hover {
+.cm-lang-badge.is-on:hover {
   color: var(--text-muted);
   border-color: var(--border-strong);
   background: var(--panel-bg);
@@ -967,13 +977,43 @@
 .cm-fn-def {
   display: flex;
   gap: 8px;
-  align-items: baseline;
+  align-items: center;
   color: var(--text-muted);
   font-size: 13px;
 }
 
 .cm-fn-def sup {
   color: var(--accent);
+}
+
+.cm-fn-def-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cm-fn-back {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.cm-fn-back:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+body.read-mode .cm-link {
+  cursor: pointer;
 }
 
 .cm-image.is-block.is-left {
@@ -1064,10 +1104,10 @@
 
 .cm-table-wrap {
   position: relative;
-  margin: 0 var(--gutter-x);
-  padding: calc(var(--block-gap) * 0.65) 0;
+  margin: 0;
+  padding: calc(var(--block-gap) * 0.65) var(--gutter-x);
   overflow: visible;
-  cursor: pointer;
+  cursor: default;
 }
 
 .cm-table-scroll {
@@ -1106,8 +1146,8 @@
   position: absolute;
   z-index: 5;
   top: calc(var(--block-gap) - 32px);
-  left: 0;
-  right: 0;
+  left: var(--gutter-x);
+  right: var(--gutter-x);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1179,6 +1219,7 @@
   width: 100%;
   font-size: 0.94em;
   line-height: 1.65;
+  cursor: pointer;
 }
 
 .cm-table-wrap th,
@@ -1241,7 +1282,7 @@
   left: 0;
   top: 0;
   bottom: 0;
-  width: 12px;
+  width: 14px;
   cursor: pointer;
 }
 .cm-table-rowsel:hover {

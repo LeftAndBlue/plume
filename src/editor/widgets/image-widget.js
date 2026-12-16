@@ -1,6 +1,6 @@
 import { WidgetType } from '@codemirror/view';
 import { StateEffect, StateField } from '@codemirror/state';
-import { updateImageWidthAttr } from '../extrasText.js';
+import { updateImageAttrs, updateImageWidthAttr } from '../extrasText.js';
 import { currentDocBase, docBaseField, resolveSrc } from './widget-utils.js';
 
 /* ---------------- 图片 ---------------- */
@@ -104,6 +104,16 @@ export function openImageLightbox(src, caption = '') {
   activeLightbox = close;
 }
 
+const imageHeightCache = new Map();
+function rememberImageHeight(key, h) {
+  if (!key || !(h > 0)) return;
+  imageHeightCache.delete(key);
+  imageHeightCache.set(key, Math.round(h));
+  if (imageHeightCache.size > 200) {
+    imageHeightCache.delete(imageHeightCache.keys().next().value);
+  }
+}
+
 export class ImageWidget extends WidgetType {
   constructor(src, alt, title, from, to, inline, base, editing = false, width = '', align = '', attrs = '') {
     super();
@@ -119,6 +129,15 @@ export class ImageWidget extends WidgetType {
     this.width = width || '';
     this.align = align || '';
     this.attrs = attrs || '';
+  }
+  get estimatedHeight() {
+    if (this.inline) return -1;
+    const key = `${this.base || ''}\0${this.src}\0${this.width}`;
+    const cached = imageHeightCache.get(key);
+    if (cached > 0) return cached;
+    const px = /^(\d+(?:\.\d+)?)(?:px)?$/.exec(String(this.width || '').trim());
+    if (px) return Math.max(48, Math.min(480, Math.round(Number(px[1]) * 0.75 + 24)));
+    return 220;
   }
   sameContent(other) {
     return (
@@ -178,11 +197,156 @@ export class ImageWidget extends WidgetType {
     sizeTip.className = 'cm-image-size-tip';
     sizeTip.hidden = true;
 
+    img.addEventListener('load', () => {
+      if (this.inline || !wrap.isConnected) return;
+      const h = Math.round(wrap.getBoundingClientRect().height);
+      if (h > 0) {
+        rememberImageHeight(`${this.base || ''}\0${this.src}\0${this.width}`, h + 16);
+        view.requestMeasure?.();
+      }
+    });
+
+    let toolbar = null;
+    const curImageRange = () => ({
+      from: Number(wrap.dataset.from ?? this.from),
+      to: Number(wrap.dataset.to ?? this.to),
+    });
+    const patchImageSyntax = (patch) => {
+      if (view.state.readOnly) return;
+      const doc = view.state.doc;
+      const r = curImageRange();
+      if (r.from < 0 || r.to > doc.length || r.to <= r.from) return;
+      const raw = doc.sliceString(r.from, r.to);
+      const updated = updateImageAttrs(raw, patch);
+      if (updated && updated !== raw) {
+        view.dispatch({
+          changes: { from: r.from, to: r.to, insert: updated },
+          userEvent: 'input',
+        });
+      }
+    };
+    const deleteImageSyntax = () => {
+      if (view.state.readOnly) return;
+      const doc = view.state.doc;
+      const r = curImageRange();
+      if (r.from < 0 || r.from > doc.length) return;
+      const slice = doc.sliceString(r.from, Math.min(r.to, doc.length));
+      if (!slice.includes('![')) return;
+      let from = r.from;
+      let to = r.to;
+      const line = doc.lineAt(from);
+      if (line.text.trim() === slice.trim()) {
+        if (line.number < doc.lines) {
+          from = line.from;
+          to = line.to + 1;
+        } else if (line.number > 1) {
+          from = doc.line(line.number - 1).to;
+          to = line.to;
+        } else {
+          from = line.from;
+          to = line.to;
+        }
+      }
+      view.dispatch({
+        changes: { from, to, insert: '' },
+        selection: { anchor: from },
+        effects: setEditingImage.of(null),
+      });
+    };
+
+    if (!this.inline && !showUrl) {
+      toolbar = document.createElement('div');
+      toolbar.className = 'cm-image-toolbar';
+      toolbar.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+
+      const mkBtn = (content, title, onClick, { active = false, isHtml = false, cls = '' } = {}) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `cm-image-tool-btn${active ? ' is-on' : ''}${cls ? ' ' + cls : ''}`;
+        b.title = title;
+        b.setAttribute('aria-label', title);
+        if (isHtml) b.innerHTML = content;
+        else b.textContent = content;
+        b.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onClick();
+        });
+        return b;
+      };
+      const mkSep = () => {
+        const sp = document.createElement('span');
+        sp.className = 'cm-image-tool-sep';
+        return sp;
+      };
+
+      const curAlign = this.align || 'center';
+      const curWidth = String(this.width || '').trim();
+
+      toolbar.append(
+        mkBtn(
+          '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="14" y2="12"/><line x1="3" y1="18" x2="18" y2="18"/></svg>',
+          '左对齐',
+          () => patchImageSyntax({ align: 'left' }),
+          { active: curAlign === 'left', isHtml: true },
+        ),
+        mkBtn(
+          '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="6" y1="12" x2="18" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>',
+          '居中对齐',
+          () => patchImageSyntax({ align: 'center' }),
+          { active: curAlign === 'center', isHtml: true },
+        ),
+        mkBtn(
+          '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="10" y1="12" x2="21" y2="12"/><line x1="6" y1="18" x2="21" y2="18"/></svg>',
+          '右对齐',
+          () => patchImageSyntax({ align: 'right' }),
+          { active: curAlign === 'right', isHtml: true },
+        ),
+        mkSep(),
+        mkBtn('50%', '缩放到 50% 宽度', () => patchImageSyntax({ width: '50%' }), { active: curWidth === '50%' }),
+        mkBtn('75%', '缩放到 75% 宽度', () => patchImageSyntax({ width: '75%' }), { active: curWidth === '75%' }),
+        mkBtn('100%', '恢复原始适应宽度', () => patchImageSyntax({ width: '' }), { active: !curWidth || curWidth === '100%' }),
+        mkSep(),
+        mkBtn(
+          '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>',
+          '灯箱查看大图',
+          () => openImageLightbox(url, this.alt || this.title || ''),
+          { isHtml: true },
+        ),
+        mkBtn(
+          '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+          '编辑图片语法',
+          () => {
+            if (view.state.readOnly) return;
+            const r = curImageRange();
+            const anchor = Math.min(r.from + 2, Math.max(r.from, Math.min(r.to - 1, view.state.doc.length)));
+            view.dispatch({
+              selection: { anchor },
+              effects: setEditingImage.of({ from: r.from, to: r.to }),
+              scrollIntoView: false,
+            });
+            view.focus();
+          },
+          { isHtml: true },
+        ),
+        mkBtn(
+          '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>',
+          '删除图片引用',
+          deleteImageSyntax,
+          { isHtml: true, cls: 'is-danger' },
+        ),
+      );
+    }
+
     img.addEventListener('error', () => {
       wrap.classList.add('is-broken');
       img.remove();
       handle.remove();
       sizeTip.remove();
+      toolbar?.remove();
       const ph = document.createElement('span');
       ph.className = 'cm-image-broken';
       ph.textContent = '无法加载图片：' + formatImageMd(this.alt, this.src, this.title, this.attrs);
@@ -243,6 +407,7 @@ export class ImageWidget extends WidgetType {
       openImageLightbox(url, this.alt || this.title || '');
     });
 
+    if (toolbar) wrap.appendChild(toolbar);
     wrap.appendChild(img);
     wrap.appendChild(handle);
     wrap.appendChild(sizeTip);
@@ -357,7 +522,7 @@ export class ImageWidget extends WidgetType {
     }
 
     wrap.addEventListener('mousedown', (e) => {
-      if (e.target.closest && e.target.closest('.cm-image-url, .cm-image-resize')) return;
+      if (e.target.closest && e.target.closest('.cm-image-toolbar, .cm-image-url, .cm-image-resize')) return;
       if (e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();

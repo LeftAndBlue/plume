@@ -188,8 +188,76 @@
   caret-color: var(--caret);
 }
 
-body.focus-mode .cm-editor .cm-content {
-  max-width: 640px;
+/* 专注模式：保持左右两侧纸面不变，纵向上下两端由中间向边缘平滑过渡至完全毛玻璃模糊 */
+body.focus-mode #main::before,
+body.focus-mode #main::after,
+body.focus-mode #split-pane::before,
+body.focus-mode #split-pane::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 10px;
+  height: clamp(150px, 26vh, 230px);
+  z-index: 5;
+  pointer-events: none;
+  backdrop-filter: blur(12px) saturate(1.05);
+  -webkit-backdrop-filter: blur(12px) saturate(1.05);
+}
+
+body.focus-mode #main::before,
+body.focus-mode #split-pane::before {
+  top: 0;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--bg) 88%, transparent) 0%,
+    color-mix(in srgb, var(--bg) 52%, transparent) 38%,
+    color-mix(in srgb, var(--bg) 16%, transparent) 72%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    rgba(0, 0, 0, 0.96) 24%,
+    rgba(0, 0, 0, 0.68) 54%,
+    rgba(0, 0, 0, 0.22) 80%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    rgba(0, 0, 0, 0.96) 24%,
+    rgba(0, 0, 0, 0.68) 54%,
+    rgba(0, 0, 0, 0.22) 80%,
+    transparent 100%
+  );
+}
+
+body.focus-mode #main::after,
+body.focus-mode #split-pane::after {
+  bottom: 0;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--bg) 88%, transparent) 0%,
+    color-mix(in srgb, var(--bg) 52%, transparent) 38%,
+    color-mix(in srgb, var(--bg) 16%, transparent) 72%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to top,
+    #000 0%,
+    rgba(0, 0, 0, 0.96) 24%,
+    rgba(0, 0, 0, 0.68) 54%,
+    rgba(0, 0, 0, 0.22) 80%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to top,
+    #000 0%,
+    rgba(0, 0, 0, 0.96) 24%,
+    rgba(0, 0, 0, 0.68) 54%,
+    rgba(0, 0, 0, 0.22) 80%,
+    transparent 100%
+  );
 }
 
 /**

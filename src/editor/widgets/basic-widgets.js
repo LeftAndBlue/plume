@@ -84,6 +84,9 @@ export class HrWidget extends WidgetType {
     super();
     this.pos = pos;
   }
+  get estimatedHeight() {
+    return 24;
+  }
   eq(other) {
     return other.pos === this.pos;
   }
@@ -109,6 +112,9 @@ export class TocWidget extends WidgetType {
     super();
     this.headings = headings;
     this.from = from;
+  }
+  get estimatedHeight() {
+    return 68 + Math.max(1, this.headings.length) * 28;
   }
   eq(other) {
     // 标题变了目录就得重画，但标题正文在 headings 里，比引用更省事
@@ -206,6 +212,9 @@ export class MathWidget extends WidgetType {
     // katex 懒加载就绪前后渲染结果不同，eq 要能区分，就绪后才会重建 DOM。
     this.texReady = isTexReady();
   }
+  get estimatedHeight() {
+    return this.display ? 64 : -1;
+  }
   eq(other) {
     return other.tex === this.tex && other.display === this.display && other.companion === this.companion && other.texReady === this.texReady;
   }
@@ -237,6 +246,19 @@ export class MathWidget extends WidgetType {
 
 /* ---------------- 内联 HTML <details> 折叠块 ---------------- */
 
+/** 记住折叠块的用户展开态与实测高度，避免滚出视口回收后复位并导致滚轮经过时页面跳动。 */
+const detailsStateCache = new Map();
+function rememberDetailsState(key, patch) {
+  if (!key) return;
+  const prev = detailsStateCache.get(key) || {};
+  const next = { ...prev, ...patch };
+  detailsStateCache.delete(key);
+  detailsStateCache.set(key, next);
+  if (detailsStateCache.size > 200) {
+    detailsStateCache.delete(detailsStateCache.keys().next().value);
+  }
+}
+
 export class DetailsWidget extends WidgetType {
   constructor(summary, body, open, from, to) {
     super();
@@ -245,6 +267,17 @@ export class DetailsWidget extends WidgetType {
     this.open = !!open;
     this.from = from;
     this.to = to;
+  }
+  cacheKey() {
+    return `${this.summary}\0${this.body}`;
+  }
+  get estimatedHeight() {
+    const cached = detailsStateCache.get(this.cacheKey());
+    if (cached && cached.height > 0) return cached.height;
+    const isOpen = cached && typeof cached.open === 'boolean' ? cached.open : this.open;
+    if (!isOpen) return 54;
+    const paras = String(this.body || '').split(/\n\s*\n/).filter(Boolean).length;
+    return 68 + Math.max(1, paras) * 30;
   }
   sameContent(other) {
     return (
@@ -268,11 +301,19 @@ export class DetailsWidget extends WidgetType {
     details.className = 'cm-html-details';
     details.dataset.from = String(this.from);
     details.dataset.to = String(this.to);
-    if (this.open) details.open = true;
+    const key = this.cacheKey();
+    const cached = detailsStateCache.get(key);
+    const initialOpen = cached && typeof cached.open === 'boolean' ? cached.open : this.open;
+    if (initialOpen) details.open = true;
 
     const sum = document.createElement('summary');
     sum.className = 'cm-html-summary';
     sum.textContent = this.summary || '详细信息';
+    // 阻止点击 <summary> 时浏览器把文本选区落入 widget 内，否则 CM6 会将光标移进区间并把折叠块炸回源码
+    sum.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
 
     const editBtn = document.createElement('button');
     editBtn.type = 'button';
@@ -281,16 +322,33 @@ export class DetailsWidget extends WidgetType {
     editBtn.title = '编辑 HTML 源码';
     const jumpSource = () => {
       if (view.state.readOnly) return;
+      const doc = view.state.doc;
       let anchor = Number(details.dataset.from ?? this.from);
       try {
-        anchor = view.posAtDOM(details);
+        const domPos = view.posAtDOM(details);
+        // 仅当 posAtDOM 确实命中 <details> 起点时采用，避免视口未同步时错回文首（0 / [toc]）。
+        if (
+          typeof domPos === 'number' &&
+          domPos >= 0 &&
+          domPos <= doc.length &&
+          /^<details\b/i.test(doc.sliceString(domPos, Math.min(doc.length, domPos + 12)))
+        ) {
+          anchor = domPos;
+        }
       } catch {
         /* fallback */
       }
-      anchor = Math.max(0, Math.min(anchor, view.state.doc.length));
-      view.dispatch({ selection: { anchor }, scrollIntoView: true });
-      view.focus();
+      anchor = Math.max(0, Math.min(anchor, doc.length));
+      view.contentDOM.focus({ preventScroll: true });
+      view.dispatch({
+        selection: { anchor },
+        effects: EditorView.scrollIntoView(anchor, { y: 'nearest', yMargin: 48 }),
+      });
     };
+    editBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
     editBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -315,6 +373,29 @@ export class DetailsWidget extends WidgetType {
     }
 
     details.append(sum, bodyEl);
+    let lastOpen = initialOpen;
+    const recordHeight = () => {
+      if (!details.isConnected) return;
+      const h = Math.round(details.getBoundingClientRect().height);
+      if (h > 0) rememberDetailsState(key, { open: details.open, height: h + 20 });
+    };
+    details.addEventListener('toggle', () => {
+      // 仅响应用户真实的展开/折叠状态变化，忽略 toDOM 恢复 initialOpen 时浏览器派发的初次 toggle
+      if (details.open === lastOpen) return;
+      lastOpen = details.open;
+      rememberDetailsState(key, { open: details.open });
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          recordHeight();
+          view.requestMeasure?.();
+        });
+      } else {
+        view.requestMeasure?.();
+      }
+    });
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(recordHeight);
+    }
     details.addEventListener('dblclick', (e) => {
       if (e.target.closest && e.target.closest('summary')) return;
       jumpSource();

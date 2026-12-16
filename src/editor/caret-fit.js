@@ -1,5 +1,5 @@
 import { StateEffect, StateField } from '@codemirror/state';
-import { ViewPlugin } from '@codemirror/view';
+import { EditorView, ViewPlugin } from '@codemirror/view';
 import { markerSpace } from './editor-geometry.js';
 
 /**
@@ -106,14 +106,20 @@ class CaretFit {
   constructor(view) {
     this.view = view;
     this.req = {
+      key: this,
       read: () => this.read(),
       write: (data) => this.write(data),
     };
-    view.requestMeasure(this.req);
+    if (!view.state.readOnly && view.state.facet(EditorView.editable)) {
+      view.requestMeasure(this.req);
+    }
   }
 
   update(update) {
+    if (update.state.readOnly || !update.state.facet(EditorView.editable)) return;
     const dropChanged = update.startState.field(dropCursorPos, false) !== update.state.field(dropCursorPos, false);
+    const hasEmptyCaret = update.state.selection.ranges.some((r) => r.empty);
+    if (!hasEmptyCaret && !dropChanged) return;
     if (
       update.selectionSet ||
       update.docChanged ||
@@ -123,12 +129,13 @@ class CaretFit {
       dropChanged
     ) {
       // update 时 DOM 已提交，下一轮 measure 会排在 CM 光标层之后，
-      // 不需要再用额外 rAF 制造第二次布局读取。
+      // 传入固定 key 防止在同一次 measure 循环里重复排队。
       update.view.requestMeasure(this.req);
     }
   }
 
   read() {
+    if (this.view.state.readOnly || !this.view.state.facet(EditorView.editable)) return [];
     const base = markerSpace(this.view);
     const cursors = [];
     let secondaryIndex = 0;

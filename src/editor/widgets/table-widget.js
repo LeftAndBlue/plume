@@ -44,6 +44,9 @@ export class TableWidget extends WidgetType {
     // 单元格里的公式依赖 katex；懒加载就绪前后渲染结果不同，eq 要能区分。
     this.texReady = isTexReady();
   }
+  get estimatedHeight() {
+    return 32 + Math.max(1, this.rows.length) * 42;
+  }
   sameContent(other) {
     if (
       !other ||
@@ -427,9 +430,16 @@ export class TableWidget extends WidgetType {
       if (e.button !== 0) return;
       if (e.target instanceof Element && e.target.closest('.cm-table-toolbar')) return;
       e.preventDefault();
+      e.stopPropagation();
       if (view.state.readOnly) return;
       const hit = e.target instanceof Element ? e.target.closest('td, th') : null;
-      if (!hit || !hit._cell) return; // 点在边框或留白上不退回源码
+      if (!hit || !hit._cell) {
+        // 点在表格左右留白或边框上：提交已打开的格内编辑器并清除表格选区，绝不透传给 CM6 退回源码
+        commitCellEditor().catch(() => {});
+        clearTableSelection(currentLineNo());
+        paint();
+        return;
+      }
       cursor = { row: hit._cell.row, col: hit._cell.col };
       refreshAlign();
 

@@ -147,9 +147,9 @@ body.motion-ready #main {
     border-color 0.2s ease;
 }
 
-.cm-editor .cm-content {
-  transition: padding-top 0.4s ease-out;
-}
+/* 注意：禁止给 .cm-editor .cm-content 的 padding-top/bottom 加 CSS transition。
+   CodeMirror 6 用 contentDOM.style.paddingTop 做视口虚拟化顶部占位，过渡动画会导致
+   measure() 在 400ms 内读到错误中间值，进而引发跳段后滚轮乱跳与高度骤缩。 */
 
 /* 汉堡菜单从左侧滑入，右侧内容轻轻淡入 */
 #menu-panel {
@@ -186,7 +186,7 @@ body.motion-ready #menu-panel .menu-side {
 }
 
 .menu-mark:not(:empty) {
-  animation: menu-check-in 2s ease-in;
+  animation: menu-check-in 0.14s ease-out;
 }
 
 .lang-pop {
@@ -895,6 +895,7 @@ body.read-mode .cm-table-toolbar,
 body.read-mode .cm-table-resize,
 body.read-mode .cm-table-rowsel,
 body.read-mode .cm-image-resize,
+body.read-mode .cm-image-toolbar,
 body.read-mode .cm-heading-badge {
   display: none !important;
 }

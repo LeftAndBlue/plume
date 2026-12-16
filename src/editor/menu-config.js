@@ -1,9 +1,79 @@
 /**
- * 菜单栏声明、主题菜单页与命令面板条目构造（从 runtime.js 抽离）。
+ * 菜单栏声明、主题与图片自定义页、以及命令面板条目构造（从 runtime.js 抽离）。
+ * 原「设置」弹窗的全部内容已按职责拆分至「文件 / 视图 / 图片 / 主题」四个功能菜单中。
  */
 import { ACCEL } from './shortcuts.js';
-import { THEMES, getAppearance } from './theme.js';
-import { t } from '../i18n.js';
+import { IMAGE_FOLDER_KEY } from './storage-keys.js';
+import {
+  THEMES,
+  applyAppearanceCommand,
+  applyTheme,
+  getAppearance,
+  resetAppearance,
+  updateAppearance,
+} from './theme.js';
+import { LOCALES, i18n, t } from '../i18n.js';
+
+const DEFAULT_PICGO_URL = 'http://127.0.0.1:36677';
+
+const APPEARANCE_PRESETS = [
+  {
+    id: 'note',
+    labelKey: 'preset.note',
+    subKey: 'preset.noteSub',
+    patch: {
+      fontStyle: 'sans',
+      fontSize: 16,
+      density: 'comfortable',
+      lineHeight: 1.75,
+      paraEm: 0.85,
+      blockPx: 18,
+      pageWidth: 'standard',
+      contentPx: 760,
+      firstLineIndent: false,
+    },
+  },
+  {
+    id: 'book',
+    labelKey: 'preset.book',
+    subKey: 'preset.bookSub',
+    patch: {
+      fontStyle: 'serif',
+      fontSize: 17,
+      density: 'loose',
+      lineHeight: 1.9,
+      paraEm: 1.0,
+      blockPx: 22,
+      pageWidth: 'narrow',
+      contentPx: 680,
+      firstLineIndent: true,
+    },
+  },
+  {
+    id: 'tech',
+    labelKey: 'preset.tech',
+    subKey: 'preset.techSub',
+    patch: {
+      fontStyle: 'sans',
+      fontSize: 15,
+      density: 'compact',
+      lineHeight: 1.65,
+      paraEm: 0.7,
+      blockPx: 14,
+      pageWidth: 'wide',
+      contentPx: 880,
+      firstLineIndent: false,
+    },
+  },
+];
+
+const MENU_ICONS = {
+  file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
+  view: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>',
+  image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>',
+  theme: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>',
+  help: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
+};
 
 export function buildPaletteCommands() {
   const base = [
@@ -32,10 +102,14 @@ export function buildPaletteCommands() {
     { category: t('palette.cat.outline'), label: t('palette.unfoldAllHeadings'), cmd: 'unfold-all-headings', keywords: 'unfold all 全部展开' },
     { category: t('palette.cat.file'), label: t('menu.openFolder'), cmd: 'open-folder', keywords: 'folder workspace 打开文件夹 目录' },
     { category: t('palette.cat.file'), label: t('palette.draftRecovery'), cmd: 'draft-recovery', keywords: 'draft recovery 草稿 恢复' },
+    { category: t('palette.cat.file'), label: t('palette.cleanUnusedImages'), cmd: 'clean-unused-images', keywords: 'unused orphan image clean 清理 未引用 图片 冗余' },
     { category: t('palette.cat.file'), label: t('palette.searchFiles'), cmd: 'search-files', accel: ACCEL['search-files'], keywords: 'search replace 搜索' },
-    { category: t('palette.cat.settings'), label: t('palette.settings'), cmd: 'settings', keywords: 'settings preferences 设置' },
-    { category: t('palette.cat.settings'), label: t('palette.themeStore'), cmd: 'theme-store', keywords: 'theme store 主题' },
+    { category: t('palette.cat.file'), label: t('settings.export'), cmd: 'export-settings', keywords: 'export backup settings 导出 偏好 设置 备份' },
+    { category: t('palette.cat.file'), label: t('settings.import'), cmd: 'import-settings', keywords: 'import backup settings 导入 偏好 设置 备份' },
+    { category: t('palette.cat.theme'), label: t('palette.themeStore'), cmd: 'theme-store', keywords: 'theme store 主题' },
+    { category: t('palette.cat.theme'), label: t('palette.headingNumbering'), cmd: 'appearance:heading-num', keywords: 'heading number 标题 编号 自动编号' },
     { category: t('palette.cat.help'), label: t('palette.shortcuts'), cmd: 'shortcuts', accel: ACCEL.shortcuts, keywords: 'shortcuts keymap 快捷键' },
+    { category: t('palette.cat.help'), label: t('palette.openLogs'), cmd: 'open-logs', keywords: 'logs log error 日志 报错' },
   ];
   const themeCmds = THEMES.map((th) => ({
     category: t('palette.cat.theme'),
@@ -46,44 +120,185 @@ export function buildPaletteCommands() {
   return [...base, ...themeCmds];
 }
 
-export function renderThemeMenuPage(host, { run, close }) {
-  const prefs = getAppearance();
-  const form = document.createElement('div');
-  form.className = 'menu-form';
-
-  const selectRow = (label, options, current, onPick) => {
-    const row = document.createElement('label');
-    row.className = 'menu-form-row';
-    const text = document.createElement('span');
-    text.textContent = label;
-    const select = document.createElement('select');
-    for (const [value, name] of options) {
-      const opt = document.createElement('option');
-      opt.value = value;
-      opt.textContent = name;
-      if (String(value) === String(current)) opt.selected = true;
-      select.appendChild(opt);
+function makeCard(title, subtitle) {
+  const card = document.createElement('section');
+  card.className = 'menu-card';
+  if (title) {
+    const head = document.createElement('div');
+    head.className = 'menu-card-head';
+    const h = document.createElement('h3');
+    h.className = 'menu-card-title';
+    h.textContent = title;
+    head.appendChild(h);
+    if (subtitle) {
+      const sub = document.createElement('span');
+      sub.className = 'menu-card-sub';
+      sub.textContent = subtitle;
+      head.appendChild(sub);
     }
-    select.addEventListener('change', () => onPick(select.value));
-    row.append(text, select);
-    form.appendChild(row);
-  };
+    card.appendChild(head);
+  }
+  return card;
+}
 
-  const checkRow = (label, checked, onToggle) => {
-    const row = document.createElement('label');
-    row.className = 'menu-form-row';
-    const text = document.createElement('span');
-    text.textContent = label;
-    const input = document.createElement('input');
-    input.type = 'checkbox';
-    input.checked = !!checked;
-    input.addEventListener('change', onToggle);
-    row.append(text, input);
-    form.appendChild(row);
-  };
+function makeSelectRow(label, options, current, onPick) {
+  const row = document.createElement('label');
+  row.className = 'menu-form-row';
+  const text = document.createElement('span');
+  text.className = 'menu-form-label';
+  text.textContent = label;
+  const select = document.createElement('select');
+  select.className = 'menu-select';
+  for (const [value, name] of options) {
+    const opt = document.createElement('option');
+    opt.value = value;
+    opt.textContent = name;
+    if (String(value) === String(current)) opt.selected = true;
+    select.appendChild(opt);
+  }
+  select.addEventListener('change', () => onPick(select.value));
+  row.append(text, select);
+  return { row, select };
+}
 
-  selectRow(t('settings.theme'), THEMES.map((th) => [th.id, th.label]), prefs.theme, (v) => run(`theme:${v}`));
-  selectRow(
+function makeRangeRow(label, { value, min, max, step, suffix = '', format }, onInput) {
+  const row = document.createElement('label');
+  row.className = 'menu-form-row is-range';
+  const top = document.createElement('div');
+  top.className = 'menu-range-head';
+  const text = document.createElement('span');
+  text.className = 'menu-form-label';
+  text.textContent = label;
+  const readout = document.createElement('b');
+  readout.className = 'menu-range-val';
+  const fmt = (v) => (format ? format(v) : `${v}${suffix}`);
+  readout.textContent = fmt(value);
+  top.append(text, readout);
+
+  const input = document.createElement('input');
+  input.className = 'menu-range';
+  input.type = 'range';
+  input.min = String(min);
+  input.max = String(max);
+  input.step = String(step);
+  input.value = String(value);
+  input.addEventListener('input', () => {
+    const num = Number(input.value);
+    readout.textContent = fmt(num);
+    onInput(num);
+  });
+  row.append(top, input);
+  return { row, input, readout };
+}
+
+function makeToggleRow(label, checked, onChange) {
+  const row = document.createElement('label');
+  row.className = 'menu-form-row';
+  const text = document.createElement('span');
+  text.className = 'menu-form-label';
+  text.textContent = label;
+  const wrap = document.createElement('span');
+  wrap.className = 'menu-switch';
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.checked = !!checked;
+  input.addEventListener('change', () => onChange(input.checked));
+  const track = document.createElement('span');
+  track.className = 'menu-switch-track';
+  wrap.append(input, track);
+  row.append(text, wrap);
+  return { row, input };
+}
+
+function makeTextRow(label, { value, placeholder = '', type = 'text' }, onInput) {
+  const row = document.createElement('label');
+  row.className = 'menu-form-row';
+  const text = document.createElement('span');
+  text.className = 'menu-form-label';
+  text.textContent = label;
+  const input = document.createElement('input');
+  input.className = 'menu-input';
+  input.type = type;
+  input.value = value ?? '';
+  input.placeholder = placeholder;
+  input.addEventListener('input', () => onInput(input.value));
+  row.append(text, input);
+  return { row, input };
+}
+
+/**
+ * 「主题」菜单页：整合完整的外观主题色卡、排版预设、字体与间距精细调节。
+ */
+export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
+  const prefs = getAppearance();
+  const page = document.createElement('div');
+  page.className = 'menu-page-stack';
+
+  // 1. 排版预设卡片
+  const presetCard = makeCard(t('menuGroup.presets'));
+  const presetGrid = document.createElement('div');
+  presetGrid.className = 'menu-preset-grid';
+  for (const preset of APPEARANCE_PRESETS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'menu-preset-card';
+    const isMatch =
+      prefs.fontStyle === preset.patch.fontStyle &&
+      Number(prefs.fontSize) === preset.patch.fontSize &&
+      prefs.density === preset.patch.density &&
+      Boolean(prefs.firstLineIndent) === preset.patch.firstLineIndent;
+    if (isMatch) btn.classList.add('is-on');
+    const title = document.createElement('b');
+    title.textContent = t(preset.labelKey);
+    const sub = document.createElement('span');
+    sub.textContent = t(preset.subKey);
+    btn.append(title, sub);
+    btn.addEventListener('click', () => {
+      updateAppearance(preset.patch);
+      flash?.(`已应用排版预设：${t(preset.labelKey)}`);
+      refresh?.();
+    });
+    presetGrid.appendChild(btn);
+  }
+  presetCard.appendChild(presetGrid);
+  page.appendChild(presetCard);
+
+  // 2. 主题色卡网格卡片
+  const swatchCard = makeCard(t('settings.theme'), `${THEMES.length} ${t('menuGroup.themesCount')}`);
+  const swatchGrid = document.createElement('div');
+  swatchGrid.className = 'menu-theme-grid';
+  for (const th of THEMES) {
+    const [paper, accent, ink] = th.swatch;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'menu-theme-swatch-btn' + (th.id === prefs.theme ? ' is-on' : '');
+    const chip = document.createElement('span');
+    chip.className = 'menu-theme-chip';
+    chip.style.background = paper;
+    chip.style.color = ink;
+    const dot = document.createElement('i');
+    dot.style.background = accent;
+    chip.append(dot, document.createTextNode('Aa'));
+    const name = document.createElement('span');
+    name.className = 'menu-theme-name';
+    name.textContent = th.label;
+    btn.append(chip, name);
+    btn.addEventListener('click', () => {
+      applyTheme(th.id);
+      swatchGrid.querySelectorAll('.menu-theme-swatch-btn').forEach((el) => el.classList.remove('is-on'));
+      btn.classList.add('is-on');
+    });
+    swatchGrid.appendChild(btn);
+  }
+  swatchCard.appendChild(swatchGrid);
+  page.appendChild(swatchCard);
+
+  // 3. 字体与版面卡片
+  const typoCard = makeCard(t('menuGroup.typography'));
+  const typoGrid = document.createElement('div');
+  typoGrid.className = 'menu-grid-2';
+
+  const densityRow = makeSelectRow(
     t('settings.density'),
     [
       ['compact', t('settings.density.compact')],
@@ -91,58 +306,304 @@ export function renderThemeMenuPage(host, { run, close }) {
       ['loose', t('settings.density.loose')],
     ],
     prefs.density,
-    (v) => run(`appearance:density:${v}`),
+    (v) => {
+      applyAppearanceCommand('density:' + v);
+      refresh?.();
+    },
   );
-  const widths = [
-    ['narrow', t('themeMenu.width.narrow')],
-    ['standard', t('themeMenu.width.standard')],
-    ['wide', t('themeMenu.width.wide')],
-    ['full', t('themeMenu.width.full')],
-  ];
-  if (!widths.some(([v]) => v === prefs.pageWidth)) widths.push([prefs.pageWidth, t('themeMenu.width.custom')]);
-  selectRow(t('themeMenu.width'), widths, prefs.pageWidth, (v) => run(`appearance:width:${v}`));
-  selectRow(
+  const fontStyleRow = makeSelectRow(
+    t('settings.fontStyle'),
+    [
+      ['theme', t('settings.fontStyle.theme')],
+      ['sans', t('settings.fontStyle.sans')],
+      ['serif', t('settings.fontStyle.serif')],
+      ['custom', t('settings.fontStyle.custom')],
+    ],
+    prefs.fontStyle,
+    (v) => updateAppearance({ fontStyle: v }),
+  );
+  const fontFamilyRow = makeTextRow(
+    t('settings.fontFamily'),
+    { value: prefs.fontFamily || '', placeholder: t('settings.fontFamilyPh') },
+    (v) => {
+      const nextStyle = v ? 'custom' : getAppearance().fontStyle;
+      updateAppearance({ fontFamily: v, fontStyle: nextStyle });
+      fontStyleRow.select.value = nextStyle;
+    },
+  );
+  const fontSizeRow = makeRangeRow(
     t('settings.fontSize'),
-    Array.from({ length: 17 }, (_, i) => {
-      const n = 12 + i;
-      return [n, `${n} px`];
-    }),
-    prefs.fontSize,
-    (v) => run(`appearance:size:${v}`),
+    { value: prefs.fontSize, min: 12, max: 28, step: 1, suffix: 'px' },
+    (v) => updateAppearance({ fontSize: v }),
   );
-  const fonts = [
-    ['theme', t('settings.fontStyle.theme')],
-    ['sans', t('settings.fontStyle.sans')],
-    ['serif', t('settings.fontStyle.serif')],
-  ];
-  if (prefs.fontStyle === 'custom') fonts.push(['custom', t('settings.fontStyle.custom')]);
-  selectRow(t('settings.fontStyle'), fonts, prefs.fontStyle, (v) => run(`appearance:font:${v}`));
-  checkRow(t('settings.firstLineIndent'), prefs.firstLineIndent, () => run('appearance:indent'));
-  checkRow(t('settings.codeLineNumbers'), prefs.codeLineNumbers, () => run('appearance:code-ln'));
+  const codePxRow = makeRangeRow(
+    t('settings.codePx'),
+    {
+      value: prefs.codePx || 0,
+      min: 0,
+      max: 22,
+      step: 1,
+      format: (v) => (v === 0 ? t('menuGroup.followBody') : `${v}px`),
+    },
+    (v) => updateAppearance({ codePx: v }),
+  );
+  const pageFullRow = makeToggleRow(t('settings.pageFull'), prefs.pageWidth === 'full', (checked) => {
+    updateAppearance({ pageWidth: checked ? 'full' : 'custom' });
+  });
+  const contentPxRow = makeRangeRow(
+    t('settings.contentPx'),
+    { value: prefs.pageWidth === 'full' ? 800 : prefs.contentPx, min: 640, max: 1200, step: 20, suffix: 'px' },
+    (v) => {
+      pageFullRow.input.checked = false;
+      updateAppearance({ contentPx: v, pageWidth: 'custom' });
+    },
+  );
 
+  typoGrid.append(
+    densityRow.row,
+    fontStyleRow.row,
+    fontFamilyRow.row,
+    fontSizeRow.row,
+    codePxRow.row,
+    contentPxRow.row,
+    pageFullRow.row,
+  );
+  typoCard.appendChild(typoGrid);
+  page.appendChild(typoCard);
+
+  // 4. 间距与细节卡片
+  const spacingCard = makeCard(t('menuGroup.spacing'));
+  const spacingGrid = document.createElement('div');
+  spacingGrid.className = 'menu-grid-2';
+  const lineHeightRow = makeRangeRow(
+    t('settings.lineHeight'),
+    { value: prefs.lineHeight, min: 1.4, max: 2.2, step: 0.05 },
+    (v) => updateAppearance({ lineHeight: v }),
+  );
+  const paraEmRow = makeRangeRow(
+    t('settings.paraEm'),
+    { value: prefs.paraEm, min: 0, max: 2, step: 0.05, suffix: 'em' },
+    (v) => updateAppearance({ paraEm: v }),
+  );
+  const blockPxRow = makeRangeRow(
+    t('settings.blockPx'),
+    { value: prefs.blockPx, min: 0, max: 32, step: 1, suffix: 'px' },
+    (v) => updateAppearance({ blockPx: v }),
+  );
+  const indentRow = makeToggleRow(t('settings.firstLineIndent'), prefs.firstLineIndent, (checked) =>
+    updateAppearance({ firstLineIndent: checked }),
+  );
+  const codeLnRow = makeToggleRow(t('settings.codeLineNumbers'), prefs.codeLineNumbers, (checked) =>
+    updateAppearance({ codeLineNumbers: checked }),
+  );
+  const headingNumRow = makeToggleRow(t('settings.headingNumbering'), prefs.headingNumbering, (checked) =>
+    updateAppearance({ headingNumbering: checked }),
+  );
+
+  spacingGrid.append(lineHeightRow.row, paraEmRow.row, blockPxRow.row, indentRow.row, codeLnRow.row, headingNumRow.row);
+  spacingCard.appendChild(spacingGrid);
+  page.appendChild(spacingCard);
+
+  // 5. 底部操作栏
   const actions = document.createElement('div');
   actions.className = 'menu-form-actions';
-  for (const [label, cmd] of [
-    [t('themeMenu.themeStore'), 'theme-store'],
-    [t('themeMenu.themeFolder'), 'theme-folder'],
-  ]) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.textContent = label;
-    btn.addEventListener('click', () => {
-      close();
-      run(cmd);
-    });
-    actions.appendChild(btn);
-  }
-  form.appendChild(actions);
-  host.appendChild(form);
+  const openDirBtn = document.createElement('button');
+  openDirBtn.type = 'button';
+  openDirBtn.className = 'menu-btn';
+  openDirBtn.textContent = t('themeMenu.themeFolder');
+  openDirBtn.addEventListener('click', () => {
+    close();
+    run('theme-folder');
+  });
+  const resetBtn = document.createElement('button');
+  resetBtn.type = 'button';
+  resetBtn.className = 'menu-btn is-subtle';
+  resetBtn.textContent = t('settings.resetAppearance');
+  resetBtn.addEventListener('click', () => {
+    resetAppearance();
+    flash?.(t('settings.appearanceReset'));
+    refresh?.();
+  });
+  actions.append(openDirBtn, resetBtn);
+  page.appendChild(actions);
+
+  host.appendChild(page);
 }
 
-export function createMenus({ readRecent, sidebarVisible, sideView, shell, isSourceMode, state }) {
+/**
+ * 「图片」菜单页：整合图片插入、本地归集目录配置与 PicGo / EasyImage 图床管理。
+ */
+export function renderImageMenuPage(host, { run, close, getImageOps, flash }) {
+  const ops = getImageOps?.();
+  const page = document.createElement('div');
+  page.className = 'menu-page-stack';
+
+  // 1. 常用操作卡片
+  const actionCard = makeCard(t('menuGroup.imageActions'));
+  const actionRow = document.createElement('div');
+  actionRow.className = 'menu-action-pills';
+  const quickBtns = [
+    { label: t('menu.insertImage'), primary: true, onClick: () => { close(); run('image'); } },
+    {
+      label: t('settings.collectImages'),
+      onClick: () => {
+        close();
+        ops?.collectDocumentImages?.().catch((err) => flash?.('整理图片失败：' + (err?.message || err)));
+      },
+    },
+    { label: t('menu.uploadImages'), onClick: () => { close(); run('upload-document-images'); } },
+    { label: t('menu.cleanUnusedImages'), onClick: () => { close(); run('clean-unused-images'); } },
+  ];
+  for (const item of quickBtns) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'menu-btn' + (item.primary ? ' is-primary' : '');
+    btn.textContent = item.label;
+    btn.addEventListener('click', item.onClick);
+    actionRow.appendChild(btn);
+  }
+  actionCard.appendChild(actionRow);
+  page.appendChild(actionCard);
+
+  // 2. 本地图片目录卡片
+  const localCard = makeCard(t('settings.images'));
+  const rawTpl = ops?.rawImageFolderTemplate?.() || ops?.currentImageFolder?.() || '${filename}.assets';
+  const preview = document.createElement('p');
+  preview.className = 'menu-card-note';
+  const updatePreview = () => {
+    const cur = ops?.currentImageFolder?.() || 'assets';
+    preview.textContent = `${t('settings.imageNote')} → ${cur}/`;
+  };
+  const folderRow = makeTextRow(
+    t('settings.imageFolder'),
+    { value: rawTpl, placeholder: t('settings.imageFolderPh') },
+    (v) => {
+      try {
+        localStorage.setItem(IMAGE_FOLDER_KEY, v.trim() || '${filename}.assets');
+      } catch {
+        /* ignore */
+      }
+      updatePreview();
+    },
+  );
+  updatePreview();
+  localCard.append(folderRow.row, preview);
+  page.appendChild(localCard);
+
+  // 3. 图床与自动上传卡片
+  const hostCard = makeCard(t('images.providerGroup'));
+  const modeRow = makeSelectRow(
+    t('settings.imageUploadMode'),
+    [
+      ['off', t('settings.imageUpload.off')],
+      ['upload', t('settings.imageUpload.upload')],
+      ['ask', t('settings.imageUpload.ask')],
+    ],
+    ops?.imageUploadMode?.() || 'off',
+    (v) => ops?.saveImageSetting?.('imageUploadMode', v),
+  );
+  const modeNote = document.createElement('p');
+  modeNote.className = 'menu-card-note';
+  modeNote.textContent = t('images.modeNote');
+
+  const providerBox = document.createElement('div');
+  providerBox.className = 'menu-provider-fields';
+  const picgoWrap = document.createElement('div');
+  const picgoRow = makeTextRow(
+    t('settings.picgoUrl'),
+    { value: ops?.picgoUrl?.() || '', placeholder: DEFAULT_PICGO_URL },
+    (v) => ops?.saveImageSetting?.('picgoUrl', v),
+  );
+  const picgoNote = document.createElement('p');
+  picgoNote.className = 'menu-card-note';
+  picgoNote.textContent = t('images.picgoNote');
+  picgoWrap.append(picgoRow.row, picgoNote);
+
+  const easyWrap = document.createElement('div');
+  const easyUrlRow = makeTextRow(
+    t('settings.easyimageUrl'),
+    { value: ops?.easyimageUrl?.() || '', placeholder: 'https://img.example.com' },
+    (v) => ops?.saveImageSetting?.('easyimageUrl', v),
+  );
+  const easyTokenRow = makeTextRow(
+    t('settings.easyimageToken'),
+    { value: ops?.easyimageToken?.() || '', placeholder: t('settings.easyimageTokenPh'), type: 'password' },
+    (v) => ops?.saveImageSetting?.('easyimageToken', v),
+  );
+  const easyNote = document.createElement('p');
+  easyNote.className = 'menu-card-note';
+  easyNote.textContent = t('images.easyimageNote');
+  easyWrap.append(easyUrlRow.row, easyTokenRow.row, easyNote);
+
+  const testState = document.createElement('span');
+  testState.className = 'menu-test-state';
+
+  const paintProvider = (active) => {
+    picgoWrap.hidden = active !== 'picgo';
+    easyWrap.hidden = active !== 'easyimage';
+    testState.textContent = '';
+    testState.className = 'menu-test-state';
+  };
+  const currentProvider = ops?.imageUploadProvider?.() || 'picgo';
+  const providerRow = makeSelectRow(
+    t('settings.uploadProvider'),
+    [
+      ['picgo', 'PicGo（本机应用）'],
+      ['easyimage', 'EasyImage（自部署）'],
+    ],
+    currentProvider,
+    (v) => {
+      ops?.saveImageSetting?.('uploadProvider', v);
+      paintProvider(v);
+    },
+  );
+  paintProvider(currentProvider);
+  providerBox.append(picgoWrap, easyWrap);
+
+  const testRow = document.createElement('div');
+  testRow.className = 'menu-form-actions';
+  const testBtn = document.createElement('button');
+  testBtn.type = 'button';
+  testBtn.className = 'menu-btn';
+  testBtn.textContent = t('settings.picgoTest');
+  testBtn.addEventListener('click', async () => {
+    const label = testBtn.textContent;
+    testBtn.disabled = true;
+    testBtn.textContent = t('images.testing');
+    testState.textContent = '';
+    testState.className = 'menu-test-state';
+    try {
+      const ok = await ops?.probeImageHost?.();
+      testState.textContent =
+        ok === null || ok === undefined ? t('images.unsupported') : ok ? t('settings.picgoOk') : t('settings.picgoFail');
+      if (ok !== null && ok !== undefined) testState.classList.add(ok ? 'is-ok' : 'is-bad');
+    } finally {
+      testBtn.disabled = false;
+      testBtn.textContent = label;
+    }
+  });
+  testRow.append(testBtn, testState);
+
+  hostCard.append(modeRow.row, modeNote, providerRow.row, providerBox, testRow);
+  page.appendChild(hostCard);
+
+  host.appendChild(page);
+}
+
+export function createMenus({
+  readRecent,
+  sidebarVisible,
+  sideView,
+  shell,
+  isSourceMode,
+  state,
+  getImageOps,
+  flash,
+}) {
   return [
     {
       id: 'file',
+      icon: MENU_ICONS.file,
       get label() { return t('menu.file'); },
       mnemonic: 'F',
       items: () => {
@@ -151,32 +612,61 @@ export function createMenus({ readRecent, sidebarVisible, sideView, shell, isSou
           cmd: 'recent:' + i,
         }));
         return [
+          { type: 'group', label: t('menuGroup.document') },
           { label: t('menu.new'), cmd: 'new', accel: ACCEL.new },
           { label: t('menu.open'), cmd: 'open', accel: ACCEL.open },
           { label: t('menu.openFolder'), cmd: 'open-folder' },
           { label: t('menu.quickOpen'), cmd: 'quick-open', accel: ACCEL['quick-open'] },
-          ...(recent.length ? [{ type: 'sep' }, ...recent] : []),
           { type: 'sep' },
           { label: t('menu.save'), cmd: 'save', accel: ACCEL.save },
           { label: t('menu.saveAs'), cmd: 'save-as', accel: ACCEL['save-as'] },
           { label: t('menu.draftRecovery'), cmd: 'draft-recovery' },
-          { type: 'sep' },
+          ...(recent.length
+            ? [
+                { type: 'group', label: t('menuGroup.recent') },
+                ...recent,
+                { type: 'sep' },
+                { label: t('settings.clearRecent'), cmd: 'clear-recent' },
+              ]
+            : []),
+          { type: 'group', label: t('menuGroup.exportBackup') },
           {
             label: t('menu.export'),
             submenu: () => [
+              { type: 'group', label: t('palette.cat.publish') },
               { label: t('menu.copyWechat'), cmd: 'copy-wechat' },
-              { type: 'sep' },
+              { type: 'group', label: t('palette.cat.export') },
+              { label: t('menu.exportPdf'), cmd: 'export-pdf', accel: ACCEL['export-pdf'] },
+              { label: t('menu.exportPng'), cmd: 'export-png' },
               { label: t('menu.exportHtml'), cmd: 'export-html' },
               { label: t('menu.exportHtmlBare'), cmd: 'export-html-bare' },
-              { type: 'sep' },
               { label: t('menu.exportDocx'), cmd: 'export-docx' },
               { label: t('menu.exportRtf'), cmd: 'export-rtf' },
               { label: t('menu.exportEpub'), cmd: 'export-epub' },
               { label: t('menu.exportLatex'), cmd: 'export-latex' },
-              { label: t('menu.exportPng'), cmd: 'export-png' },
-              { label: t('menu.exportPdf'), cmd: 'export-pdf', accel: ACCEL['export-pdf'] },
+              { type: 'group', label: t('settings.exportTemplate') },
+              {
+                label: t('settings.exportTemplate.doc'),
+                cmd: 'export-template:doc',
+                radio: true,
+                checked: () => (getAppearance().exportTemplate || 'doc') === 'doc',
+              },
+              {
+                label: t('settings.exportTemplate.book'),
+                cmd: 'export-template:book',
+                radio: true,
+                checked: () => getAppearance().exportTemplate === 'book',
+              },
+              {
+                label: t('settings.exportTemplate.paper'),
+                cmd: 'export-template:paper',
+                radio: true,
+                checked: () => getAppearance().exportTemplate === 'paper',
+              },
             ],
           },
+          { label: t('settings.export'), cmd: 'export-settings' },
+          { label: t('settings.import'), cmd: 'import-settings' },
           { type: 'sep' },
           { label: t('menu.closeWindow'), cmd: 'close-window' },
         ];
@@ -184,9 +674,11 @@ export function createMenus({ readRecent, sidebarVisible, sideView, shell, isSou
     },
     {
       id: 'view',
+      icon: MENU_ICONS.view,
       get label() { return t('menu.view'); },
       mnemonic: 'V',
       items: () => [
+        { type: 'group', label: t('menuGroup.panels') },
         {
           label: t('menu.fileTree'),
           cmd: 'view-files',
@@ -199,12 +691,7 @@ export function createMenus({ readRecent, sidebarVisible, sideView, shell, isSou
           accel: ACCEL['view-outline'],
           checked: () => sidebarVisible() && sideView() === 'outline',
         },
-        { type: 'sep' },
         { label: t('menu.searchFiles'), cmd: 'search-files', accel: ACCEL['search-files'] },
-        { label: t('menu.foldHeading'), cmd: 'fold-heading', accel: ACCEL['fold-heading'] },
-        { label: t('menu.unfoldHeading'), cmd: 'unfold-heading', accel: ACCEL['unfold-heading'] },
-        { label: t('menu.foldAllHeadings'), cmd: 'fold-all-headings' },
-        { label: t('menu.unfoldAllHeadings'), cmd: 'unfold-all-headings' },
         {
           label: t('menu.showSidebar'),
           cmd: 'toggle-sidebar',
@@ -215,7 +702,7 @@ export function createMenus({ readRecent, sidebarVisible, sideView, shell, isSou
           cmd: 'toggle-tabs',
           checked: () => shell.tabsVisible,
         },
-        { type: 'sep' },
+        { type: 'group', label: t('menuGroup.modes') },
         {
           label: t('menu.sourceMode'),
           cmd: 'source-mode',
@@ -239,41 +726,54 @@ export function createMenus({ readRecent, sidebarVisible, sideView, shell, isSou
           accel: ACCEL.typewriter,
           checked: () => state.typewriter,
         },
-        { type: 'sep' },
+        { type: 'group', label: t('menuGroup.folding') },
+        { label: t('menu.foldHeading'), cmd: 'fold-heading', accel: ACCEL['fold-heading'] },
+        { label: t('menu.unfoldHeading'), cmd: 'unfold-heading', accel: ACCEL['unfold-heading'] },
+        { label: t('menu.foldAllHeadings'), cmd: 'fold-all-headings' },
+        { label: t('menu.unfoldAllHeadings'), cmd: 'unfold-all-headings' },
+        { type: 'group', label: t('menuGroup.langProof') },
+        {
+          label: t('settings.language'),
+          submenu: () =>
+            LOCALES.map((loc) => ({
+              label: loc.label,
+              cmd: `locale:${loc.id}`,
+              radio: true,
+              checked: () => i18n.locale === loc.id,
+            })),
+        },
         {
           label: t('menu.spellcheck'),
           cmd: 'appearance:spell',
           checked: () => getAppearance().spellcheck,
         },
-        { label: t('menu.settings'), cmd: 'settings' },
       ],
     },
     {
       id: 'image',
+      icon: MENU_ICONS.image,
       get label() { return t('menu.images'); },
       mnemonic: 'I',
-      items: () => [
-        { label: t('menu.insertImage'), cmd: 'image' },
-        { type: 'sep' },
-        { label: t('menu.uploadImages'), cmd: 'upload-document-images' },
-        { type: 'sep' },
-        { label: t('menu.imageSettings'), cmd: 'image-settings' },
-      ],
+      render: (host, ctx) => renderImageMenuPage(host, { ...ctx, getImageOps, flash }),
     },
     {
       id: 'theme',
+      icon: MENU_ICONS.theme,
       get label() { return t('menu.theme'); },
       mnemonic: 'T',
-      render: renderThemeMenuPage,
+      render: (host, ctx) => renderThemeMenuPage(host, { ...ctx, flash }),
     },
     {
       id: 'help',
+      icon: MENU_ICONS.help,
       get label() { return t('menu.help'); },
       mnemonic: 'H',
       items: () => [
+        { type: 'group', label: t('menuGroup.support') },
         { label: t('menu.shortcuts'), cmd: 'shortcuts', accel: ACCEL.shortcuts },
+        { label: t('menu.openLogs'), cmd: 'open-logs' },
         { label: t('menu.checkUpdate'), cmd: 'check-update' },
-        { label: t('menu.settings'), cmd: 'settings' },
+        { type: 'group', label: t('menuGroup.about') },
         { label: t('menu.license'), cmd: 'license' },
         { label: t('menu.about'), cmd: 'about' },
       ],

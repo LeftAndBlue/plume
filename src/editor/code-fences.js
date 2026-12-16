@@ -108,7 +108,11 @@ function scanCodeFences(doc) {
         continue;
       }
 
-      if (fence.info.trim() && hasClosingAhead(doc, n, fence)) {
+      // 合法嵌套围栏（如 4 反引号或 ~~~ 包裹 3 反引号示例）且外层有闭合时，内层只是代码正文，不得截断外层。
+      const isNestedInClosedOuter =
+        (fence.marker !== open.marker || fence.mark.length < open.mark.length) &&
+        hasClosingAhead(doc, n, open);
+      if (!isNestedInClosedOuter && fence.info.trim() && hasClosingAhead(doc, n, fence)) {
         if (!open.info.trim()) {
           // open 实际是保留下来的旧尾围栏；丢弃它，从新的语言围栏重新成块。
           open = fence;

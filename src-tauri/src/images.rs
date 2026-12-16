@@ -359,6 +359,302 @@ pub fn trash_image(source: &str, doc_path: &str) -> Result<(), AnyErr> {
     Ok(())
 }
 
+#[derive(Serialize)]
+pub struct UnusedImageItem {
+    pub abs: String,
+    pub rel: String,
+    pub name: String,
+    pub size: u64,
+}
+
+#[derive(Serialize)]
+pub struct UnusedScanResult {
+    pub root: String,
+    pub scanned_docs: usize,
+    pub scanned_images: usize,
+    pub unused: Vec<UnusedImageItem>,
+}
+
+#[derive(Serialize)]
+pub struct BatchTrashResult {
+    pub trashed: usize,
+    pub failed: Vec<String>,
+}
+
+fn is_asset_dir_name(name: &str, configured_first_seg: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower == "assets"
+        || lower == "images"
+        || lower == "img"
+        || lower.ends_with(".assets")
+        || (!configured_first_seg.is_empty() && lower == configured_first_seg.to_ascii_lowercase())
+}
+
+fn should_skip_scan_dir(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    name.starts_with('.')
+        || matches!(
+            lower.as_str(),
+            "node_modules" | "target" | "dist" | "build" | ".git" | "__pycache__"
+        )
+}
+
+fn extract_image_refs_from_md(md: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let bytes = md.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+
+    // 1. Markdown 图片语法：![alt](dest "title")
+    while i + 2 < len {
+        if bytes[i] == b'!' && bytes[i + 1] == b'[' {
+            let mut j = i + 2;
+            while j < len && bytes[j] != b']' && bytes[j] != b'\n' {
+                if bytes[j] == b'\\' && j + 1 < len {
+                    j += 2;
+                } else {
+                    j += 1;
+                }
+            }
+            if j + 1 < len && bytes[j] == b']' && bytes[j + 1] == b'(' {
+                let mut k = j + 2;
+                let mut depth = 1usize;
+                while k < len && depth > 0 && bytes[k] != b'\n' {
+                    if bytes[k] == b'\\' && k + 1 < len {
+                        k += 2;
+                        continue;
+                    }
+                    if bytes[k] == b'(' {
+                        depth += 1;
+                    } else if bytes[k] == b')' {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    k += 1;
+                }
+                if depth == 0 {
+                    let inner = md[j + 2..k].trim();
+                    let dest = if let Some(rest) = inner.strip_prefix('<') {
+                        rest.split('>').next().unwrap_or("").trim()
+                    } else {
+                        inner.split_whitespace().next().unwrap_or("").trim()
+                    };
+                    if !dest.is_empty() {
+                        out.push(dest.to_string());
+                    }
+                    i = k + 1;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+
+    // 2. HTML <img ... src="...">
+    let lower = md.to_ascii_lowercase();
+    let mut pos = 0;
+    while let Some(rel) = lower[pos..].find("<img") {
+        let start = pos + rel;
+        let Some(end_rel) = lower[start..].find('>') else {
+            break;
+        };
+        let tag = &md[start..start + end_rel];
+        let tag_lower = &lower[start..start + end_rel];
+        if let Some(src_idx) = tag_lower.find("src=") {
+            let after = tag[src_idx + 4..].trim_start();
+            let dest = if let Some(rest) = after.strip_prefix('"') {
+                rest.split('"').next().unwrap_or("")
+            } else if let Some(rest) = after.strip_prefix('\'') {
+                rest.split('\'').next().unwrap_or("")
+            } else {
+                after.split_whitespace().next().unwrap_or("")
+            };
+            if !dest.trim().is_empty() {
+                out.push(dest.trim().to_string());
+            }
+        }
+        pos = start + end_rel + 1;
+    }
+
+    out
+}
+
+fn normalize_clean_path(p: &Path) -> String {
+    if let Ok(canon) = fs::canonicalize(p) {
+        let s = pstr(&canon);
+        let stripped = s.strip_prefix(r"\\?\").unwrap_or(&s);
+        return norm(stripped);
+    }
+    let mut stack: Vec<std::ffi::OsString> = Vec::new();
+    for comp in p.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                let _ = stack.pop();
+            }
+            other => stack.push(other.as_os_str().to_os_string()),
+        }
+    }
+    let rebuilt: PathBuf = stack.into_iter().collect();
+    norm(&pstr(&rebuilt))
+}
+
+/// 扫描工作区（或当前文档所在目录）内资源目录中未被任何 Markdown 文档引用的本地图片。
+pub fn scan_unused_images(
+    root_dir: &str,
+    current_doc_path: Option<&str>,
+    current_doc_content: Option<&str>,
+    image_folder: Option<&str>,
+) -> Result<UnusedScanResult, AnyErr> {
+    let root = PathBuf::from(root_dir);
+    if !root.is_dir() {
+        return Err("目录不存在".into());
+    }
+    let configured = safe_image_folder(image_folder);
+    let configured_first = configured.split(['/', '\\']).next().unwrap_or("");
+    let cur_doc_norm = current_doc_path.map(|p| normalize_clean_path(Path::new(p)));
+
+    let mut md_files: Vec<PathBuf> = Vec::new();
+    let mut candidate_images: Vec<(PathBuf, u64)> = Vec::new();
+    let mut stack: Vec<(PathBuf, usize, bool)> = vec![(root.clone(), 0, false)];
+    let mut visited_entries = 0usize;
+
+    while let Some((dir, depth, in_asset_tree)) = stack.pop() {
+        if depth > 6 || visited_entries > 6000 {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited_entries += 1;
+            if visited_entries > 6000 {
+                break;
+            }
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                if should_skip_scan_dir(&name) {
+                    continue;
+                }
+                let next_asset = in_asset_tree || is_asset_dir_name(&name, configured_first);
+                stack.push((path, depth + 1, next_asset));
+            } else if meta.is_file() {
+                let ext = path
+                    .extension()
+                    .map(|e| e.to_string_lossy().to_ascii_lowercase())
+                    .unwrap_or_default();
+                if matches!(ext.as_str(), "md" | "markdown") {
+                    md_files.push(path);
+                } else if in_asset_tree && is_supported_image(&path) {
+                    candidate_images.push((path, meta.len()));
+                }
+            }
+        }
+    }
+
+    let mut referenced = std::collections::HashSet::<String>::new();
+    let mut seen_cur_doc = false;
+    for md_path in &md_files {
+        let md_norm = normalize_clean_path(md_path);
+        let content = if cur_doc_norm.as_deref() == Some(md_norm.as_str()) {
+            seen_cur_doc = true;
+            current_doc_content.map(|s| s.to_string()).unwrap_or_else(|| fs::read_to_string(md_path).unwrap_or_default())
+        } else {
+            fs::read_to_string(md_path).unwrap_or_default()
+        };
+        let doc_dir = md_path.parent().unwrap_or(&root);
+        for raw_ref in extract_image_refs_from_md(&content) {
+            if let Some(resolved) = decode_image_source(doc_dir, &raw_ref) {
+                referenced.insert(normalize_clean_path(&resolved));
+            }
+        }
+    }
+    if !seen_cur_doc {
+        if let (Some(cp), Some(content)) = (current_doc_path, current_doc_content) {
+            let doc_dir = Path::new(cp).parent().unwrap_or(&root);
+            for raw_ref in extract_image_refs_from_md(content) {
+                if let Some(resolved) = decode_image_source(doc_dir, &raw_ref) {
+                    referenced.insert(normalize_clean_path(&resolved));
+                }
+            }
+        }
+    }
+
+    let mut unused: Vec<UnusedImageItem> = Vec::new();
+    for (img_path, size) in &candidate_images {
+        let key = normalize_clean_path(img_path);
+        if !referenced.contains(&key) {
+            let rel = relative_to(&root, img_path);
+            let name = img_path
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| rel.clone());
+            unused.push(UnusedImageItem {
+                abs: pstr(img_path),
+                rel,
+                name,
+                size: *size,
+            });
+        }
+    }
+    unused.sort_by(|a, b| a.rel.to_lowercase().cmp(&b.rel.to_lowercase()));
+
+    Ok(UnusedScanResult {
+        root: pstr(&root),
+        scanned_docs: md_files.len(),
+        scanned_images: candidate_images.len(),
+        unused,
+    })
+}
+
+/// 批量将选中的未引用图片安全移入系统回收站（校验均在 root_dir 内且为图片文件，清理空资源子目录）。
+pub fn trash_unused_images(root_dir: &str, paths: &[String]) -> Result<BatchTrashResult, AnyErr> {
+    let root = PathBuf::from(root_dir);
+    if !root.is_dir() {
+        return Err("目录不存在".into());
+    }
+    let mut trashed = 0usize;
+    let mut failed = Vec::new();
+    for raw in paths {
+        let target = PathBuf::from(raw);
+        if !inside_fs_path(&root, &target) || !is_supported_image(&target) || !target.is_file() {
+            failed.push(raw.clone());
+            continue;
+        }
+        match trash::delete(&target) {
+            Ok(()) => {
+                trashed += 1;
+                // 尝试清理变空的图片子目录（保留根目录）
+                let mut dir = target.parent().map(Path::to_path_buf);
+                while let Some(d) = dir {
+                    if !inside_fs_path(&root, &d) || norm(&pstr(&d)) == norm(&pstr(&root)) {
+                        break;
+                    }
+                    match fs::read_dir(&d) {
+                        Ok(entries) => {
+                            if entries.count() == 0 {
+                                let _ = fs::remove_dir(&d);
+                                dir = d.parent().map(Path::to_path_buf);
+                            } else {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
+            Err(_) => failed.push(raw.clone()),
+        }
+    }
+    Ok(BatchTrashResult { trashed, failed })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

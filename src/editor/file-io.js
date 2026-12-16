@@ -67,19 +67,27 @@ export function createFileIO({
     }
   }
 
-  function loadDoc(content, pathOrName, { keepHistory = false, snapshotOld = true, preserveDraft = false } = {}) {
+  function loadDoc(
+    content,
+    pathOrName,
+    { keepHistory = false, snapshotOld = true, preserveDraft = false, untitledTab = null } = {},
+  ) {
     clearTimeout(autosaveTimer);
     Object.assign(state, detectDocFormat(content));
-    shell.setWordGoal(getWordGoal(typeof pathOrName === 'string' ? pathOrName : null));
+    shell.setWordGoal(getWordGoal(typeof pathOrName === 'string' && !untitledTab ? pathOrName : null));
     state.encoding = 'utf-8';
     const text = withTrailingBlank(normalizeMarkdownText(content));
-    const oldPath = state.path;
-    if (!keepHistory && snapshotOld) tabs.snapshotDocumentTab(oldPath);
-    const isFullPath = !!pathOrName && /[\\/]/.test(pathOrName);
-    const previousTab = !keepHistory && isFullPath ? tabs.findCachedTab(pathOrName, text) : null;
+    const oldTabKey = state.path || state.untitledId || null;
+    if (!keepHistory && snapshotOld) tabs.snapshotDocumentTab(oldTabKey);
+    const isFullPath = !untitledTab && !!pathOrName && /[\\/]/.test(pathOrName);
+    const previousTab = untitledTab
+      ? (untitledTab.editorState ? untitledTab : null)
+      : (!keepHistory && isFullPath ? tabs.findCachedTab(pathOrName, text) : null);
     cancelCellEditor();
     state.path = isFullPath ? pathOrName : null;
     state.dir = isFullPath ? pathOrName.replace(/[\\/][^\\/]*$/, '') : null;
+    state.untitledId = untitledTab ? untitledTab.path : null;
+    state.untitledTitle = untitledTab ? (untitledTab.title || '未命名.md') : '';
     window.studio?.watchDocument?.(state.path);
     if (isFullPath) rememberRecent(pathOrName);
     forgetMissingPastes(text);
@@ -117,10 +125,12 @@ export function createFileIO({
         annotations: Transaction.addToHistory.of(false),
       });
     }
-    setDirty(false, { preserveDraft });
+    setDirty(untitledTab ? !!untitledTab.dirty : false, { preserveDraft: preserveDraft || !!untitledTab });
     if (isFullPath) {
-      if (keepHistory) tabs.replaceTabPath(oldPath, pathOrName);
+      if (keepHistory) tabs.replaceTabPath(oldTabKey, pathOrName);
       else tabs.snapshotDocumentTab(pathOrName);
+    } else if (untitledTab) {
+      tabs.snapshotDocumentTab(untitledTab.path);
     }
     tabs.syncTabs();
     updateStatus('');
@@ -200,11 +210,14 @@ export function createFileIO({
     const content = view.state.doc.toString();
     const oldPath = state.path;
     if (!window.studio) {
-      browserDownload('未命名.md', serializeForDisk(content, state), 'text/markdown');
+      browserDownload(state.untitledTitle || '未命名.md', serializeForDisk(content, state), 'text/markdown');
       setDirty(false);
       return true;
     }
-    const p = await window.studio.saveAsDialog(serializeForDisk(content, state), state.path || undefined);
+    const p = await window.studio.saveAsDialog(
+      serializeForDisk(content, state),
+      state.path || state.untitledTitle || undefined,
+    );
     if (!p) return false;
     const settled = await settlePastedImages(content, p);
     if (settled !== content) await window.studio.saveFile(p, serializeForDisk(settled, state), 'utf-8');
@@ -260,10 +273,10 @@ export function createFileIO({
   }
 
   async function newDoc() {
-    if (!(await settleCurrentDocument())) return;
-    loadDoc('', null);
-    state.path = null;
-    setDirty(false);
+    // 当前若是已落盘的脏文件先确认保存；若本身是未命名标签则保留在内存里继续开新标签。
+    if (state.path && !(await settleCurrentDocument())) return;
+    const tab = tabs.createUntitledTab();
+    loadDoc('', tab.path, { untitledTab: tab });
     view.focus();
   }
 

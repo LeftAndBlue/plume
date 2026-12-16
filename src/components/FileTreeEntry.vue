@@ -22,9 +22,12 @@ const onClick = () => {
 const onContext = (event) => tree.showContext(event, props.entry);
 const onDrop = (event) => {
   event.preventDefault();
-  event.currentTarget.classList.remove('is-drop-target');
+  tree.onDragLeave(event);
   const source = event.dataTransfer?.getData('application/x-plume-path');
-  if (source) shell.runtime?.fileOps.move(source, props.entry.path);
+  tree.onDragEnd();
+  if (source && tree.canDropIntoDir(source, props.entry.path)) {
+    shell.runtime?.fileOps.move(source, props.entry.path);
+  }
 };
 </script>
 
@@ -39,8 +42,9 @@ const onDrop = (event) => {
     @click="onClick"
     @contextmenu="onContext"
     @dragstart="tree.onDragStart($event, entry)"
-    @dragover="entry.dir && tree.onDragOver($event)"
-    @dragleave="$event.currentTarget.classList.remove('is-drop-target')"
+    @dragover="entry.dir && tree.onDragOver($event, entry)"
+    @dragleave="tree.onDragLeave($event)"
+    @dragend="tree.onDragEnd()"
     @drop="entry.dir && onDrop($event)"
   >
     <span v-if="entry.dir" class="ft-caret"><ChevronRight :size="12" /></span>

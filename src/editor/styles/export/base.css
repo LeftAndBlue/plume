@@ -27,6 +27,13 @@
 
 * { box-sizing: border-box }
 
+.plume-hnum {
+  color: var(--text-muted, #6b7280);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  margin-right: 0.25em;
+}
+
 html { background: var(--bg, #fff) }
 
 body {

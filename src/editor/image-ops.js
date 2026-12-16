@@ -10,6 +10,7 @@ import {
   PICGO_URL_KEY,
 } from './storage-keys.js';
 import { DEFAULT_IMAGE_FOLDER_TEMPLATE, resolveImageFolder } from './extrasText.js';
+import { openUnusedImagesModal } from './image-cleanup.js';
 import { t } from '../i18n.js';
 
 export function createImageOps({
@@ -460,6 +461,10 @@ function pickImage() {
 }
 
 
+function cleanUnusedImages() {
+  return openUnusedImagesModal({ state, view, openSheet, flash, currentImageFolder });
+}
+
   return {
     DEFAULT_PICGO_URL,
     rawImageFolderTemplate,
@@ -477,6 +482,7 @@ function pickImage() {
     settlePastedImages,
     forgetMissingPastes,
     collectDocumentImages,
+    cleanUnusedImages,
     pickImage,
   };
 }

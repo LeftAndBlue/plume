@@ -9,6 +9,13 @@ import { EditorView, ViewPlugin, keymap } from '@codemirror/view';
 import { Prec } from '@codemirror/state';
 import { syntaxTree } from '@codemirror/language';
 import { matchExactEmojiShortcode, matchQuickTrigger } from './extrasText.js';
+import { buildOutline } from './outline.js';
+import {
+  filterAnchorCandidates,
+  filterDocCandidates,
+  formatMarkdownHref,
+  matchLinkTrigger,
+} from './link-complete.js';
 
 function inCodeBlock(state, pos) {
   for (let n = syntaxTree(state).resolveInner(pos, -1); n; n = n.parent) {
@@ -19,11 +26,12 @@ function inCodeBlock(state, pos) {
 
 const activeMenus = new WeakMap();
 
-function makeQuickInsertPlugin(onCommand) {
+function makeQuickInsertPlugin({ onCommand, getLinkContext } = {}) {
   return class QuickInsertPlugin {
     constructor(view) {
       this.view = view;
       this.onCommand = typeof onCommand === 'function' ? onCommand : null;
+      this.getLinkContext = typeof getLinkContext === 'function' ? getLinkContext : null;
       this.state = null; // { kind, from, to, items, index }
       this.dismissedAt = null;
       this.el = document.createElement('div');
@@ -81,7 +89,32 @@ function makeQuickInsertPlugin(onCommand) {
       this.dismissedAt = null;
 
       const line = update.state.doc.lineAt(sel.head);
-      const match = matchQuickTrigger(line.text, line.from, sel.head - line.from);
+      const cursorOffset = sel.head - line.from;
+
+      // 优先检查锚点 `](#`、WikiLink `[[` 与相对文档链接 `](./` 补全
+      const linkHit = matchLinkTrigger(line.text, line.from, cursorOffset);
+      if (linkHit) {
+        if (linkHit.kind === 'anchor') {
+          const items = filterAnchorCandidates(buildOutline(update.state), linkHit.query);
+          if (items.length) {
+            this.state = { ...linkHit, items, index: 0 };
+            this.render();
+            this.position(sel.head);
+            return;
+          }
+        } else if (this.getLinkContext) {
+          const ctx = this.getLinkContext() || {};
+          const items = filterDocCandidates(ctx.files || [], linkHit.query, ctx.dir || '', ctx.path || '');
+          if (items.length) {
+            this.state = { ...linkHit, items, index: 0 };
+            this.render();
+            this.position(sel.head);
+            return;
+          }
+        }
+      }
+
+      const match = matchQuickTrigger(line.text, line.from, cursorOffset);
       if (!match) {
         this.hide();
         return;
@@ -110,6 +143,22 @@ function makeQuickInsertPlugin(onCommand) {
           hint.className = 'cm-quick-hint';
           hint.textContent = item.label;
           btn.append(icon, label, hint);
+        } else if (kind === 'anchor') {
+          const label = document.createElement('span');
+          label.className = 'cm-quick-label';
+          label.textContent = item.label;
+          const hint = document.createElement('span');
+          hint.className = 'cm-quick-hint';
+          hint.textContent = item.hint;
+          btn.append(label, hint);
+        } else if (kind === 'wikilink' || kind === 'doclink') {
+          const label = document.createElement('span');
+          label.className = 'cm-quick-label';
+          label.textContent = item.stem;
+          const hint = document.createElement('span');
+          hint.className = 'cm-quick-hint';
+          hint.textContent = item.rel;
+          btn.append(label, hint);
         } else {
           const label = document.createElement('span');
           label.className = 'cm-quick-label';
@@ -181,6 +230,53 @@ function makeQuickInsertPlugin(onCommand) {
         return true;
       }
 
+      if (kind === 'anchor') {
+        const doc = this.view.state.doc;
+        const hasCloseParen = doc.sliceString(to, Math.min(doc.length, to + 1)) === ')';
+        const insert = hasCloseParen ? item.slug : `${item.slug})`;
+        const anchor = from + item.slug.length + 1;
+        this.view.dispatch({
+          changes: { from, to, insert },
+          selection: { anchor: Math.min(anchor, from + insert.length + (hasCloseParen ? 1 : 0)) },
+          scrollIntoView: true,
+          userEvent: 'input.complete',
+        });
+        this.view.focus();
+        return true;
+      }
+
+      if (kind === 'wikilink') {
+        const doc = this.view.state.doc;
+        let replaceTo = to;
+        if (doc.sliceString(to, Math.min(doc.length, to + 2)) === ']]') replaceTo = to + 2;
+        else if (doc.sliceString(to, Math.min(doc.length, to + 1)) === ']') replaceTo = to + 1;
+        const insert = `[${item.stem}](${formatMarkdownHref(item.rel)})`;
+        this.view.dispatch({
+          changes: { from, to: replaceTo, insert },
+          selection: { anchor: from + insert.length },
+          scrollIntoView: true,
+          userEvent: 'input.complete',
+        });
+        this.view.focus();
+        return true;
+      }
+
+      if (kind === 'doclink') {
+        const doc = this.view.state.doc;
+        const hasCloseParen = doc.sliceString(to, Math.min(doc.length, to + 1)) === ')';
+        const href = formatMarkdownHref(item.rel);
+        const insert = hasCloseParen ? href : `${href})`;
+        const anchor = from + href.length + 1;
+        this.view.dispatch({
+          changes: { from, to, insert },
+          selection: { anchor: Math.min(anchor, from + insert.length + (hasCloseParen ? 1 : 0)) },
+          scrollIntoView: true,
+          userEvent: 'input.complete',
+        });
+        this.view.focus();
+        return true;
+      }
+
       const insert = kind === 'emoji' ? item.emoji : item.insert;
       const anchor = kind === 'emoji' ? from + insert.length : from + (item.offset ?? insert.length);
       this.view.dispatch({
@@ -225,8 +321,8 @@ const quickInsertKeys = Prec.highest(
   ])
 );
 
-export function createQuickInsert({ onCommand } = {}) {
-  return [quickInsertKeys, ViewPlugin.fromClass(makeQuickInsertPlugin(onCommand))];
+export function createQuickInsert({ onCommand, getLinkContext } = {}) {
+  return [quickInsertKeys, ViewPlugin.fromClass(makeQuickInsertPlugin({ onCommand, getLinkContext }))];
 }
 
 export const quickInsert = createQuickInsert();

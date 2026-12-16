@@ -4,6 +4,7 @@
 mod exports;
 mod fs_ops;
 mod images;
+mod logger;
 mod uploader;
 mod watch;
 #[cfg(target_os = "windows")]
@@ -169,6 +170,24 @@ fn theme_paths(app: AppHandle) -> Result<HashMap<String, String>, String> {
 #[tauri::command]
 fn theme_open_folder(app: AppHandle) -> Result<bool, String> {
     let dir = user_theme_dir(&app).map_err(cmd_err)?;
+    opener::open(&dir).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
+fn log_append(app: AppHandle, payload: logger::LogPayload) -> Result<String, String> {
+    logger::append_log(&app, payload)
+}
+
+#[tauri::command]
+fn log_dir_path(app: AppHandle) -> Result<String, String> {
+    let dir = logger::resolve_log_dir(&app)?;
+    Ok(dir.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn log_open_folder(app: AppHandle) -> Result<bool, String> {
+    let dir = logger::resolve_log_dir(&app)?;
     opener::open(&dir).map_err(|e| e.to_string())?;
     Ok(true)
 }
@@ -500,6 +519,35 @@ async fn image_trash(source: String, doc_path: String) -> Result<bool, String> {
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn image_scan_unused(
+    root_dir: String,
+    current_doc_path: Option<String>,
+    current_doc_content: Option<String>,
+    image_folder: Option<String>,
+) -> Result<images::UnusedScanResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        images::scan_unused_images(
+            &root_dir,
+            current_doc_path.as_deref(),
+            current_doc_content.as_deref(),
+            image_folder.as_deref(),
+        )
+        .map_err(cmd_err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn image_trash_batch(root_dir: String, paths: Vec<String>) -> Result<images::BatchTrashResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        images::trash_unused_images(&root_dir, &paths).map_err(cmd_err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /* ---------------- 图床上传（PicGo Server） ---------------- */
 
 #[tauri::command]
@@ -784,6 +832,9 @@ pub fn run() {
             system_proxy,
             theme_paths,
             theme_open_folder,
+            log_append,
+            log_dir_path,
+            log_open_folder,
             file_open,
             folder_open,
             file_read,
@@ -805,6 +856,8 @@ pub fn run() {
             image_collect,
             image_move,
             image_trash,
+            image_scan_unused,
+            image_trash_batch,
             image_upload,
             image_upload_ping,
             image_upload_easyimage,
@@ -824,6 +877,8 @@ pub fn run() {
             take_initial_file,
         ])
         .setup(|app| {
+            let _ = logger::resolve_log_dir(app.handle());
+            logger::install_panic_hook();
             println!("[plume] setup");
             if let Some(w) = app.get_webview_window("main") {
                 println!("[plume] main visible={:?}", w.is_visible());

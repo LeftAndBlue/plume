@@ -1,0 +1,368 @@
+/**
+ * Typora 风格右上角悬浮查找 / 替换条（替代 CM6 默认顶栏）：
+ * - 悬浮覆盖在编辑区右上角，展开/收起不挤压正文高度也不抖动滚动条
+ * - 实时显示 `当前 / 总数` 命中计数（如 `3 / 12`、`无结果`、`9999+`）
+ * - Ctrl+F 打开单行查找，Ctrl+H 直接展开替换行；阅读模式下自动隐藏替换行
+ */
+import { StateEffect, StateField } from '@codemirror/state';
+import {
+  SearchQuery,
+  closeSearchPanel,
+  findNext,
+  findPrevious,
+  getSearchQuery,
+  openSearchPanel,
+  replaceAll,
+  replaceNext,
+  setSearchQuery,
+} from '@codemirror/search';
+
+export const setReplaceExpanded = StateEffect.define();
+
+export const replaceExpandedField = StateField.define({
+  create: () => false,
+  update(value, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setReplaceExpanded)) return !!e.value;
+    }
+    return value;
+  },
+});
+
+/**
+ * 统计当前文档内所有匹配项总数与当前选区所处序号（1-based）。
+ * 大文档保护：最多扫描 maxCount + 1 条命中，超出标记 capped: true。
+ */
+export function countSearchMatches(state, query, maxCount = 9999) {
+  if (!state || !query || !query.search || !query.valid) {
+    return { total: 0, current: 0, capped: false };
+  }
+  const sel = state.selection.main;
+  let total = 0;
+  let current = 0;
+  let capped = false;
+  try {
+    const cursor = query.getCursor(state);
+    while (!cursor.next().done) {
+      total++;
+      if (total > maxCount) {
+        total = maxCount;
+        capped = true;
+        break;
+      }
+      const { from, to } = cursor.value;
+      if (current === 0) {
+        if (sel.from === from && sel.to === to) {
+          current = total;
+        } else if (sel.empty && sel.head >= from && sel.head <= to) {
+          current = total;
+        }
+      }
+    }
+  } catch {
+    return { total: 0, current: 0, capped: false };
+  }
+  return { total, current, capped };
+}
+
+/** 格式化匹配计数显示文本。 */
+export function formatMatchCount(query, stats) {
+  if (!query || !query.search) return '';
+  if (!query.valid) return '正则无效';
+  if (stats.total === 0) return '无结果';
+  const totalStr = stats.capped ? `${stats.total}+` : String(stats.total);
+  return stats.current > 0 ? `${stats.current} / ${totalStr}` : `共 ${totalStr} 处`;
+}
+
+/** Ctrl+F：以紧凑单行查找条打开面板（收起替换行）。 */
+export function openFindPanel(view) {
+  if (!view) return false;
+  view.dispatch({ effects: setReplaceExpanded.of(false) });
+  return openSearchPanel(view);
+}
+
+/** Ctrl+H：打开查找面板并展开替换行。 */
+export function openReplacePanel(view) {
+  if (!view) return false;
+  const expand = !view.state.readOnly;
+  view.dispatch({ effects: setReplaceExpanded.of(expand) });
+  openSearchPanel(view);
+  requestAnimationFrame(() => {
+    const panel = view.dom.querySelector('.plume-search');
+    if (!panel) return;
+    const findInput = panel.querySelector('.plume-search-find');
+    const repInput = panel.querySelector('.plume-search-replace');
+    if (expand && findInput?.value && repInput) {
+      repInput.focus();
+      repInput.select();
+    } else if (findInput) {
+      findInput.focus();
+      findInput.select();
+    }
+  });
+  return true;
+}
+
+function makeIconBtn(svgHtml, title, cls = '') {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = `plume-search-btn ${cls}`.trim();
+  b.title = title;
+  b.setAttribute('aria-label', title);
+  b.innerHTML = svgHtml;
+  return b;
+}
+
+function makeToggleBtn(label, title) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'plume-search-opt';
+  b.textContent = label;
+  b.title = title;
+  b.setAttribute('aria-pressed', 'false');
+  return b;
+}
+
+export function createFloatingSearchPanel(view) {
+  const dom = document.createElement('div');
+  dom.className = 'plume-search';
+  dom.setAttribute('role', 'region');
+  dom.setAttribute('aria-label', '页内查找与替换');
+
+  let query = getSearchQuery(view.state);
+  let replaceOpen = !!view.state.field(replaceExpandedField, false) && !view.state.readOnly;
+
+  // 第一行：折叠替换开关 + 查找框 + 计数 + 选项 + 上/下一个 + 关闭
+  const findRow = document.createElement('div');
+  findRow.className = 'plume-search-row';
+
+  const toggleRepBtn = makeIconBtn(
+    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>',
+    '展开 / 收起替换 (Ctrl+H)',
+    'plume-search-chevron',
+  );
+
+  const findWrap = document.createElement('div');
+  findWrap.className = 'plume-search-field';
+
+  const findInput = document.createElement('input');
+  findInput.type = 'text';
+  findInput.className = 'plume-search-input plume-search-find';
+  findInput.placeholder = '查找…';
+  findInput.setAttribute('main-field', 'true');
+  findInput.setAttribute('aria-label', '查找内容');
+  findInput.spellcheck = false;
+  findInput.value = query.search;
+
+  const countEl = document.createElement('span');
+  countEl.className = 'plume-search-count';
+
+  findWrap.append(findInput, countEl);
+
+  const caseBtn = makeToggleBtn('Aa', '区分大小写');
+  const wordBtn = makeToggleBtn('ab', '整词匹配');
+  const regexpBtn = makeToggleBtn('.*', '正则表达式');
+
+  const prevBtn = makeIconBtn(
+    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>',
+    '上一个匹配 (Shift+Enter)',
+  );
+  const nextBtn = makeIconBtn(
+    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>',
+    '下一个匹配 (Enter)',
+  );
+  const closeBtn = makeIconBtn(
+    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
+    '关闭 (Esc)',
+  );
+
+  findRow.append(toggleRepBtn, findWrap, caseBtn, wordBtn, regexpBtn, prevBtn, nextBtn, closeBtn);
+
+  // 第二行：替换框 + 替换 + 全部替换
+  const repRow = document.createElement('div');
+  repRow.className = 'plume-search-row plume-search-replace-row';
+
+  const repInput = document.createElement('input');
+  repInput.type = 'text';
+  repInput.className = 'plume-search-input plume-search-replace';
+  repInput.placeholder = '替换为…';
+  repInput.setAttribute('aria-label', '替换内容');
+  repInput.spellcheck = false;
+  repInput.value = query.replace;
+
+  const repOneBtn = document.createElement('button');
+  repOneBtn.type = 'button';
+  repOneBtn.className = 'plume-search-act';
+  repOneBtn.textContent = '替换';
+  repOneBtn.title = '替换当前匹配 (Enter)';
+
+  const repAllBtn = document.createElement('button');
+  repAllBtn.type = 'button';
+  repAllBtn.className = 'plume-search-act';
+  repAllBtn.textContent = '全部';
+  repAllBtn.title = '替换全部匹配';
+
+  repRow.append(repInput, repOneBtn, repAllBtn);
+  dom.append(findRow, repRow);
+
+  const commitQuery = () => {
+    const next = new SearchQuery({
+      search: findInput.value,
+      caseSensitive: caseBtn.classList.contains('is-on'),
+      regexp: regexpBtn.classList.contains('is-on'),
+      wholeWord: wordBtn.classList.contains('is-on'),
+      replace: repInput.value,
+    });
+    if (!next.eq(query)) {
+      query = next;
+      view.dispatch({ effects: setSearchQuery.of(next) });
+    }
+  };
+
+  const syncUi = (state) => {
+    const ro = !!state.readOnly;
+    toggleRepBtn.hidden = ro;
+    const showRep = !ro && replaceOpen;
+    repRow.hidden = !showRep;
+    toggleRepBtn.classList.toggle('is-open', showRep);
+
+    caseBtn.classList.toggle('is-on', !!query.caseSensitive);
+    caseBtn.setAttribute('aria-pressed', String(!!query.caseSensitive));
+    wordBtn.classList.toggle('is-on', !!query.wholeWord);
+    wordBtn.setAttribute('aria-pressed', String(!!query.wholeWord));
+    regexpBtn.classList.toggle('is-on', !!query.regexp);
+    regexpBtn.setAttribute('aria-pressed', String(!!query.regexp));
+
+    const stats = countSearchMatches(state, query);
+    const label = formatMatchCount(query, stats);
+    countEl.textContent = label;
+    countEl.classList.toggle('is-empty', !!query.search && (stats.total === 0 || !query.valid));
+    prevBtn.disabled = stats.total === 0;
+    nextBtn.disabled = stats.total === 0;
+    repOneBtn.disabled = ro || stats.total === 0;
+    repAllBtn.disabled = ro || stats.total === 0;
+  };
+
+  findInput.addEventListener('input', () => {
+    commitQuery();
+    syncUi(view.state);
+  });
+  repInput.addEventListener('input', () => {
+    commitQuery();
+  });
+
+  const bindToggle = (btn) => {
+    btn.addEventListener('click', () => {
+      btn.classList.toggle('is-on');
+      commitQuery();
+      syncUi(view.state);
+      findInput.focus();
+    });
+  };
+  bindToggle(caseBtn);
+  bindToggle(wordBtn);
+  bindToggle(regexpBtn);
+
+  toggleRepBtn.addEventListener('click', () => {
+    if (view.state.readOnly) return;
+    replaceOpen = !replaceOpen;
+    view.dispatch({ effects: setReplaceExpanded.of(replaceOpen) });
+    syncUi(view.state);
+    if (replaceOpen) repInput.focus();
+    else findInput.focus();
+  });
+
+  prevBtn.addEventListener('click', () => {
+    commitQuery();
+    findPrevious(view);
+    findInput.focus();
+  });
+  nextBtn.addEventListener('click', () => {
+    commitQuery();
+    findNext(view);
+    findInput.focus();
+  });
+  repOneBtn.addEventListener('click', () => {
+    if (view.state.readOnly) return;
+    commitQuery();
+    replaceNext(view);
+    repInput.focus();
+  });
+  repAllBtn.addEventListener('click', () => {
+    if (view.state.readOnly) return;
+    commitQuery();
+    replaceAll(view);
+    repInput.focus();
+  });
+  closeBtn.addEventListener('click', () => {
+    closeSearchPanel(view);
+    view.focus();
+  });
+
+  dom.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSearchPanel(view);
+      view.focus();
+      return;
+    }
+    if (e.key === 'Enter' && e.target === findInput) {
+      e.preventDefault();
+      e.stopPropagation();
+      commitQuery();
+      if (e.shiftKey) findPrevious(view);
+      else findNext(view);
+      findInput.focus();
+      return;
+    }
+    if (e.key === 'Enter' && e.target === repInput) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!view.state.readOnly) {
+        commitQuery();
+        if (e.ctrlKey || e.metaKey) replaceAll(view);
+        else replaceNext(view);
+      }
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'h') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!view.state.readOnly) {
+        replaceOpen = true;
+        view.dispatch({ effects: setReplaceExpanded.of(true) });
+        syncUi(view.state);
+        repInput.focus();
+        repInput.select();
+      }
+    }
+  });
+
+  syncUi(view.state);
+
+  return {
+    dom,
+    top: true,
+    mount() {
+      findInput.focus();
+      findInput.select();
+    },
+    update(u) {
+      const extQuery = getSearchQuery(u.state);
+      let queryChanged = false;
+      if (!extQuery.eq(query)) {
+        query = extQuery;
+        queryChanged = true;
+        if (document.activeElement !== findInput) findInput.value = query.search;
+        if (document.activeElement !== repInput) repInput.value = query.replace;
+      }
+      const nextRep = !!u.state.field(replaceExpandedField, false) && !u.state.readOnly;
+      const repChanged = nextRep !== replaceOpen;
+      if (repChanged) replaceOpen = nextRep;
+      if (queryChanged || repChanged || u.docChanged || u.selectionSet) {
+        syncUi(u.state);
+      }
+    },
+  };
+}

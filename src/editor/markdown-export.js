@@ -2,6 +2,7 @@ import katexCss from 'katex/dist/katex.min.css?raw';
 import { ensureKatex } from './inline-text.js';
 import { buildExportCss } from './export-style.js';
 import { esc, unesc, inline, renderMarkdown, slugify } from './markdown-render.js';
+import { applyHeadingNumbersToHtml } from './outline.js';
 
 export { esc, unesc, inline, renderMarkdown, slugify };
 
@@ -24,9 +25,10 @@ const READY_SCRIPT = `<script>
 
 export function exportHtml(
   markdown,
-  { title = 'Plume', bare = false, theme, template, mode = 'screen', readyScript = false } = {}
+  { title = 'Plume', bare = false, theme, template, mode = 'screen', readyScript = false, headingNumbering = false } = {}
 ) {
-  const body = renderMarkdown(markdown);
+  const rendered = renderMarkdown(markdown);
+  const body = headingNumbering ? applyHeadingNumbersToHtml(rendered) : rendered;
   if (bare) {
     return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">

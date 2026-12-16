@@ -15,6 +15,8 @@
  *   ] }
  */
 
+import { t } from '../i18n.js';
+
 export function createMenubar({ bar, pop, menus, run, backLabel = '返回' }) {
   let openId = null; // 当前展开的菜单 id
   let activeIndex = -1; // 展开时键盘高亮的条目序号
@@ -43,6 +45,9 @@ export function createMenubar({ bar, pop, menus, run, backLabel = '返回' }) {
   const side = document.createElement('aside');
   side.className = 'menu-side';
 
+  const sideNav = document.createElement('div');
+  sideNav.className = 'menu-side-nav';
+
   for (const menu of menus) {
     const btn = document.createElement('button');
     btn.className = 'mb-item';
@@ -51,13 +56,21 @@ export function createMenubar({ bar, pop, menus, run, backLabel = '返回' }) {
     btn.setAttribute('role', 'menuitem');
     btn.tabIndex = -1;
 
+    if (menu.icon) {
+      const icon = document.createElement('span');
+      icon.className = 'mb-icon';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.innerHTML = menu.icon;
+      btn.appendChild(icon);
+    }
     const label = document.createElement('span');
+    label.className = 'mb-label';
     label.textContent = menu.label;
     btn.appendChild(label);
     if (menu.mnemonic) {
       const m = document.createElement('span');
       m.className = 'mb-mnemonic';
-      m.textContent = `(${menu.mnemonic})`;
+      m.textContent = menu.mnemonic;
       btn.appendChild(m);
     }
 
@@ -66,15 +79,21 @@ export function createMenubar({ bar, pop, menus, run, backLabel = '返回' }) {
       e.stopPropagation();
       openMenu(menu.id);
     });
-    side.appendChild(btn);
+    sideNav.appendChild(btn);
   }
+  const sideFoot = document.createElement('div');
+  sideFoot.className = 'menu-side-foot';
+  sideFoot.textContent = t('menu.navHint');
+  side.append(sideNav, sideFoot);
 
   const stage = document.createElement('div');
   stage.className = 'menu-stage';
+  const stageHead = document.createElement('div');
+  stageHead.className = 'menu-stage-head';
   const stageTitle = document.createElement('h2');
   stageTitle.className = 'menu-stage-title';
-  stage.appendChild(stageTitle);
-  stage.appendChild(pop);
+  stageHead.appendChild(stageTitle);
+  stage.append(stageHead, pop);
   panel.append(side, stage);
   document.body.appendChild(panel);
 
@@ -100,6 +119,7 @@ export function createMenubar({ bar, pop, menus, run, backLabel = '返回' }) {
       menu.render(pop, {
         run: (cmd) => run(cmd),
         close: () => close({ restoreFocus: true }),
+        refresh: () => openMenu(menu.id),
       });
       return [];
     }
@@ -107,19 +127,39 @@ export function createMenubar({ bar, pop, menus, run, backLabel = '返回' }) {
     return currentRows;
   }
 
-  /** 渲染一组命令行到 pop。source 可以是数组，也可以是返回数组的函数（从子菜单返回时重新求值以刷新勾选态）。 */
+  /** 渲染一组命令行到 pop。支持 { type: 'group', label } 分组卡片与子菜单下钻。 */
   function renderList(source) {
     currentList = source;
     const list = typeof source === 'function' ? source() : source;
     pop.replaceChildren();
     const rows = [];
     const items = []; // 和 rows 一一对应，KeyboardEvent 里按下标取回原始条目
+    let container = null;
+    const ensureCard = () => {
+      if (!container) {
+        container = document.createElement('div');
+        container.className = 'menu-group-card';
+        pop.appendChild(container);
+      }
+      return container;
+    };
+
     for (const it of list) {
+      if (it.type === 'group') {
+        const heading = document.createElement('div');
+        heading.className = 'menu-group-label';
+        heading.textContent = it.label;
+        pop.appendChild(heading);
+        container = document.createElement('div');
+        container.className = 'menu-group-card';
+        pop.appendChild(container);
+        continue;
+      }
       if (it.type === 'sep') {
         const sep = document.createElement('div');
         sep.className = 'menu-sep';
         sep.setAttribute('role', 'separator');
-        pop.appendChild(sep);
+        ensureCard().appendChild(sep);
         continue;
       }
       if (it.type === 'back') {
@@ -143,6 +183,7 @@ export function createMenubar({ bar, pop, menus, run, backLabel = '返回' }) {
         rows.push(row);
         items.push({ type: 'back' });
         pop.appendChild(row);
+        container = null;
         continue;
       }
       const row = document.createElement('div');
@@ -155,7 +196,9 @@ export function createMenubar({ bar, pop, menus, run, backLabel = '返回' }) {
 
       const mark = document.createElement('span');
       mark.className = 'menu-mark';
-      mark.textContent = it.checked && it.checked() ? (it.radio ? '●' : '✓') : '';
+      const isChecked = !!(it.checked && it.checked());
+      if (isChecked) row.classList.add('is-checked');
+      mark.textContent = isChecked ? (it.radio ? '●' : '✓') : '';
       row.appendChild(mark);
 
       const label = document.createElement('span');
@@ -172,7 +215,7 @@ export function createMenubar({ bar, pop, menus, run, backLabel = '返回' }) {
       if (it.submenu) {
         const arrow = document.createElement('span');
         arrow.className = 'menu-sub';
-        arrow.textContent = '▸';
+        arrow.textContent = '›';
         arrow.setAttribute('aria-hidden', 'true');
         row.appendChild(arrow);
       }
@@ -191,7 +234,7 @@ export function createMenubar({ bar, pop, menus, run, backLabel = '返回' }) {
 
       rows.push(row);
       items.push(it);
-      pop.appendChild(row);
+      ensureCard().appendChild(row);
     }
     currentRows = rows;
     currentItems = items;
@@ -420,9 +463,10 @@ export function createMenubar({ bar, pop, menus, run, backLabel = '返回' }) {
     refreshLabels: () => {
       for (const menu of menus) {
         const btn = side.querySelector(`.mb-item[data-menu="${menu.id}"]`);
-        const span = btn?.querySelector('span');
+        const span = btn?.querySelector('.mb-label');
         if (span) span.textContent = menu.label;
       }
+      sideFoot.textContent = t('menu.navHint');
       if (openId) openMenu(openId);
     },
   };

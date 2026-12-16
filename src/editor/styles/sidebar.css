@@ -1,14 +1,46 @@
 /* ---------------- 文件树 ---------------- */
 
 .ft-root {
-  padding: 8px 6px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 4px 6px 6px;
   font-size: 11px;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--text-faint);
+  border-radius: 6px;
+}
+.ft-root-name {
+  min-width: 0;
+  flex: 1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.ft-sort-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.ft-sort-btn:hover {
+  background: var(--hover-bg);
+  color: var(--text);
+}
+.ft-root.is-drop-target,
+#file-tree.is-drop-target {
+  outline: 1px dashed var(--accent);
+  background: var(--accent-soft);
 }
 
 .ft-context {

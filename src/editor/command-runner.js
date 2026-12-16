@@ -1,4 +1,5 @@
 import { EditorSelection } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { redo, undo } from "@codemirror/commands";
 import { openSearchPanel } from "@codemirror/search";
 import { olPrefix, quotePrefix, taskPrefix, ulPrefix } from "./editor-formatting.js";
@@ -14,8 +15,10 @@ import { renderSelectionForClipboard, resolveImageForClipboard } from "./clipboa
 import { ensureKatex } from "./inline-text.js";
 import { renderWeChatHtml } from "./wechat-html.js";
 import { shortcutGroups, shortcutNotes } from "./shortcuts.js";
-import { THEMES, applyAppearanceCommand, applyTheme, currentThemeId } from "./theme.js";
-import { t } from "../i18n.js";
+import { THEMES, applyAppearanceCommand, applyTheme, currentThemeId, getAppearance, updateAppearance } from "./theme.js";
+import { RECENT_KEY } from "./storage-keys.js";
+import { logError } from "./logger.js";
+import { setLocale, t } from "../i18n.js";
 
 /**
  * 编辑器命令注册与分发器：统一承接菜单栏、命令面板、快捷键、工具栏与宿主的命令调用。
@@ -44,7 +47,9 @@ export function createCommandRunner({
   doExportEpub,
   doExportLatex,
   doExportPng,
-  openSettings,
+  openMenu,
+  exportSettings,
+  importSettings,
   openThemeStore,
   showLicense,
   requestClose,
@@ -52,7 +57,7 @@ export function createCommandRunner({
   insertLink,
   pickImage,
   uploadDocumentImages,
-  openImageSettings,
+  cleanUnusedImages,
   pickTableSize,
   insertToc,
   insertFence,
@@ -172,6 +177,7 @@ export function createCommandRunner({
     const { html, plain } = await renderWeChatHtml(md, {
       themeId,
       imageResolver: (srcUrl) => resolveImageForClipboard(srcUrl, targetDir),
+      headingNumbering: !!getAppearance().headingNumbering,
     });
     try {
       if (window.ClipboardItem) {
@@ -271,7 +277,17 @@ export function createCommandRunner({
     "export-epub": doExportEpub,
     "export-latex": doExportLatex,
     "export-png": doExportPng,
-    settings: openSettings,
+    "export-settings": () => exportSettings?.(),
+    "import-settings": () => importSettings?.(),
+    "clear-recent": () => {
+      try {
+        localStorage.removeItem(RECENT_KEY);
+      } catch {
+        /* ignore */
+      }
+      flash("最近打开已清空");
+    },
+    settings: () => openMenu?.("theme"),
     "theme-store": openThemeStore,
     license: showLicense,
     "close-window": () => requestClose(),
@@ -283,7 +299,8 @@ export function createCommandRunner({
     link: () => insertLink(),
     image: pickImage,
     "upload-document-images": uploadDocumentImages,
-    "image-settings": openImageSettings,
+    "clean-unused-images": () => cleanUnusedImages?.(),
+    "image-settings": () => openMenu?.("image"),
     table: pickTableSize,
     toc: () => insertToc(),
     fence: () => insertFence(),
@@ -337,23 +354,39 @@ export function createCommandRunner({
     "toggle-tabs": () => shell.toggleTabsVisible(),
     "source-mode": () => {
       const on = !view.state.field(sourceModeField, false);
-      view.dispatch({
-        effects: [setSourceMode.of(on), refreshDecorations.of(null)],
-      });
+      const primaryAnchor = view.lineBlockAtHeight(view.scrollDOM.scrollTop).from;
       const sv = getSplitView();
-      if (sv) {
-        sv.dispatch({
-          effects: [setSourceMode.of(on), refreshDecorations.of(null)],
-        });
-      }
+      const splitAnchor = sv ? sv.lineBlockAtHeight(sv.scrollDOM.scrollTop).from : 0;
       document.body.classList.toggle("source-mode", on);
+      const toggleViewSource = (target, anchorPos) => {
+        if (!target) return;
+        target.dispatch({
+          effects: [
+            setSourceMode.of(on),
+            refreshDecorations.of(null),
+            EditorView.scrollIntoView(anchorPos, { y: "start", yMargin: 0 }),
+          ],
+        });
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => {
+            if (!target.dom?.isConnected) return;
+            const pos = Math.min(anchorPos, target.state.doc.length);
+            target.dispatch({
+              effects: EditorView.scrollIntoView(pos, { y: "start", yMargin: 0 }),
+            });
+          });
+        }
+      };
+      toggleViewSource(view, primaryAnchor);
+      toggleViewSource(sv, splitAnchor);
       shell.setSourceMode(on);
       flash(on ? "源代码模式：开" : "源代码模式：关");
-      activeView().focus();
+      activeView().contentDOM.focus({ preventScroll: true });
     },
     "read-mode": () => toggleReadMode?.(),
     focus: () => {
       const on = document.body.classList.toggle("focus-mode");
+      shell.setFocusMode(on);
       view.dispatch({ effects: refreshDecorations.of(null) });
       getSplitView()?.dispatch({ effects: refreshDecorations.of(null) });
       flash(on ? "专注模式：开" : "专注模式：关");
@@ -412,6 +445,14 @@ export function createCommandRunner({
       const ok = await window.studio?.openThemeFolder?.();
       if (ok === false) flash("无法打开主题目录");
     },
+    "open-logs": async () => {
+      if (!window.studio?.openLogFolder) {
+        flash("浏览器模式下日志保存在内存，可在控制台执行 window.__plumeLogs() 查看");
+        return;
+      }
+      const ok = await window.studio.openLogFolder();
+      if (ok === false) flash("无法打开日志目录");
+    },
     shortcuts: openShortcuts,
     "check-update": () => updater.checkForUpdate(),
     about: async () => {
@@ -419,7 +460,7 @@ export function createCommandRunner({
       showInfo({
         icon: true,
         title: "关于 Plume",
-        message: `Plume ${info.version || "0.3.0"}`,
+        message: `Plume ${info.version || "0.4.0"}`,
         detail:
           "Tauri + Rust + Vue + CodeMirror 6 的所见即所得 Markdown 编辑器。\n" +
           "编辑器内核是 CodeMirror 6，文件服务与目录监听由 Rust 提供。\n\n" +
@@ -451,6 +492,16 @@ export function createCommandRunner({
       applyAppearanceCommand(cmd.slice("appearance:".length));
       return;
     }
+    if (cmd.startsWith("export-template:")) {
+      const tpl = cmd.slice("export-template:".length);
+      updateAppearance({ exportTemplate: tpl });
+      flash(`导出模板：${t("settings.exportTemplate." + tpl)}`);
+      return;
+    }
+    if (cmd.startsWith("locale:")) {
+      setLocale(cmd.slice("locale:".length));
+      return;
+    }
     if (cmd.startsWith("recent:")) {
       openRecent(readRecent()[Number(cmd.slice(7))]);
       return;
@@ -460,9 +511,13 @@ export function createCommandRunner({
     try {
       const result = fn();
       if (result && typeof result.catch === "function") {
-        result.catch((err) => flash("操作失败：" + (err?.message || err)));
+        result.catch((err) => {
+          logError(`command:${cmd}`, err);
+          flash("操作失败：" + (err?.message || err));
+        });
       }
     } catch (err) {
+      logError(`command:${cmd}`, err);
       flash("操作失败：" + (err?.message || err));
     }
   }
