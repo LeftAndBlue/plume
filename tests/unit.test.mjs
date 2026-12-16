@@ -119,6 +119,7 @@ import { parseMarkdownBlocks } from '../src/editor/markdown-blocks.js';
 import { markdownToDocx } from '../src/editor/docx-export.js';
 import { declaredShortcuts, normAccel, shortcutGroups } from '../src/editor/shortcuts.js';
 import { buildOutline } from '../src/editor/outline.js';
+import { createOutlineSync } from '../src/editor/outline-sync.js';
 import { markdownToEpub, markdownToLatex, markdownToRtf } from '../src/editor/text-export.js';
 import { detectCode } from '../src/editor/paste-code.js';
 import { createEditorFormatting } from '../src/editor/editor-formatting.js';
@@ -2682,4 +2683,84 @@ test('全量审查回归：短行移列不写 undefined、表格只读拦截、�
     globalThis.document = prevDoc;
     globalThis.Element = prevEl;
   }
+});
+
+test('TaskWidget.eq 忽略绝对 pos 位移：上方输入不重建下方任务勾选框，勾选态切换仍重绘', () => {
+  const a = new TaskWidget(true, 10);
+  const b = new TaskWidget(true, 15);
+  const c = new TaskWidget(false, 15);
+  assert.equal(a.eq(b), true, '仅 pos 顺移时应视为相等，复用原 DOM 避免重播勾选动画');
+  assert.equal(b.eq(c), false, 'checked 状态变化时必须重建 DOM');
+});
+
+test('outline-sync 文档变更时实时映射标题 pos：防抖窗口内连续输入不触发大纲高亮上下乱蹿', () => {
+  const docText = '## 上方章节\n\n- [ ] 待办\n\n# 123\n\n- [x] 1\n- [x] 2';
+  let st = EditorState.create({
+    doc: docText,
+    selection: { anchor: docText.indexOf('待办') + 2 },
+  });
+  const shell = {
+    outlineItems: [],
+    outlineCurrent: -1,
+    outlineCollapsed: {},
+    splitPath: null,
+    sourceMode: false,
+    setOutline(items) { this.outlineItems = items; },
+    setOutlineCurrent(i) { this.outlineCurrent = i; },
+  };
+  const view = {
+    get state() { return st; },
+    scrollDOM: {
+      scrollTop: 0,
+      clientHeight: 600,
+      scrollHeight: 600,
+      addEventListener() {},
+    },
+    lineBlockAt(pos) {
+      const lineNo = st.doc.lineAt(pos).number;
+      return { top: (lineNo - 1) * 24, bottom: lineNo * 24 };
+    },
+    requestMeasure({ read, write }) {
+      write(read());
+    },
+  };
+
+  const sync = createOutlineSync({
+    shell,
+    getActiveView: () => view,
+    getPrimaryView: () => view,
+    sidebarVisible: () => true,
+    sideView: () => 'outline',
+    recordJumpOrigin: () => {},
+  });
+
+  sync.renderOutline();
+  assert.equal(shell.outlineCurrent, 0, '初始光标在「上方章节」内');
+  const oldNextHeadingPos = shell.outlineItems[1].pos;
+
+  // 在「待办」末尾连续插入 12 个字符，使新光标位置超过 `# 123` 的旧 pos
+  const insertAt = st.selection.main.head;
+  const tr = st.update({
+    changes: { from: insertAt, insert: '123456789012' },
+    selection: { anchor: insertAt + 12 },
+  });
+  st = tr.state;
+  assert.ok(st.selection.main.head > oldNextHeadingPos, '新光标已越过下方标题的旧偏移');
+
+  // 200ms 防抖尚未到期前，调用 scheduleOutline(tr.changes) + syncOutlineCurrent()
+  sync.scheduleOutline(tr.changes);
+  sync.syncOutlineCurrent();
+
+  assert.equal(shell.outlineCurrent, 0, '标题 pos 已实时映射，高亮不得误跳到下方的 # 123');
+  assert.equal(
+    shell.outlineItems[1].pos,
+    st.doc.toString().indexOf('# 123'),
+    '展示层大纲项 pos 也应实时对齐最新文档坐标',
+  );
+
+  // 光标真正移到 # 123 之后，高亮再切到 1
+  const h2Pos = st.doc.toString().indexOf('# 123');
+  st = st.update({ selection: { anchor: h2Pos + 2 } }).state;
+  sync.syncOutlineCurrent();
+  assert.equal(shell.outlineCurrent, 1);
 });

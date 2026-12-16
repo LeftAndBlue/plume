@@ -170,7 +170,7 @@ const view = new EditorView({
           if (u.docChanged) {
             setDirty(true);
             scheduleAutosave();
-            if (shell.activePane === "primary") scheduleOutline();
+            if (shell.activePane === "primary") scheduleOutline(u.changes);
           }
           if ((u.docChanged || u.selectionSet) && shell.activePane === "primary") scheduleStatus();
           if (u.selectionSet) {

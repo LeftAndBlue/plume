@@ -35,7 +35,9 @@ export class TaskWidget extends WidgetType {
     this.pos = pos;
   }
   eq(other) {
-    return other.checked === this.checked && other.pos === this.pos;
+    // pos 会随上方文本增删顺移；点击时已优先通过 view.posAtDOM(el) 动态定位。
+    // 不把 pos 纳入 eq，避免上方输入导致下方任务框 DOM 被重建并反复触发 cm-task-pop 动画。
+    return other.checked === this.checked;
   }
   toDOM(view) {
     const el = document.createElement('span');

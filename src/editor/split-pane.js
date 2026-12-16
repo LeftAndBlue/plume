@@ -209,7 +209,7 @@ export function createSplitPane({
                 if (u.docChanged && !suppressSplitDirty) {
                   setSplitDirty(true);
                   scheduleSplitAutosave();
-                  if (shell.activePane === 'split') scheduleOutline();
+                  if (shell.activePane === 'split') scheduleOutline(u.changes);
                 }
                 if ((u.docChanged || u.selectionSet) && shell.activePane === 'split') scheduleStatus();
                 if (u.selectionSet) {

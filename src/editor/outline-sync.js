@@ -23,7 +23,24 @@ export function createOutlineSync({
   /** 折叠状态以 Pinia 为准（组件切换后调 refreshOutline 重算）。 */
   let outlineCollapsed = new Set();
 
-  function scheduleOutline() {
+  /**
+   * 文档增删时立刻映射缓存的标题偏移，避免 200ms 防抖重扫前用旧 pos 对比新光标导致高亮来回跳动。
+   */
+  function mapOutlinePositions(changes) {
+    if (!changes || typeof changes.mapPos !== 'function' || !outlineItems.length) return;
+    const oldLen = typeof changes.length === 'number' ? changes.length : Infinity;
+    for (const it of outlineItems) {
+      it.pos = changes.mapPos(Math.min(Math.max(0, it.pos), oldLen), 1);
+    }
+    if (Array.isArray(shell.outlineItems) && shell.outlineItems.length === outlineItems.length) {
+      for (let i = 0; i < outlineItems.length; i++) {
+        shell.outlineItems[i].pos = outlineItems[i].pos;
+      }
+    }
+  }
+
+  function scheduleOutline(changes) {
+    mapOutlinePositions(changes);
     clearTimeout(outlineTimer);
     outlineTimer = setTimeout(renderOutline, 200);
   }
