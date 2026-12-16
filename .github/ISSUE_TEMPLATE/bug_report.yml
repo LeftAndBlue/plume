@@ -1,0 +1,47 @@
+name: Bug 反馈 / Bug Report
+description: 反馈软件异常、界面错位、崩溃或与预期不符的问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！若问题涉及界面显示或交互，欢迎直接把截图粘贴到下方文本框中。
+  - type: textarea
+    id: summary
+    attributes:
+      label: 问题描述
+      description: 简明说明遇到了什么问题，以及预期应该怎样表现。
+      placeholder: 例如：展开折叠详情块后向上滚动，页面出现跳动……
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 列出能稳定复现的操作步骤（如涉及特定 Markdown 语法，可贴最小示例）。
+      placeholder: |
+        1. 打开或新建包含……的文档
+        2. 执行……操作
+        3. 观察到……
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 运行环境
+      description: 若从 Plume「帮助 → 反馈问题与建议」跳转，此项会自动填充。
+      placeholder: |
+        - Plume 版本：0.4.0
+        - 操作系统：Windows 11
+        - 主题 / 语言：White / zh-CN
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志或截图（可选）
+      description: 请勿包含个人隐私、文档原文或密钥；完整日志文件可在 Plume「帮助 → 打开日志目录」获取。
+      render: text
+    validations:
+      required: false

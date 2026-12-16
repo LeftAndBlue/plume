@@ -1,0 +1,31 @@
+name: 功能建议 / Feature Request
+description: 提出新功能想法、交互优化或写作体验改进建议
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎分享你的使用场景和改进想法！
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景 / 痛点
+      description: 你在什么写作场景下遇到了不便？
+      placeholder: 例如：在整理长文档图片时，希望能够……
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的效果
+      description: 你希望 Plume 提供怎样的交互或能力？（可附参考截图或示例）
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 当前版本与环境（可选）
+      description: 若从 Plume「帮助 → 反馈问题与建议」跳转，此项会自动填充。
+    validations:
+      required: false

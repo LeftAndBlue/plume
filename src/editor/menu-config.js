@@ -110,6 +110,7 @@ export function buildPaletteCommands() {
     { category: t('palette.cat.theme'), label: t('palette.headingNumbering'), cmd: 'appearance:heading-num', keywords: 'heading number 标题 编号 自动编号' },
     { category: t('palette.cat.help'), label: t('palette.shortcuts'), cmd: 'shortcuts', accel: ACCEL.shortcuts, keywords: 'shortcuts keymap 快捷键' },
     { category: t('palette.cat.help'), label: t('palette.openLogs'), cmd: 'open-logs', keywords: 'logs log error 日志 报错' },
+    { category: t('palette.cat.help'), label: t('palette.feedback'), cmd: 'feedback', keywords: 'feedback issue bug github 反馈 建议 报错' },
   ];
   const themeCmds = THEMES.map((th) => ({
     category: t('palette.cat.theme'),
@@ -772,6 +773,7 @@ export function createMenus({
         { type: 'group', label: t('menuGroup.support') },
         { label: t('menu.shortcuts'), cmd: 'shortcuts', accel: ACCEL.shortcuts },
         { label: t('menu.openLogs'), cmd: 'open-logs' },
+        { label: t('menu.feedback'), cmd: 'feedback' },
         { label: t('menu.checkUpdate'), cmd: 'check-update' },
         { type: 'group', label: t('menuGroup.about') },
         { label: t('menu.license'), cmd: 'license' },

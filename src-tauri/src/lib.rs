@@ -58,6 +58,7 @@ fn cmd_err(e: AnyErr) -> String {
 struct AppInfo {
     version: String,
     platform: String,
+    arch: String,
     tauri: String,
     user_theme_dir: String,
 }
@@ -74,6 +75,7 @@ fn app_info(app: AppHandle) -> Result<AppInfo, String> {
     Ok(AppInfo {
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: std::env::consts::OS.to_string(),
+        arch: std::env::consts::ARCH.to_string(),
         tauri: "2".to_string(),
         user_theme_dir: dir.to_string_lossy().to_string(),
     })
@@ -190,6 +192,15 @@ fn log_open_folder(app: AppHandle) -> Result<bool, String> {
     let dir = logger::resolve_log_dir(&app)?;
     opener::open(&dir).map_err(|e| e.to_string())?;
     Ok(true)
+}
+
+#[tauri::command]
+fn log_read_recent(
+    app: AppHandle,
+    max_lines: Option<usize>,
+    max_bytes: Option<usize>,
+) -> Result<logger::RecentLogs, String> {
+    logger::read_recent_logs(&app, max_lines, max_bytes)
 }
 
 /* ---------------- 文档读写 ---------------- */
@@ -835,6 +846,7 @@ pub fn run() {
             log_append,
             log_dir_path,
             log_open_folder,
+            log_read_recent,
             file_open,
             folder_open,
             file_read,

@@ -135,6 +135,8 @@ function createStudio() {
     appendLog: (payload) => invoke('log_append', { payload }).catch(() => null),
     logDirPath: () => invoke('log_dir_path'),
     openLogFolder: () => invoke('log_open_folder'),
+    readRecentLogs: (maxLines = 40, maxBytes = 12000) =>
+      invoke('log_read_recent', { maxLines, maxBytes }),
 
     // 拼写检查直接使用 WebView2 的系统引擎，没有 Electron 那种词典下载链路。
     setSpellcheck: () => Promise.resolve({ enabled: true }),

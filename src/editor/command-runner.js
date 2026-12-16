@@ -18,6 +18,7 @@ import { shortcutGroups, shortcutNotes } from "./shortcuts.js";
 import { THEMES, applyAppearanceCommand, applyTheme, currentThemeId, getAppearance, updateAppearance } from "./theme.js";
 import { RECENT_KEY } from "./storage-keys.js";
 import { logError } from "./logger.js";
+import { openFeedbackModal } from "./feedback.js";
 import { setLocale, t } from "../i18n.js";
 
 /**
@@ -453,6 +454,12 @@ export function createCommandRunner({
       const ok = await window.studio.openLogFolder();
       if (ok === false) flash("无法打开日志目录");
     },
+    feedback: () =>
+      openFeedbackModal({
+        openSheet,
+        flash,
+        openLogs: () => commands["open-logs"](),
+      }),
     shortcuts: openShortcuts,
     "check-update": () => updater.checkForUpdate(),
     about: async () => {
@@ -460,7 +467,7 @@ export function createCommandRunner({
       showInfo({
         icon: true,
         title: "关于 Plume",
-        message: `Plume ${info.version || "0.4.0"}`,
+        message: `Plume ${info.version || "0.4.1"}`,
         detail:
           "Tauri + Rust + Vue + CodeMirror 6 的所见即所得 Markdown 编辑器。\n" +
           "编辑器内核是 CodeMirror 6，文件服务与目录监听由 Rust 提供。\n\n" +

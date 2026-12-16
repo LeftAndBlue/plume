@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Plume 使用指南（快捷键与语法示例）
+    url: https://github.com/LeftAndBlue/plume/blob/main/USAGE.md
+    about: 查阅 Plume 的全部 Markdown 语法、斜杠命令与快捷键说明
+  - name: 下载最新版本（Releases）
+    url: https://github.com/LeftAndBlue/plume/releases
+    about: 反馈前可先确认是否已升级到最新版本

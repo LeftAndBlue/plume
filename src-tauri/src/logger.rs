@@ -1,5 +1,5 @@
 use chrono::Local;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -21,6 +21,14 @@ pub struct LogPayload {
     pub message: String,
     pub stack: Option<String>,
     pub context: Option<String>,
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentLogs {
+    pub file_name: Option<String>,
+    pub content: String,
+    pub truncated: bool,
 }
 
 pub fn resolve_log_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -129,6 +137,83 @@ pub fn append_log(app: &AppHandle, payload: LogPayload) -> Result<String, String
     Ok(path.to_string_lossy().to_string())
 }
 
+fn read_recent_logs_from_dir(dir: &Path, max_lines: usize, max_bytes: usize) -> Result<RecentLogs, String> {
+    let max_lines = max_lines.clamp(1, 200);
+    let max_bytes = max_bytes.clamp(512, 32_768);
+    if !dir.exists() {
+        return Ok(RecentLogs {
+            file_name: None,
+            content: String::new(),
+            truncated: false,
+        });
+    }
+
+    let mut candidates: Vec<(SystemTime, String, PathBuf)> = Vec::new();
+    let entries = fs::read_dir(dir).map_err(|e| e.to_string())?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.starts_with("plume-") || !name.ends_with(".log") {
+            continue;
+        }
+        let modified = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        candidates.push((modified, name.to_string(), path));
+    }
+
+    // 优先按最后修改时间，其次按文件名倒序选最新日志
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    let Some((_, file_name, latest_path)) = candidates.into_iter().next() else {
+        return Ok(RecentLogs {
+            file_name: None,
+            content: String::new(),
+            truncated: false,
+        });
+    };
+
+    let raw = fs::read_to_string(&latest_path).map_err(|e| e.to_string())?;
+    let all_lines: Vec<&str> = raw.lines().collect();
+    let mut truncated = all_lines.len() > max_lines;
+    let slice = if truncated {
+        &all_lines[all_lines.len() - max_lines..]
+    } else {
+        &all_lines[..]
+    };
+    let mut joined = slice.join("\n");
+    if joined.len() > max_bytes {
+        truncated = true;
+        let mut start = joined.len() - max_bytes;
+        while start < joined.len() && !joined.is_char_boundary(start) {
+            start += 1;
+        }
+        // 尽量从下一完整行起截，避免首行残缺
+        if let Some(nl) = joined[start..].find('\n') {
+            if start + nl + 1 < joined.len() {
+                start += nl + 1;
+            }
+        }
+        joined = joined[start..].to_string();
+    }
+
+    Ok(RecentLogs {
+        file_name: Some(file_name),
+        content: joined,
+        truncated,
+    })
+}
+
+pub fn read_recent_logs(app: &AppHandle, max_lines: Option<usize>, max_bytes: Option<usize>) -> Result<RecentLogs, String> {
+    let dir = resolve_log_dir(app)?;
+    read_recent_logs_from_dir(&dir, max_lines.unwrap_or(40), max_bytes.unwrap_or(12_000))
+}
+
 pub fn install_panic_hook() {
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -153,4 +238,41 @@ pub fn install_panic_hook() {
         }
         prev(info);
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("plume-logger-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn read_recent_logs_handles_empty_dir() {
+        let dir = temp_dir("empty");
+        let res = read_recent_logs_from_dir(&dir, 40, 12_000).unwrap();
+        assert_eq!(res.file_name, None);
+        assert!(res.content.is_empty());
+        assert!(!res.truncated);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_recent_logs_picks_latest_and_truncates_lines() {
+        let dir = temp_dir("lines");
+        fs::write(dir.join("other.txt"), "ignore me").unwrap();
+        fs::write(dir.join("plume-2026-01-01.log"), "old line").unwrap();
+        let lines: Vec<String> = (1..=10).map(|i| format!("[ERROR] line {i}")).collect();
+        fs::write(dir.join("plume-2026-12-16.log"), lines.join("\n")).unwrap();
+
+        let res = read_recent_logs_from_dir(&dir, 3, 12_000).unwrap();
+        assert_eq!(res.file_name.as_deref(), Some("plume-2026-12-16.log"));
+        assert!(res.truncated);
+        assert_eq!(res.content, "[ERROR] line 8\n[ERROR] line 9\n[ERROR] line 10");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

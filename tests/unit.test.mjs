@@ -20,6 +20,12 @@ import {
 } from '../src/editor/link-complete.js';
 import { canDropIntoDir, sortTreeEntries } from '../src/components/file-tree-utils.js';
 import { extractMarkdownImageRefs, findUnusedImageEntries, formatByteSize } from '../src/editor/image-cleanup.js';
+import {
+  buildDiagnosticClipboardText,
+  buildGitHubIssueUrl,
+  formatEnvironmentBlock,
+  sanitizeFeedbackLogs,
+} from '../src/editor/feedback.js';
 import { updateImageAttrs } from '../src/editor/extrasText.js';
 import { fitLine, lineVerticalBounds, trimVertical } from '../src/editor/selection-fit.js';
 import { createFsOpsUI } from '../src/editor/fs-ops-ui.js';
@@ -3568,4 +3574,90 @@ test('本地未引用图片扫描：识别 Markdown 与 HTML 图片引用（含�
   );
   assert.deepEqual(unused.map((u) => u.abs), ['C:/docs/assets/orphan.png']);
   assert.equal(formatByteSize(4096), '4.0 KB');
+});
+
+test('GitHub Issues 反馈模块：日志脱敏、URL 预填与超长截断及模板对齐', () => {
+  const dirty = [
+    '[2026-12-16] [ERROR] open C:\\Users\\Alice\\Desktop\\secret.md failed',
+    'path=/Users/bob/notes.md token="abc123456" password=qwerty',
+    'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig',
+    'url=https://admin:pass123@img.example.com/api ghp_1234567890abcdef1234567890',
+  ].join('\n');
+  const clean = sanitizeFeedbackLogs(dirty);
+  assert.ok(clean.includes('C:\\Users\\<user>\\Desktop\\secret.md'), 'Windows 路径用户名应脱敏');
+  assert.ok(clean.includes('/Users/<user>/notes.md'), 'POSIX 路径用户名应脱敏');
+  assert.equal(clean.includes('Alice'), false);
+  assert.equal(clean.includes('bob'), false);
+  assert.equal(clean.includes('abc123456'), false);
+  assert.equal(clean.includes('qwerty'), false);
+  assert.equal(clean.includes('eyJhbGciOiJIUzI1NiJ9'), false);
+  assert.equal(clean.includes('pass123'), false);
+  assert.equal(clean.includes('ghp_1234567890'), false);
+
+  const env = formatEnvironmentBlock({
+    version: '0.4.0',
+    platform: 'windows',
+    arch: 'x86_64',
+    tauri: '2',
+    theme: 'night',
+    locale: 'zh-CN',
+    userAgent: 'Mozilla/5.0 Chrome/131.0.0.0 Edg/131.0.2903.51',
+  });
+  assert.ok(env.includes('Plume: v0.4.0') && env.includes('windows (x86_64)') && env.includes('Edge 131.0.2903.51'));
+
+  const bugRes = buildGitHubIssueUrl({
+    type: 'bug',
+    title: '折叠块滚动异常',
+    summary: '展开后上滚跳动',
+    environment: env,
+    logs: dirty,
+  });
+  assert.equal(bugRes.logsTruncated, false);
+  const bugUrl = new URL(bugRes.url);
+  assert.equal(bugUrl.searchParams.get('template'), 'bug_report.yml');
+  assert.equal(bugUrl.searchParams.get('labels'), 'bug');
+  assert.equal(bugUrl.searchParams.get('title'), '[Bug] 折叠块滚动异常');
+  assert.equal(bugUrl.searchParams.get('summary'), '展开后上滚跳动');
+  assert.ok(bugUrl.searchParams.get('logs').includes('C:\\Users\\<user>\\'));
+
+  const featRes = buildGitHubIssueUrl({
+    type: 'feature',
+    title: '[Feature] 自定义导出页眉',
+    summary: '希望 PDF 带页码',
+    environment: env,
+    logs: dirty,
+  });
+  const featUrl = new URL(featRes.url);
+  assert.equal(featUrl.searchParams.get('template'), 'feature_request.yml');
+  assert.equal(featUrl.searchParams.get('labels'), 'enhancement');
+  assert.equal(featUrl.searchParams.get('title'), '[Feature] 自定义导出页眉');
+  assert.equal(featUrl.searchParams.get('problem'), '希望 PDF 带页码');
+  assert.equal(featUrl.searchParams.get('logs'), null, '功能建议不应附带错误日志');
+
+  // 超长日志截断：保证不超过 maxUrlLength 且保留最新末尾行
+  const hugeLog = Array.from({ length: 120 }, (_, i) => `[ERROR] 第 ${i + 1} 条测试日志 detail=payload-${i + 1}`).join('\n');
+  const trimmed = buildGitHubIssueUrl({
+    type: 'bug',
+    title: '长日志截断测试',
+    environment: env,
+    logs: hugeLog,
+    maxUrlLength: 1800,
+  });
+  assert.equal(trimmed.logsTruncated, true);
+  assert.ok(trimmed.url.length <= 1800, `截断后 URL 长度应 <= 1800，实际 ${trimmed.url.length}`);
+  const trimmedLogs = new URL(trimmed.url).searchParams.get('logs') || '';
+  assert.ok(trimmedLogs.includes('第 120 条测试日志'), '应保留日志末尾最新记录');
+
+  const clip = buildDiagnosticClipboardText({ environment: env, logs: dirty });
+  assert.ok(clip.includes('Plume: v0.4.0') && clip.includes('C:\\Users\\<user>\\') && !clip.includes('Alice'));
+
+  // 确认模板文件与菜单/命令面板接入完备
+  const tplDir = path.join(ROOT, '.github/ISSUE_TEMPLATE');
+  const bugTpl = fs.readFileSync(path.join(tplDir, 'bug_report.yml'), 'utf8');
+  const featTpl = fs.readFileSync(path.join(tplDir, 'feature_request.yml'), 'utf8');
+  const cfgTpl = fs.readFileSync(path.join(tplDir, 'config.yml'), 'utf8');
+  assert.ok(bugTpl.includes('id: summary') && bugTpl.includes('id: environment') && bugTpl.includes('id: logs'));
+  assert.ok(featTpl.includes('id: problem') && featTpl.includes('id: environment'));
+  assert.ok(cfgTpl.includes('USAGE.md'));
+  assert.ok(buildPaletteCommands().some((c) => c.cmd === 'feedback'));
 });
