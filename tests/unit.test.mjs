@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseAst } from 'rollup/parseAst';
 
-import { EditorState, RangeSet } from '@codemirror/state';
+import { Compartment, EditorState, RangeSet, StateEffect } from '@codemirror/state';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { EditorView, RectangleMarker } from '@codemirror/view';
 import { highlightSelectionMatches, search, SearchQuery } from '@codemirror/search';
@@ -128,6 +128,7 @@ import {
 import { renderWeChatHtml, styleWeChatHtml } from '../src/editor/wechat-html.js';
 import { renderMarkdown, sanitizeExportUrl } from '../src/editor/markdown-render.js';
 import { createTabsManager } from '../src/editor/tabs.js';
+import { createFileIO } from '../src/editor/file-io.js';
 import { resolveSrc, setDocBase } from '../src/editor/widgets.js';
 import {
   clearAllDraftEntries,
@@ -3660,4 +3661,261 @@ test('GitHub Issues 反馈模块：日志脱敏、URL 预填与超长截断及�
   assert.ok(featTpl.includes('id: problem') && featTpl.includes('id: environment'));
   assert.ok(cfgTpl.includes('USAGE.md'));
   assert.ok(buildPaletteCommands().some((c) => c.cmd === 'feedback'));
+});
+
+test('多标签切换保持阅读进度：切离保存 scrollSnapshot、setState 前归零 scrollTop 防漂移、防快速连切覆盖且淘汰后仍可恢复', async () => {
+  const samePath = (a, b) => String(a || '').replace(/\\/g, '/').toLowerCase() === String(b || '').replace(/\\/g, '/').toLowerCase();
+  const fakeScrollEffect = StateEffect.define();
+  const historySlot = new Compartment();
+  const readOnlySlot = new Compartment();
+  const state = { path: null, dir: null, dirty: false, autosave: false, eol: '\n', bom: false, encoding: 'utf-8' };
+  const scrollDOM = { scrollTop: 0, scrollLeft: 0 };
+  const events = [];
+  let pendingMeasureWrites = [];
+
+  const makeDoc = (label, lines = 120) =>
+    Array.from({ length: lines }, (_, i) => `${label} 第 ${i + 1} 行内容用于验证多标签滚动位置恢复`).join('\n');
+  const diskFiles = new Map([
+    ['C:/docs/doc1.md', makeDoc('DOC1', 200)],
+    ['C:/docs/doc2.md', makeDoc('DOC2', 180)],
+  ]);
+  for (let i = 3; i <= 12; i++) {
+    diskFiles.set(`C:/docs/doc${i}.md`, makeDoc(`DOC${i}`, 60));
+  }
+
+  let currentState = EditorState.create({
+    doc: '',
+    extensions: [historySlot.of([]), readOnlySlot.of([])],
+  });
+  const viewState = { scrollTarget: null };
+  const dispatchedEffects = [];
+  const scrollTopAtSetState = [];
+
+  const view = {
+    scrollDOM,
+    viewState,
+    get state() {
+      return currentState;
+    },
+    setState(next) {
+      scrollTopAtSetState.push(scrollDOM.scrollTop);
+      events.push({ type: 'setState', scrollTop: scrollDOM.scrollTop });
+      currentState = next;
+    },
+    scrollSnapshot() {
+      const top = scrollDOM.scrollTop;
+      const lineNum = Math.max(1, Math.min(currentState.doc.lines, Math.floor(top / 28) + 1));
+      const line = currentState.doc.line(lineNum);
+      const yMargin = (lineNum - 1) * 28 - top;
+      return fakeScrollEffect.of({
+        range: { head: line.from, anchor: line.from },
+        yMargin,
+        xMargin: scrollDOM.scrollLeft,
+        isSnapshot: true,
+      });
+    },
+    dispatch(spec) {
+      const effects = spec.effects ? (Array.isArray(spec.effects) ? spec.effects : [spec.effects]) : [];
+      currentState = currentState.update(spec).state;
+      dispatchedEffects.push(effects);
+      const snap = effects.find((e) => e.is?.(fakeScrollEffect));
+      if (snap) {
+        viewState.scrollTarget = snap.value;
+      } else if (spec.scrollIntoView) {
+        viewState.scrollTarget = null;
+        scrollDOM.scrollTop = 0;
+        scrollDOM.scrollLeft = 0;
+      }
+    },
+    requestMeasure(req) {
+      pendingMeasureWrites.push(() => {
+        if (viewState.scrollTarget?.isSnapshot) {
+          const pos = Math.min(viewState.scrollTarget.range.head, currentState.doc.length);
+          const lineNum = currentState.doc.lineAt(pos).number;
+          scrollDOM.scrollTop = (lineNum - 1) * 28 - viewState.scrollTarget.yMargin;
+          scrollDOM.scrollLeft = viewState.scrollTarget.xMargin;
+          viewState.scrollTarget = null;
+        }
+        req?.read?.(view);
+        req?.write?.(null, view);
+      });
+    },
+  };
+
+  const flushMeasure = () => {
+    const queue = pendingMeasureWrites;
+    pendingMeasureWrites = [];
+    for (const fn of queue) fn();
+  };
+
+  const shell = {
+    readMode: false,
+    sourceMode: false,
+    syncTabs: () => {},
+    setWordGoal: () => {},
+    setSaveError: () => {},
+    bumpFileTree: () => {},
+  };
+
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevWindow = globalThis.window;
+  globalThis.requestAnimationFrame = (cb) => {
+    cb(0);
+    return 1;
+  };
+  globalThis.window = {};
+
+  try {
+    let fileIO = null;
+    const tabs = createTabsManager({
+      state,
+      view,
+      shell,
+      samePath,
+      settleCurrentDocument: async () => true,
+      openDiskDoc: (r, opts) => fileIO.openDiskDoc(r, opts),
+      loadDoc: (c, p, opts) => fileIO.loadDoc(c, p, opts),
+      flash: () => {},
+      storage: createMockStorage(),
+      getStudio: () => ({
+        readFile: async (p) => ({ path: p, content: diskFiles.get(p), encoding: 'utf-8' }),
+      }),
+    });
+    fileIO = createFileIO({
+      state,
+      view,
+      shell,
+      historySlot,
+      readOnlySlot,
+      tabs,
+      samePath,
+      setDirty: (v) => { state.dirty = v; },
+      writeDraft: () => {},
+      settleCurrentDocument: async () => true,
+      setDocBase: () => {},
+      cancelCellEditor: () => {},
+      forgetMissingPastes: () => {},
+      settlePastedImages: async (c) => c,
+      getWordGoal: () => 0,
+      updateStatus: () => {},
+      renderOutline: () => {},
+      sidebarVisible: () => false,
+      sideView: () => 'outline',
+      openSheet: () => {},
+      flash: () => {},
+    });
+
+    // 1. 打开 doc1 并滚动到 1840px
+    fileIO.openDiskDoc({ path: 'C:/docs/doc1.md', content: diskFiles.get('C:/docs/doc1.md'), encoding: 'utf-8' });
+    flushMeasure();
+    scrollDOM.scrollTop = 1840;
+
+    // 2. 打开 doc2 并滚动到 620px
+    fileIO.openDiskDoc({ path: 'C:/docs/doc2.md', content: diskFiles.get('C:/docs/doc2.md'), encoding: 'utf-8' });
+    flushMeasure();
+    assert.equal(scrollDOM.scrollTop, 0, '首次打开新文档应停在顶部');
+    scrollDOM.scrollTop = 620;
+
+    // 3. 切回 doc1：setState 前 scrollTop 必须先归零（防止 CM6 重建 HeightOracle 后正向漂移/锁死文末），
+    //    且 measure 后精确恢复到 1840px
+    await tabs.openTab('C:/docs/doc1.md');
+    assert.equal(scrollTopAtSetState.at(-1), 0, 'view.setState 前共享 scrollDOM.scrollTop 必须先归零');
+    flushMeasure();
+    assert.equal(scrollDOM.scrollTop, 1840, '切回 doc1 必须恢复原阅读位置 1840px');
+
+    // 4. 频繁往返切换多次，两边进度不得漂移或滑向末尾
+    for (let round = 0; round < 5; round++) {
+      await tabs.openTab('C:/docs/doc2.md');
+      assert.equal(scrollTopAtSetState.at(-1), 0);
+      flushMeasure();
+      assert.equal(scrollDOM.scrollTop, 620, `第 ${round + 1} 轮切回 doc2 应保持 620px`);
+
+      await tabs.openTab('C:/docs/doc1.md');
+      assert.equal(scrollTopAtSetState.at(-1), 0);
+      flushMeasure();
+      assert.equal(scrollDOM.scrollTop, 1840, `第 ${round + 1} 轮切回 doc1 应保持 1840px`);
+    }
+
+    // 5. 快速连切保护：切到 doc2 后在 measure 尚未落地前立刻切回 doc1，doc2 的 620px 快照不得被 0 覆盖
+    await tabs.openTab('C:/docs/doc2.md');
+    assert.equal(scrollDOM.scrollTop, 0, 'measure 尚未落地前 scrollTop 仍为 0');
+    await tabs.openTab('C:/docs/doc1.md');
+    flushMeasure();
+    assert.equal(scrollDOM.scrollTop, 1840, '快速连切回 doc1 仍保持 1840px');
+    await tabs.openTab('C:/docs/doc2.md');
+    flushMeasure();
+    assert.equal(scrollDOM.scrollTop, 620, '快速连切后 doc2 原先的 620px 快照不得丢失');
+
+    // 6. 打开超过 MAX_CACHED_TAB_STATES (8) 个标签触发 LRU 淘汰 doc1.editorState 后，再切回 doc1 仍可恢复进度
+    for (let i = 3; i <= 12; i++) {
+      fileIO.openDiskDoc({ path: `C:/docs/doc${i}.md`, content: diskFiles.get(`C:/docs/doc${i}.md`), encoding: 'utf-8' });
+      flushMeasure();
+    }
+    const doc1Tab = tabs.documentTabs.find((t) => samePath(t.path, 'C:/docs/doc1.md'));
+    assert.equal(doc1Tab.editorState, null, '超过 LRU 上限后 doc1.editorState 应被淘汰释放内存');
+    assert.ok(doc1Tab.scrollSnapshot, 'LRU 淘汰 editorState 时应保留 scrollSnapshot');
+    await tabs.openTab('C:/docs/doc1.md');
+    flushMeasure();
+    assert.equal(scrollDOM.scrollTop, 1840, 'editorState 淘汰后重新打开 doc1 仍应恢复 1840px');
+
+    // 7. restoreScroll: false（分栏提升/互换场景）不得注入旧标签的滚动快照
+    const beforeCount = dispatchedEffects.length;
+    fileIO.loadDoc(diskFiles.get('C:/docs/doc2.md'), 'C:/docs/doc2.md', { snapshotOld: false, restoreScroll: false });
+    const latestEffects = dispatchedEffects.slice(beforeCount).flat();
+    assert.equal(
+      latestEffects.some((e) => e.is?.(fakeScrollEffect)),
+      false,
+      'restoreScroll:false 时不应派发缓存的 scrollSnapshot',
+    );
+  } finally {
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.window = prevWindow;
+  }
+});
+
+test('fs-ops-ui openTreePath 点击当前已打开主栏文件时直接聚焦返回，不重复触发重载', async () => {
+  let readCalls = 0;
+  let openCalls = 0;
+  let focusedPane = null;
+  let viewFocused = 0;
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    studio: {
+      readFile: async (p) => {
+        readCalls++;
+        return { path: p, content: '# hi', encoding: 'utf-8' };
+      },
+    },
+  };
+  try {
+    const fsOps = createFsOpsUI({
+      state: { path: 'C:\\docs\\a.md', dir: 'C:\\docs', dirty: false },
+      shell: { dir: 'C:\\docs', bumpFileTree: () => {} },
+      getPrimaryView: () => ({ focus: () => { viewFocused++; } }),
+      getSplitState: () => ({ path: null }),
+      getSplitView: () => null,
+      setDirty: () => {},
+      syncWindowChrome: () => {},
+      settleCurrentDocument: async () => true,
+      settleSplitDocument: async () => true,
+      closeSplit: async () => true,
+      loadDoc: () => {},
+      openDiskDoc: () => { openCalls++; },
+      focusPane: (p) => { focusedPane = p; },
+      recordJumpOrigin: () => {},
+      remapDocumentTabs: () => {},
+      removeDocumentTabsUnder: () => {},
+      syncTabs: () => {},
+      openSheet: () => {},
+      closeSettings: () => {},
+      flash: () => {},
+    });
+    await fsOps.openTreePath('c:/docs/A.md');
+    assert.equal(readCalls, 0, '点击当前活动文件不应重复读盘');
+    assert.equal(openCalls, 0, '点击当前活动文件不应重复调用 openDiskDoc');
+    assert.equal(focusedPane, 'primary');
+    assert.equal(viewFocused, 1);
+  } finally {
+    globalThis.window = prevWindow;
+  }
 });

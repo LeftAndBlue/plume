@@ -154,6 +154,11 @@ export function createFsOpsUI({
   let openSeq = 0;
 
   async function openTreePath(path) {
+    if (state.path && samePath(path, state.path)) {
+      focusPane('primary');
+      getPrimaryView()?.focus();
+      return;
+    }
     const splitState = getSplitState();
     const splitView = getSplitView();
     if (splitState.path && samePath(path, splitState.path)) {

@@ -26,14 +26,34 @@ export function createTabsManager({
   onFocusPane = null,
   onRestoreSplit = null,
 }) {
-  /** @type {Array<{ path: string, editorState: any, untitled?: boolean, title?: string, dirty?: boolean, lastUsed?: number }>} */
+  /** @type {Array<{ path: string, editorState: any, scrollSnapshot?: any, untitled?: boolean, title?: string, dirty?: boolean, lastUsed?: number }>} */
   const documentTabs = [];
   const MAX_CACHED_TAB_STATES = 8;
   let tabTouchSeq = 0;
   let openSeq = 0;
   let untitledSeq = 0;
+  let pendingScrollRestoreKey = null;
 
   const activeKey = () => state.path || state.untitledId || null;
+
+  function captureScrollSnapshot() {
+    if (typeof view?.scrollSnapshot !== 'function') return null;
+    try {
+      return view.scrollSnapshot();
+    } catch {
+      return null;
+    }
+  }
+
+  function markScrollRestorePending(key) {
+    pendingScrollRestoreKey = key || null;
+  }
+
+  function clearScrollRestorePending(key = null) {
+    if (!key || (pendingScrollRestoreKey && samePath(pendingScrollRestoreKey, key))) {
+      pendingScrollRestoreKey = null;
+    }
+  }
 
   function pruneTabStates() {
     const curKey = activeKey();
@@ -197,20 +217,34 @@ export function createTabsManager({
     }
   }
 
-  function snapshotDocumentTab(oldKey = activeKey()) {
+  function snapshotDocumentTab(oldKey = activeKey(), { captureScroll = true } = {}) {
     if (!tabsEnabled || !oldKey) return;
     let tab = documentTabs.find((item) => samePath(item.path, oldKey));
     if (!tab) {
       if (isUntitledTabKey(oldKey)) return;
-      tab = { path: oldKey, editorState: null, lastUsed: 0 };
+      tab = { path: oldKey, editorState: null, scrollSnapshot: null, lastUsed: 0 };
       documentTabs.push(tab);
     }
     tab.lastUsed = ++tabTouchSeq;
     if (samePath(oldKey, activeKey())) {
       tab.editorState = view.state;
+      // 目标标签刚切入且滚动快照尚未经 CM6 measure 落地前，不得用未恢复的 scrollTop 覆盖原快照
+      const restorePending =
+        (pendingScrollRestoreKey && samePath(oldKey, pendingScrollRestoreKey)) ||
+        !!view?.viewState?.scrollTarget?.isSnapshot;
+      if (captureScroll && !restorePending) {
+        const snap = captureScrollSnapshot();
+        if (snap) tab.scrollSnapshot = snap;
+      }
       if (tab.untitled) tab.dirty = !!state.dirty;
       pruneTabStates();
     }
+  }
+
+  function findTabScrollSnapshot(pathOrName) {
+    if (!pathOrName) return null;
+    const found = documentTabs.find((item) => samePath(item.path, pathOrName)) || null;
+    return found?.scrollSnapshot || null;
   }
 
   function findCachedTab(pathOrName, text) {
@@ -231,10 +265,12 @@ export function createTabsManager({
     if (!tabsEnabled) return;
     const oldIndex = oldKey ? documentTabs.findIndex((item) => samePath(item.path, oldKey)) : -1;
     const existingNew = documentTabs.findIndex((item) => samePath(item.path, newPath));
+    const prevScroll = oldIndex >= 0 ? (documentTabs[oldIndex].scrollSnapshot ?? null) : null;
     if (oldIndex >= 0 && existingNew < 0 && !samePath(oldKey, newPath)) {
       documentTabs[oldIndex] = {
         path: newPath,
         editorState: view.state,
+        scrollSnapshot: captureScrollSnapshot() || prevScroll,
         lastUsed: ++tabTouchSeq,
       };
       pruneTabStates();
@@ -471,6 +507,9 @@ export function createTabsManager({
     createUntitledTab,
     snapshotDocumentTab,
     findCachedTab,
+    findTabScrollSnapshot,
+    markScrollRestorePending,
+    clearScrollRestorePending,
     replaceTabPath,
     openTab,
     closeTab,

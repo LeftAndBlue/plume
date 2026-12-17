@@ -102,7 +102,10 @@ watch(
   () => {
     progress.value = 0;
     showBackTop.value = false;
-    nextTick(() => syncScroll());
+    nextTick(() => {
+      syncScroll();
+      onScroll();
+    });
   },
 );
 

@@ -340,7 +340,7 @@ export function createSplitPane({
     const nextSel = splitView.state.selection.main;
     const nextScroll = splitView.scrollDOM.scrollTop;
     await closeSplit({ settle: false });
-    loadDoc(nextText, nextPath, { snapshotOld: false });
+    loadDoc(nextText, nextPath, { snapshotOld: false, restoreScroll: false });
     Object.assign(state, nextMeta);
     const view = getPrimaryView();
     view.dispatch({
@@ -386,7 +386,7 @@ export function createSplitPane({
     };
     // 先清空 splitPath 再加载主编辑区，避免 snapshot/sync 冲突
     splitState.path = right.path;
-    loadDoc(right.text, right.path, { snapshotOld: false });
+    loadDoc(right.text, right.path, { snapshotOld: false, restoreScroll: false });
     Object.assign(state, { eol: right.eol, bom: right.bom, encoding: right.encoding });
     setDirty(right.dirty);
     view.dispatch({

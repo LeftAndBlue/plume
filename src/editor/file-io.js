@@ -70,7 +70,13 @@ export function createFileIO({
   function loadDoc(
     content,
     pathOrName,
-    { keepHistory = false, snapshotOld = true, preserveDraft = false, untitledTab = null } = {},
+    {
+      keepHistory = false,
+      snapshotOld = true,
+      preserveDraft = false,
+      untitledTab = null,
+      restoreScroll = true,
+    } = {},
   ) {
     clearTimeout(autosaveTimer);
     Object.assign(state, detectDocFormat(content));
@@ -83,6 +89,7 @@ export function createFileIO({
     const previousTab = untitledTab
       ? (untitledTab.editorState ? untitledTab : null)
       : (!keepHistory && isFullPath ? tabs.findCachedTab(pathOrName, text) : null);
+    const nextTabKey = isFullPath ? pathOrName : (untitledTab ? untitledTab.path : null);
     cancelCellEditor();
     state.path = isFullPath ? pathOrName : null;
     state.dir = isFullPath ? pathOrName.replace(/[\\/][^\\/]*$/, '') : null;
@@ -93,18 +100,51 @@ export function createFileIO({
     forgetMissingPastes(text);
     const nextBase = window.studio && isFullPath ? docBaseUrl(state.dir) : null;
     setDocBase(nextBase);
+
+    const resetScrollTop = () => {
+      if (view.scrollDOM) {
+        view.scrollDOM.scrollTop = 0;
+        view.scrollDOM.scrollLeft = 0;
+      }
+    };
+    const scheduleClearPendingRestore = (key) => {
+      if (!key || typeof tabs.markScrollRestorePending !== 'function') return;
+      tabs.markScrollRestorePending(key);
+      const finish = () => tabs.clearScrollRestorePending?.(key);
+      if (typeof view.requestMeasure === 'function') {
+        view.requestMeasure({
+          read: () => null,
+          write: () => {
+            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(finish);
+            else finish();
+          },
+        });
+      } else if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(finish);
+      } else {
+        finish();
+      }
+    };
+
     if (previousTab) {
       const roExts = shell.readMode ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [];
+      const savedSnap = restoreScroll ? (previousTab.scrollSnapshot || null) : null;
+      // 切状态前归零共享滚动容器：避免 CM6 setState 重建 HeightOracle 后把旧文档残留 scrollTop
+      // 当成新文档偏移，在 measure() 阶段持续向下漂移并触发 isScrolledToBottom 锁死在文末。
+      resetScrollTop();
       view.setState(previousTab.editorState);
-      view.dispatch({
-        effects: [
-          setDocBaseEffect.of(nextBase),
-          setSourceMode.of(!!shell.sourceMode),
-          ...(readOnlySlot ? [readOnlySlot.reconfigure(roExts)] : []),
-          refreshDecorations.of(null),
-        ],
-      });
+      const effects = [
+        setDocBaseEffect.of(nextBase),
+        setSourceMode.of(!!shell.sourceMode),
+        ...(readOnlySlot ? [readOnlySlot.reconfigure(roExts)] : []),
+        refreshDecorations.of(null),
+        ...(savedSnap ? [savedSnap] : []),
+      ];
+      view.dispatch({ effects });
+      if (savedSnap) scheduleClearPendingRestore(nextTabKey);
+      else tabs.clearScrollRestorePending?.();
     } else if (keepHistory) {
+      tabs.clearScrollRestorePending?.();
       const changes =
         text !== view.state.doc.toString()
           ? { from: 0, to: view.state.doc.length, insert: text }
@@ -116,21 +156,35 @@ export function createFileIO({
         scrollIntoView: true,
       });
     } else {
+      const savedSnap =
+        restoreScroll && isFullPath && typeof tabs.findTabScrollSnapshot === 'function'
+          ? tabs.findTabScrollSnapshot(pathOrName)
+          : null;
+      const snapHead = savedSnap?.value?.range?.head;
+      const canUseSavedSnap = !!savedSnap && (typeof snapHead !== 'number' || snapHead <= text.length);
+      resetScrollTop();
       view.dispatch({ effects: historySlot.reconfigure([]) });
+      const effects = [
+        historySlot.reconfigure(history()),
+        setDocBaseEffect.of(nextBase),
+        ...(canUseSavedSnap ? [savedSnap] : []),
+      ];
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: text },
         selection: { anchor: 0 },
-        scrollIntoView: true,
-        effects: [historySlot.reconfigure(history()), setDocBaseEffect.of(nextBase)],
+        ...(canUseSavedSnap ? {} : { scrollIntoView: true }),
+        effects,
         annotations: Transaction.addToHistory.of(false),
       });
+      if (canUseSavedSnap) scheduleClearPendingRestore(nextTabKey);
+      else tabs.clearScrollRestorePending?.();
     }
     setDirty(untitledTab ? !!untitledTab.dirty : false, { preserveDraft: preserveDraft || !!untitledTab });
     if (isFullPath) {
       if (keepHistory) tabs.replaceTabPath(oldTabKey, pathOrName);
-      else tabs.snapshotDocumentTab(pathOrName);
+      else tabs.snapshotDocumentTab(pathOrName, { captureScroll: false });
     } else if (untitledTab) {
-      tabs.snapshotDocumentTab(untitledTab.path);
+      tabs.snapshotDocumentTab(untitledTab.path, { captureScroll: false });
     }
     tabs.syncTabs();
     updateStatus('');
