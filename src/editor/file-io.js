@@ -262,7 +262,7 @@ export function createFileIO({
 
   async function saveAs() {
     const content = view.state.doc.toString();
-    const oldPath = state.path;
+    const oldDraftKey = state.path || state.untitledId || null;
     if (!window.studio) {
       browserDownload(state.untitledTitle || '未命名.md', serializeForDisk(content, state), 'text/markdown');
       setDirty(false);
@@ -276,7 +276,7 @@ export function createFileIO({
     const settled = await settlePastedImages(content, p);
     if (settled !== content) await window.studio.saveFile(p, serializeForDisk(settled, state), 'utf-8');
     const { eol, bom } = state;
-    removeDraftEntry(oldPath);
+    removeDraftEntry(oldDraftKey);
     loadDoc(settled, p, { keepHistory: true });
     state.eol = eol;
     state.bom = bom;

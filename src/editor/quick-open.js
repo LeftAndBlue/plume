@@ -16,6 +16,8 @@ export function createQuickOpen({
   settleCurrentDocument,
   openDiskDoc,
   openSearchHit,
+  openTab = null,
+  openPath = null,
   samePath,
   getCommands = () => [],
   getRecentFiles = () => [],
@@ -24,22 +26,36 @@ export function createQuickOpen({
 }) {
   const baseName = (p) => String(p || "").split(/[\\/]/).pop() || p;
   const dirName = (p) => String(p || "").replace(/[\\/][^\\/]*$/, "");
+  const isUntitledKey = (p) => /^untitled:\/\//i.test(String(p || ""));
 
   function buildFallbackFiles() {
     const out = [];
     const seen = [];
-    const add = (p, sourceLabel) => {
-      if (!p || samePath(p, state.path) || seen.some((x) => samePath(x, p))) return;
+    const curKey = state.path || state.untitledId || null;
+    const add = (p, sourceLabel, { title = "", untitled = false, isOpenTab = false } = {}) => {
+      if (!p || samePath(p, curKey) || seen.some((x) => samePath(x, p))) return;
+      if (untitled && typeof openTab !== "function") return;
       seen.push(p);
       out.push({
         path: p,
-        name: baseName(p),
-        dir: dirName(p),
+        name: untitled ? (title || "未命名.md") : baseName(p),
+        dir: untitled ? "" : dirName(p),
         sourceLabel,
+        untitled,
+        isOpenTab,
       });
     };
-    for (const tab of getOpenTabs() || []) add(tab.path, t("quick.openTabTag"));
-    for (const p of getRecentFiles() || []) add(p, t("quick.recentTag"));
+    for (const tab of getOpenTabs() || []) {
+      const untitled = !!tab?.untitled || isUntitledKey(tab?.path);
+      add(tab?.path, t("quick.openTabTag"), {
+        title: tab?.title || "",
+        untitled,
+        isOpenTab: true,
+      });
+    }
+    for (const p of getRecentFiles() || []) {
+      if (!isUntitledKey(p)) add(p, t("quick.recentTag"));
+    }
     return out;
   }
 
@@ -131,6 +147,14 @@ export function createQuickOpen({
         close();
         if (item.line > 0 && typeof openSearchHit === "function") {
           await openSearchHit(item);
+          return;
+        }
+        if (item.isOpenTab && typeof openTab === "function") {
+          await openTab(item.path);
+          return;
+        }
+        if (typeof openPath === "function") {
+          await openPath(item.path);
           return;
         }
         if (samePath(item.path, state.path)) return;

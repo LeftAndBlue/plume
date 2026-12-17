@@ -232,9 +232,17 @@ function rawText(node) {
   return node.children.map(rawText).join('');
 }
 
-function sanitizeUrl(url) {
+function sanitizeUrl(url, { allowDataImage = false } = {}) {
   const s = String(url || '').trim();
-  if (!s || /^javascript:/i.test(s) || /^vbscript:/i.test(s)) return '';
+  if (!s) return '';
+  const compact = s.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+  if (compact.startsWith('javascript:') || compact.startsWith('vbscript:')) return '';
+  if (compact.startsWith('data:')) {
+    if (allowDataImage && /^data:image\/(png|jpe?g|gif|webp|bmp|avif);/i.test(compact)) {
+      return s;
+    }
+    return '';
+  }
   return s;
 }
 
@@ -286,7 +294,7 @@ function serializeInline(nodes, ctx) {
       continue;
     }
     if (tag === 'img') {
-      const src = sanitizeUrl(attrs.src || attrs['data-src']);
+      const src = sanitizeUrl(attrs.src || attrs['data-src'], { allowDataImage: true });
       if (!src) continue;
       // 跳过 1x1 追踪像素
       if (attrs.width === '1' && attrs.height === '1') continue;

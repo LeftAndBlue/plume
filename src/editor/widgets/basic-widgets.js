@@ -88,7 +88,8 @@ export class HrWidget extends WidgetType {
     return 24;
   }
   eq(other) {
-    return other.pos === this.pos;
+    // 分割线 DOM 与绝对偏移无关：上方输入文本时不销毁重建下方全部 <hr>
+    return other instanceof HrWidget;
   }
   toDOM() {
     const d = document.createElement('div');
@@ -116,14 +117,39 @@ export class TocWidget extends WidgetType {
   get estimatedHeight() {
     return 68 + Math.max(1, this.headings.length) * 28;
   }
+  sameContent(other) {
+    if (!other || other.headings.length !== this.headings.length) return false;
+    for (let i = 0; i < this.headings.length; i++) {
+      const a = this.headings[i];
+      const b = other.headings[i];
+      if (a.level !== b.level || a.text !== b.text) return false;
+    }
+    return true;
+  }
+  samePositions(other) {
+    if (!other || other.headings.length !== this.headings.length) return false;
+    for (let i = 0; i < this.headings.length; i++) {
+      if (this.headings[i].pos !== other.headings[i].pos) return false;
+    }
+    return true;
+  }
   eq(other) {
-    // 标题变了目录就得重画，但标题正文在 headings 里，比引用更省事
-    return other.from === this.from && JSON.stringify(other.headings) === JSON.stringify(this.headings);
+    return other instanceof TocWidget && other.from === this.from && this.sameContent(other) && this.samePositions(other);
+  }
+  updateDOM(box, _view, oldWidget) {
+    if (!(oldWidget instanceof TocWidget) || !this.sameContent(oldWidget)) return false;
+    box._tocFrom = this.from;
+    const links = box.querySelectorAll?.('.cm-toc-item') || [];
+    for (let i = 0; i < this.headings.length && i < links.length; i++) {
+      links[i]._headingPos = this.headings[i].pos;
+    }
+    return true;
   }
   toDOM(view) {
     const box = document.createElement('nav');
     box.className = 'cm-toc';
     box.setAttribute('aria-label', '目录');
+    box._tocFrom = this.from;
     const inner = document.createElement('div');
     inner.className = 'cm-toc-box';
     box.appendChild(inner);
@@ -144,7 +170,7 @@ export class TocWidget extends WidgetType {
       e.preventDefault();
       e.stopPropagation();
       if (view.state.readOnly) return;
-      const pos = Math.min(this.from, view.state.doc.length);
+      const pos = Math.max(0, Math.min(Number(box._tocFrom ?? this.from), view.state.doc.length));
       const line = view.state.doc.lineAt(pos);
       const to = line.number < view.state.doc.lines ? line.to + 1 : line.to;
       view.dispatch({ changes: { from: line.from, to }, selection: { anchor: line.from } });
@@ -170,17 +196,19 @@ export class TocWidget extends WidgetType {
         a.textContent = h.text;
         a.title = h.text;
         a.style.paddingLeft = (h.level - min) * 14 + 'px';
+        a._headingPos = h.pos;
         a.addEventListener('mousedown', (e) => {
           e.preventDefault();
           e.stopPropagation();
-          const isFirst = h.pos === 0 || view.state.doc.lineAt(h.pos).number <= 3;
+          const targetPos = Math.max(0, Math.min(Number(a._headingPos ?? h.pos), view.state.doc.length));
+          const isFirst = targetPos === 0 || view.state.doc.lineAt(targetPos).number <= 3;
           view.dispatch({
-            selection: { anchor: h.pos },
-            effects: EditorView.scrollIntoView(h.pos, { y: 'start', yMargin: isFirst ? 80 : 64 }),
+            selection: { anchor: targetPos },
+            effects: EditorView.scrollIntoView(targetPos, { y: 'start', yMargin: isFirst ? 80 : 64 }),
           });
           if (isFirst) view.scrollDOM.scrollTop = 0;
           view.contentDOM.focus({ preventScroll: true });
-          blinkLine(view, h.pos);
+          blinkLine(view, targetPos);
         });
         list.appendChild(a);
       }
@@ -190,7 +218,8 @@ export class TocWidget extends WidgetType {
       if (e.target instanceof Element && e.target.closest('.cm-toc-head, .cm-toc-item')) return;
       e.preventDefault();
       if (view.state.readOnly) return;
-      view.dispatch({ selection: { anchor: this.from }, scrollIntoView: true });
+      const anchor = Math.max(0, Math.min(Number(box._tocFrom ?? this.from), view.state.doc.length));
+      view.dispatch({ selection: { anchor }, scrollIntoView: true });
       view.focus();
     });
     return box;

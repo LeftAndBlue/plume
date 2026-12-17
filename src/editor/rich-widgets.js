@@ -16,8 +16,12 @@ function loadMermaid() {
 }
 
 let mermaidSeq = 0;
+let lastMermaidTheme = '';
+let mermaidRenderQueue = Promise.resolve();
 const mermaidCleanups = new WeakMap();
 const mermaidHeightCache = new Map();
+const mermaidSvgCache = new Map();
+
 function rememberMermaidHeight(key, h) {
   if (!key || !(h > 0)) return;
   mermaidHeightCache.delete(key);
@@ -25,6 +29,87 @@ function rememberMermaidHeight(key, h) {
   if (mermaidHeightCache.size > 120) {
     mermaidHeightCache.delete(mermaidHeightCache.keys().next().value);
   }
+}
+
+function rememberMermaidSvg(cacheKey, svg) {
+  if (!cacheKey || !svg) return;
+  mermaidSvgCache.delete(cacheKey);
+  mermaidSvgCache.set(cacheKey, svg);
+  if (mermaidSvgCache.size > 48) {
+    mermaidSvgCache.delete(mermaidSvgCache.keys().next().value);
+  }
+}
+
+/** 为复用的缓存 SVG 字符串追加唯一实例后缀，防止同页多个相同流程图共享 marker/clipPath id 冲突。 */
+function instantiateCachedMermaidSvg(svgMarkup, suffix) {
+  const idMap = new Map();
+  let next = svgMarkup.replace(/\bid="([^"]+)"/g, (_, id) => {
+    const mapped = `${id}${suffix}`;
+    idMap.set(id, mapped);
+    return `id="${mapped}"`;
+  });
+  if (!idMap.size) return next;
+  next = next
+    .replace(/url\((['"]?)#([^)'"]+)\1\)/g, (m, q, ref) => {
+      const mapped = idMap.get(ref);
+      return mapped ? `url(${q}#${mapped}${q})` : m;
+    })
+    .replace(/\b(xlink:href|href)="#([^"]+)"/g, (m, attr, ref) => {
+      const mapped = idMap.get(ref);
+      return mapped ? `${attr}="#${mapped}"` : m;
+    });
+  for (const [oldId, mapped] of idMap) {
+    if (next.includes(`#${oldId}`)) {
+      next = next.replaceAll(`#${oldId}`, `#${mapped}`);
+    }
+  }
+  return next;
+}
+
+function enqueueMermaidRender(code, dark) {
+  const mermaidTheme = dark ? 'dark' : 'default';
+  const cacheKey = `${mermaidTheme}\0${code}`;
+  const cached = mermaidSvgCache.get(cacheKey);
+  if (cached) return Promise.resolve(cached);
+
+  const job = mermaidRenderQueue.then(async () => {
+    const hit = mermaidSvgCache.get(cacheKey);
+    if (hit) return hit;
+    const mermaid = await loadMermaid();
+    if (lastMermaidTheme !== mermaidTheme) {
+      mermaid.initialize({
+        startOnLoad: false,
+        securityLevel: 'strict',
+        theme: mermaidTheme,
+        fontFamily: 'inherit',
+        flowchart: { useMaxWidth: false },
+        sequence: { useMaxWidth: false },
+        gantt: { useMaxWidth: false },
+        class: { useMaxWidth: false },
+        state: { useMaxWidth: false },
+        er: { useMaxWidth: false },
+        journey: { useMaxWidth: false },
+      });
+      lastMermaidTheme = mermaidTheme;
+    }
+    // 必须传入离屏容器：否则 Mermaid 会在 body 下自行创建一个 div 来渲染。
+    // body 是 flex 列容器，那个临时 div 会占据文档流、压缩 #app，
+    // 表现为滚动经过流程图时状态栏上移、窗口底部多出一块空白。
+    const scratch = document.createElement('div');
+    scratch.style.cssText =
+      'position:fixed;left:-10000px;top:0;width:1200px;visibility:hidden;pointer-events:none;';
+    document.body.appendChild(scratch);
+    try {
+      const id = 'mmd-' + ++mermaidSeq;
+      const { svg } = await mermaid.render(id, code, scratch);
+      rememberMermaidSvg(cacheKey, svg);
+      return svg;
+    } finally {
+      scratch.remove();
+    }
+  });
+  mermaidRenderQueue = job.catch(() => {});
+  return job;
 }
 
 export class MermaidWidget extends WidgetType {
@@ -52,7 +137,6 @@ export class MermaidWidget extends WidgetType {
     const el = document.createElement('div');
     el.className = 'cm-mermaid';
     el.dataset.from = String(this.from);
-    el.textContent = '正在绘制图表…';
     const enterEdit = () => {
       if (view.state.readOnly) return;
       let anchor = Number(el.dataset.from ?? this.from);
@@ -70,55 +154,44 @@ export class MermaidWidget extends WidgetType {
       e.preventDefault();
       enterEdit();
     };
-    el.addEventListener('mousedown', onFallbackMouseDown);
+
+    const mountSvg = (rawSvg) => {
+      el.removeEventListener('mousedown', onFallbackMouseDown);
+      const uniqueSvg = instantiateCachedMermaidSvg(rawSvg, `-i${++mermaidSeq}`);
+      const cleanup = mountInteractiveMermaid(el, uniqueSvg, {
+        onEditSource: enterEdit,
+        onLayoutChange: () => {
+          const h = el.getBoundingClientRect?.().height || 0;
+          if (h > 0) rememberMermaidHeight(this.code, h + 16);
+          view.requestMeasure?.();
+        },
+      });
+      mermaidCleanups.set(el, cleanup);
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          if (!el.isConnected) return;
+          const h = el.getBoundingClientRect?.().height || 0;
+          if (h > 0) rememberMermaidHeight(this.code, h + 16);
+        });
+      }
+    };
 
     const dark = document.body.dataset.mode === 'dark';
-    const id = 'mmd-' + ++mermaidSeq;
-    loadMermaid()
-      .then((mermaid) => {
-        mermaid.initialize({
-          startOnLoad: false,
-          securityLevel: 'strict',
-          theme: dark ? 'dark' : 'default',
-          fontFamily: 'inherit',
-          flowchart: { useMaxWidth: false },
-          sequence: { useMaxWidth: false },
-          gantt: { useMaxWidth: false },
-          class: { useMaxWidth: false },
-          state: { useMaxWidth: false },
-          er: { useMaxWidth: false },
-          journey: { useMaxWidth: false },
-        });
-        // 必须传入离屏容器：否则 Mermaid 会在 body 下自行创建一个 div 来渲染。
-        // body 是 flex 列容器，那个临时 div 会占据文档流、压缩 #app，
-        // 表现为滚动经过流程图时状态栏上移、窗口底部多出一块空白。
-        const scratch = document.createElement('div');
-        scratch.style.cssText =
-          'position:fixed;left:-10000px;top:0;width:1200px;visibility:hidden;pointer-events:none;';
-        document.body.appendChild(scratch);
-        return mermaid
-          .render(id, this.code, scratch)
-          .finally(() => scratch.remove());
-      })
-      .then(({ svg }) => {
+    const cacheKey = `${dark ? 'dark' : 'default'}\0${this.code}`;
+    const cachedSvg = mermaidSvgCache.get(cacheKey);
+    if (cachedSvg) {
+      // 命中缓存（如虚拟滚动往返或切回标签）同步挂载，消除「正在绘制图表…」闪烁与重排版抖动
+      mountSvg(cachedSvg);
+      return el;
+    }
+
+    el.textContent = '正在绘制图表…';
+    el.addEventListener('mousedown', onFallbackMouseDown);
+
+    enqueueMermaidRender(this.code, dark)
+      .then((svg) => {
         if (!el.isConnected) return;
-        el.removeEventListener('mousedown', onFallbackMouseDown);
-        const cleanup = mountInteractiveMermaid(el, svg, {
-          onEditSource: enterEdit,
-          onLayoutChange: () => {
-            const h = el.getBoundingClientRect?.().height || 0;
-            if (h > 0) rememberMermaidHeight(this.code, h + 16);
-            view.requestMeasure?.();
-          },
-        });
-        mermaidCleanups.set(el, cleanup);
-        if (typeof requestAnimationFrame === 'function') {
-          requestAnimationFrame(() => {
-            if (!el.isConnected) return;
-            const h = el.getBoundingClientRect?.().height || 0;
-            if (h > 0) rememberMermaidHeight(this.code, h + 16);
-          });
-        }
+        mountSvg(svg);
       })
       .catch((err) => {
         if (!el.isConnected) return;
@@ -150,7 +223,11 @@ export class FrontMatterWidget extends WidgetType {
     return 56 + Math.max(1, this.fields.length) * 28;
   }
   eq(other) {
-    return JSON.stringify(other.fields) === JSON.stringify(this.fields);
+    if (!(other instanceof FrontMatterWidget) || other.fields.length !== this.fields.length) return false;
+    for (let i = 0; i < this.fields.length; i++) {
+      if (other.fields[i].key !== this.fields[i].key || other.fields[i].value !== this.fields[i].value) return false;
+    }
+    return true;
   }
   toDOM(view) {
     const el = document.createElement('div');

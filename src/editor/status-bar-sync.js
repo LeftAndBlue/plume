@@ -3,11 +3,70 @@ import { getCodeFences, isFenceDraft } from "./code-fences.js";
 import { WORD_GOAL_KEY } from "./storage-keys.js";
 import { t } from "../i18n.js";
 
-export function countWords(text) {
-  const cjk = (text.match(/[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) || []).length;
-  const rest = text.replace(/[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/g, " ");
-  const latin = (rest.match(/[A-Za-z0-9_'’-]+/g) || []).length;
+function isCjkWordCode(code) {
+  return (
+    (code >= 0x3400 && code <= 0x9fff) ||
+    (code >= 0x3040 && code <= 0x30ff) ||
+    (code >= 0xac00 && code <= 0xd7af)
+  );
+}
+
+function isLatinWordCode(code) {
+  return (
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    (code >= 48 && code <= 57) ||
+    code === 95 ||
+    code === 39 ||
+    code === 0x2019 ||
+    code === 45
+  );
+}
+
+/**
+ * 零中间数组/字符串分配的单趟字数统计：
+ * 同时兼容普通字符串与 CodeMirror `Text` 分片树（`doc.iter()`），长文档输入时避免反复 `doc.toString()` 与百万级正则数组 GC。
+ */
+export function countWords(input) {
+  let cjk = 0;
+  let latin = 0;
+  let inLatin = false;
+  const scanChunk = (chunk) => {
+    for (let i = 0; i < chunk.length; i++) {
+      const code = chunk.charCodeAt(i);
+      if (isCjkWordCode(code)) {
+        cjk++;
+        inLatin = false;
+      } else if (isLatinWordCode(code)) {
+        if (!inLatin) {
+          latin++;
+          inLatin = true;
+        }
+      } else {
+        inLatin = false;
+      }
+    }
+  };
+  if (input && typeof input === "object" && typeof input.iter === "function") {
+    const iter = input.iter();
+    while (!iter.next().done) {
+      if (iter.value) scanChunk(iter.value);
+    }
+    return cjk + latin;
+  }
+  scanChunk(String(input ?? ""));
   return cjk + latin;
+}
+
+export function countNonWhitespace(text) {
+  const s = String(text ?? "");
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    // 常见 ASCII 空白与 Unicode 空白快速判断
+    if (c > 32 && (c < 0x2000 || !/\s/.test(s[i]))) n++;
+  }
+  return n;
 }
 
 const FMT_MARKERS = { bold: "**", italic: "*", strike: "~~", code: "`", highlight: "==" };
@@ -59,7 +118,7 @@ export function createStatusBarSync({ shell, state, activeDocContext, activeView
     const doc = av.state.doc;
     if (doc !== lastWordsDoc) {
       lastWordsDoc = doc;
-      lastWordsCount = countWords(doc.toString());
+      lastWordsCount = countWords(doc);
     }
     const head = av.state.selection.main.head;
     const line = doc.lineAt(Math.max(0, Math.min(head, doc.length)));
@@ -143,7 +202,7 @@ export function createStatusBarSync({ shell, state, activeDocContext, activeView
     const { view: av, state: as } = activeDocContext();
     const text = av.state.doc.toString();
     const chars = text.length;
-    const noWs = (text.match(/\S/g) || []).length;
+    const noWs = countNonWhitespace(text);
     const words = countWords(text);
     const lines = av.state.doc.lines;
     const mins = words === 0 ? 0 : Math.max(1, Math.ceil(words / 400));

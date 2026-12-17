@@ -369,11 +369,12 @@ export function buildInline(view, screenWindow = null) {
   const quoteMarkLines = new Set();
 
   /* 专注模式：除当前段落外整体淡出（按真实可视区判定，光标离屏时自动聚焦屏幕中央段落） */
+  const codeFences = getCodeFences(state);
   const focusMode = typeof document !== 'undefined' && !!document.body?.classList?.contains('focus-mode');
   let focusFrom = 0;
   let focusTo = 0;
   if (focusMode) {
-    const fr = computeFocusRange(view, state, getCodeFences(state), screenWindow);
+    const fr = computeFocusRange(view, state, codeFences, screenWindow);
     focusFrom = fr.from;
     focusTo = fr.to;
   }
@@ -384,9 +385,14 @@ export function buildInline(view, screenWindow = null) {
     !state.selection.ranges.some((r) => r.from <= frontMatter.to && r.to >= frontMatter.from);
 
   for (const range of view.visibleRanges) {
+    // 预筛与当前可见范围相交的表格：视口内无表格时，语法树每个节点的表格跳过判断降为 O(1)
+    const rangeTables = tableRanges.length
+      ? tableRanges.filter((table) => table.to >= range.from && table.from <= range.to)
+      : [];
+
     // 代码块边界由统一扫描器给出，不依赖语法树当前的临时配对状态。
     // 已闭合块的两条围栏始终收起；只有尚未闭合、正在输入的首围栏允许显形。
-    for (const block of getCodeFences(state)) {
+    for (const block of codeFences) {
       if (isFenceDraft(block)) continue;
       if ((block.lang || '').trim().toLowerCase() === 'mermaid') {
         const cursorIn = state.selection.ranges.some((r) => r.from <= block.to && r.to >= block.from);
@@ -459,7 +465,7 @@ export function buildInline(view, screenWindow = null) {
         if (frontClosed && from >= frontMatter.from && to <= frontMatter.to) return false;
         // 表格由块级 TableWidget 完整接管；语法树不再向其中添加强调、链接或图片装饰。
         // 尤其是省略行首 | 的宽松表格，过去会在这里与块级替换区间发生冲突。
-        if (tableRanges.some((table) => from >= table.from && to <= table.to)) return false;
+        if (rangeTables.length && rangeTables.some((table) => from >= table.from && to <= table.to)) return false;
 
         if (name === 'Paragraph') {
           const parent = node.parent;

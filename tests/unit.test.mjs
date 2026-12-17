@@ -9,7 +9,7 @@ import { Compartment, EditorState, RangeSet, StateEffect } from '@codemirror/sta
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { EditorView, RectangleMarker } from '@codemirror/view';
 import { highlightSelectionMatches, search, SearchQuery } from '@codemirror/search';
-import { htmlToMarkdown } from '../src/editor/html-to-markdown.js';
+import { htmlToMarkdown, decodeHtmlEntities } from '../src/editor/html-to-markdown.js';
 import { countSearchMatches, formatMatchCount } from '../src/editor/search-panel.js';
 import {
   computeRelativeDocPath,
@@ -19,7 +19,12 @@ import {
   resolveLocalLinkTarget,
 } from '../src/editor/link-complete.js';
 import { canDropIntoDir, sortTreeEntries } from '../src/components/file-tree-utils.js';
-import { extractMarkdownImageRefs, findUnusedImageEntries, formatByteSize } from '../src/editor/image-cleanup.js';
+import {
+  extractMarkdownImageRefs,
+  findUnusedImageEntries,
+  formatByteSize,
+  openUnusedImagesModal,
+} from '../src/editor/image-cleanup.js';
 import {
   buildDiagnosticClipboardText,
   buildGitHubIssueUrl,
@@ -37,7 +42,7 @@ import {
   parseViewBox,
   zoomAroundPoint,
 } from '../src/editor/widgets/mermaid-viewer.js';
-import { buildInline, blockViewportField, computeFocusRange, livePreview, sourceModeField } from '../src/editor/live-preview.js';
+import { buildInline, blockDecorations, blockDecorationStats, blockViewportField, computeFocusRange, livePreview, sourceModeField } from '../src/editor/live-preview.js';
 import { shouldExpandTableSource } from '../src/editor/block-decorations.js';
 import { getCodeFences } from '../src/editor/code-fences.js';
 import { slugify } from '../src/editor/slugify.js';
@@ -98,9 +103,10 @@ import {
   tableCursorAt,
 } from '../src/editor/table-edit.js';
 import { TableWidget } from '../src/editor/widgets/table-widget.js';
-import { DetailsWidget, TaskWidget } from '../src/editor/widgets/basic-widgets.js';
+import { DetailsWidget, HrWidget, TaskWidget, TocWidget } from '../src/editor/widgets/basic-widgets.js';
+import { FenceChipWidget, FenceLangWidget } from '../src/editor/widgets/fence-widget.js';
 import { ImageWidget } from '../src/editor/widgets/image-widget.js';
-import { FootnoteDefWidget, MermaidWidget } from '../src/editor/rich-widgets.js';
+import { FootnoteDefWidget, FrontMatterWidget, MermaidWidget } from '../src/editor/rich-widgets.js';
 import { createEditorContext } from '../src/editor/editor-context.js';
 import {
   EMOJI_LIST,
@@ -132,11 +138,29 @@ import { createFileIO } from '../src/editor/file-io.js';
 import { resolveSrc, setDocBase } from '../src/editor/widgets.js';
 import {
   clearAllDraftEntries,
+  draftIdForPath,
   draftPreviewText,
   loadDraftList,
   removeDraftEntry,
   upsertDraftEntry,
 } from '../src/editor/draft-recovery.js';
+import { createDraftUI } from '../src/editor/draft-ui.js';
+import { detectDocFormat, serializeForDisk, withTrailingBlank } from '../src/editor/doc-format.js';
+import { countNonWhitespace, countWords } from '../src/editor/status-bar-sync.js';
+import { ensureKatex, plainInline, renderTex } from '../src/editor/inline-text.js';
+import { computeExportBaseName, escapeXml } from '../src/editor/markdown-source.js';
+import { createQuickOpen } from '../src/editor/quick-open.js';
+import { createCommandRunner } from '../src/editor/command-runner.js';
+import { renderSelectionForClipboard, resolveImageForClipboard } from '../src/editor/clipboard.js';
+import {
+  computeHeadingFoldRange,
+  foldAllHeadings,
+  foldCurrentHeading,
+  headingFoldExtension,
+  unfoldAllHeadings,
+  unfoldCurrentHeading,
+} from '../src/editor/heading-fold.js';
+import { foldedRanges } from '@codemirror/language';
 import { DRAFT_INDEX_KEY, DRAFT_KEY } from '../src/editor/storage-keys.js';
 import { draftBodyKey } from '../src/editor/draft-recovery.js';
 import { parseMarkdownBlocks } from '../src/editor/markdown-blocks.js';
@@ -3918,4 +3942,651 @@ test('fs-ops-ui openTreePath 点击当前已打开主栏文件时直接聚焦返
   } finally {
     globalThis.window = prevWindow;
   }
+});
+
+/* ---------------- 全仓审查新增单测：安全防护、多标签/分栏一致性与性能契约 ---------------- */
+
+test('inline-text：renderTex 错误信息 HTML 转义防 XSS，且 plainInline 剥离嵌套标记与转义符', async () => {
+  // 未就绪态同样转义 < > "
+  const pending = renderTex('<img src=x onerror=alert(1)>', false);
+  assert.ok(!pending.includes('<img'), '未就绪占位必须转义 HTML 标签');
+
+  await ensureKatex();
+  // 即使极端输入触发异常或渲染错误，输出也不得包含未转义可执行标签
+  const rendered = renderTex('\\invalidcmd{<script>alert(1)</script>}', false);
+  assert.ok(!rendered.includes('<script>'), 'KaTeX 错误渲染不得包含裸 <script>');
+
+  assert.equal(plainInline('## **加粗 `code` 与 [链接](https://a.com)** \\*星号\\*'), '## 加粗 code 与 链接 *星号*');
+  assert.equal(plainInline('<kbd>Ctrl</kbd>+<u>S</u> ==高亮== ^上标^ ~下标~'), 'Ctrl+S 高亮 上标 下标');
+});
+
+test('htmlToMarkdown 拦截空白混淆危险协议（java&#x09;script: / data:text/html）并放行合法 data:image', () => {
+  assert.equal(decodeHtmlEntities('&ldquo;Plume&rdquo; &#x31;&#48;'), '“Plume” 10');
+
+  const tabJs = htmlToMarkdown('<p><a href="java&#x09;script:alert(1)">点我</a></p>');
+  assert.equal(tabJs, '点我', '含制表符混淆的 javascript: 协议必须被剥离');
+
+  const dataHtml = htmlToMarkdown('<p><a href="data:text/html,<script>alert(1)</script>">危险</a></p>');
+  assert.equal(dataHtml, '危险', '超链接上的 data:text/html 必须被剥离');
+
+  const badImg = htmlToMarkdown('<p><img src="data:text/html,evil" alt="x">正文</p>');
+  assert.equal(badImg, '正文', '图片上的非图像 data: 协议必须被丢弃');
+
+  const okImg = htmlToMarkdown('<p><img src="data:image/png;base64,iVBORw0KGgo=" alt="图"></p>');
+  assert.equal(okImg, '![图](data:image/png;base64,iVBORw0KGgo=)');
+});
+
+test('outline.js：按 doc 命中 WeakMap 缓存、兼容首行 BOM Front Matter，且 Setext 标题不误判列表/引用/分割线', () => {
+  const md = [
+    '\uFEFF---',
+    'title: 带 BOM 的文首信息',
+    '---',
+    '',
+    '主标题 Setext H1',
+    '================',
+    '',
+    '- 紧挨分割线的列表项',
+    '---',
+    '',
+    '> 紧挨分割线的引用',
+    '---',
+    '',
+    '小节 Setext H2',
+    '--------------',
+  ].join('\n');
+  const st = EditorState.create({ doc: md });
+  const first = buildOutline(st);
+  const second = buildOutline(st);
+  assert.equal(first, second, '同一不可变 doc 应直接命中 WeakMap 缓存复用引用');
+  assert.deepEqual(
+    first.map((h) => ({ level: h.level, text: h.text })),
+    [
+      { level: 1, text: '主标题 Setext H1' },
+      { level: 2, text: '小节 Setext H2' },
+    ],
+  );
+  const nums1 = computeHeadingNumbers(first);
+  const nums2 = computeHeadingNumbers(first);
+  assert.equal(nums1, nums2, '同一标题数组的自动编号 Map 也应命中缓存');
+});
+
+test('markdown-render 支持 Setext 标题、多反引号代码 span 与代码块内伪引用定义隔离', () => {
+  const md = [
+    '[toc]',
+    '',
+    '文档大标题',
+    '========',
+    '',
+    '包含 ``a`b`` 多反引号行内代码与 [真链接][real] 以及 [假链接][fake]。',
+    '',
+    '二级章节',
+    '--------',
+    '',
+    '```md',
+    '[fake]: https://evil.example.com',
+    '```',
+    '',
+    '[real]: https://plume.example.com "官网"',
+  ].join('\n');
+  const html = renderMarkdown(md);
+  assert.ok(html.includes('<h1 id="文档大标题">文档大标题</h1>'), 'Setext === 应渲染为 h1');
+  assert.ok(html.includes('<h2 id="二级章节">二级章节</h2>'), 'Setext --- 应渲染为 h2');
+  assert.ok(html.includes('href="#文档大标题"') && html.includes('href="#二级章节"'), '[toc] 应包含 Setext 标题');
+  assert.ok(html.includes('<code>a`b</code>'), '双反引号包裹单反引号应正确闭合');
+  assert.ok(html.includes('href="https://plume.example.com"'));
+  assert.ok(!html.includes('href="https://evil.example.com"'), '围栏代码块内的 [fake]: 定义不得污染正文链接');
+});
+
+test('EPUB 3 严格 XHTML 布尔属性规范化与 XML 1.0 非法控制字符剔除', () => {
+  assert.equal(escapeXml('合法\x00\x07\x1b<文本>&'), '合法&lt;文本&gt;&amp;');
+
+  const md = [
+    '- [x] 已完成事项\x07',
+    '- [ ] 待办事项',
+    '',
+    '<details open>',
+    '<summary>折叠概要</summary>',
+    '正文',
+    '</details>',
+  ].join('\n');
+
+  const epubRaw = Buffer.from(markdownToEpub(md, '测试\x00书名')).toString('utf8');
+  const chapMarker = 'OEBPS/chap.xhtml';
+  const chapPos = epubRaw.indexOf(chapMarker);
+  assert.ok(chapPos >= 0);
+  const chapXmlStart = epubRaw.indexOf('<?xml', chapPos);
+  const chapXmlEnd = epubRaw.indexOf('</html>', chapXmlStart) + '</html>'.length;
+  const chapXml = epubRaw.slice(chapXmlStart, chapXmlEnd);
+  assert.equal(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(chapXml), false, 'EPUB chap.xhtml 不得残留非法控制字符');
+  assert.ok(chapXml.includes('disabled="disabled"') && chapXml.includes('checked="checked"'), 'XHTML input 布尔属性必须带显式值');
+  assert.ok(chapXml.includes('<details open="open">'), 'XHTML details open 属性必须带显式值');
+
+  const docxXml = Buffer.from(markdownToDocx('段落含控制符\x00\x1f正常文字')).toString('utf8');
+  assert.ok(docxXml.includes('段落含控制符正常文字'));
+});
+
+test('computeExportBaseName 兼容 .md / .markdown / .txt 与多开未命名标签标题', () => {
+  assert.equal(computeExportBaseName({ path: 'C:\\notes\\架构方案.markdown', untitledTitle: '' }), '架构方案');
+  assert.equal(computeExportBaseName({ path: '/tmp/readme.TXT', untitledTitle: '' }), 'readme');
+  assert.equal(computeExportBaseName({ path: null, untitledTitle: '未命名 2.md' }), '未命名 2');
+  assert.equal(computeExportBaseName({ path: null, untitledTitle: '' }), '未命名');
+});
+
+test('doc-format 单趟零分配检测 LF / CRLF / BOM 并无损往返序列化', () => {
+  assert.equal(withTrailingBlank('a\r\nb'), 'a\nb\n');
+  assert.equal(withTrailingBlank(''), '');
+
+  const crlfBom = '\uFEFF第一行\r\n第二行\r\n第三行\n';
+  const fmt1 = detectDocFormat(crlfBom);
+  assert.deepEqual(fmt1, { bom: true, eol: '\r\n' });
+  assert.equal(serializeForDisk('A\nB\n', fmt1), '\uFEFFA\r\nB\r\n');
+
+  const lfPlain = 'line1\nline2\r\nline3\n';
+  const fmt2 = detectDocFormat(lfPlain);
+  assert.deepEqual(fmt2, { bom: false, eol: '\n' });
+  assert.equal(serializeForDisk('A\nB\n', fmt2), 'A\nB\n');
+});
+
+test('status-bar-sync countWords 支持直接扫描 CodeMirror Text 分片树且与字符串统计严格一致', () => {
+  // 构造超过单个 TextLeaf 分片尺寸的长中英混排文档，验证跨 chunk 边界单词不被劈裂重复计数
+  const unit = "Plume 编辑器 supports don't, user_name, high-speed 渲染与 한국어 カタカナ 2026! ";
+  const bigStr = unit.repeat(1200);
+  const cmDoc = EditorState.create({ doc: bigStr }).doc;
+
+  let toStringCalled = 0;
+  const origToString = cmDoc.toString.bind(cmDoc);
+  cmDoc.toString = () => {
+    toStringCalled++;
+    return origToString();
+  };
+
+  const fromRope = countWords(cmDoc);
+  assert.equal(toStringCalled, 0, 'countWords(doc) 应直接遍历 Text 分片而不触发 doc.toString()');
+  assert.equal(fromRope, countWords(bigStr), 'Text 分片树计数必须与完整字符串计数分毫不差');
+  assert.equal(countNonWhitespace(' a \n\t 中文 \u3000 b '), 4);
+});
+
+test('blockDecorations 热路径：无 <details> 文档按键零 doc.toString()，正文移光标复用缓存', () => {
+  const md = Array.from({ length: 120 }, (_, i) => `第 ${i + 1} 段普通正文与 **粗体** 内容。`).join('\n\n');
+  let st = EditorState.create({
+    doc: md,
+    selection: { anchor: 0 },
+    extensions: [sourceModeField, blockViewportField, blockDecorations],
+  });
+
+  // 模拟一次按键输入，监控新 doc 的 toString 是否被调用
+  const tr = st.update({ changes: { from: 0, insert: '新' }, selection: { anchor: 1 } });
+  let flattened = 0;
+  const orig = tr.state.doc.toString.bind(tr.state.doc);
+  tr.state.doc.toString = () => {
+    flattened++;
+    return orig();
+  };
+  // 再次移动光标到敏感块外触发或跳过检查
+  st = tr.state;
+  const beforeStats = blockDecorationStats();
+  st = st.update({ selection: { anchor: 10 } }).state;
+  const afterStats = blockDecorationStats();
+  assert.equal(flattened, 0, '不含 <details> 的文档不应扁平化整篇 Text');
+  assert.equal(afterStats.reused, beforeStats.reused + 1, '普通正文间移动光标应直接复用块级装饰');
+});
+
+test('HrWidget / TocWidget / FenceChipWidget / FenceLangWidget / FrontMatterWidget 偏移复用契约', () => {
+  // 1. HrWidget 忽略偏移变化，不随上方打字重建 DOM
+  assert.equal(new HrWidget(10).eq(new HrWidget(250)), true);
+
+  // 2. TocWidget：仅标题偏移变化时 updateDOM 原地刷新坐标返回 true；标题文本/层级变化返回 false
+  const h1 = [{ level: 1, text: '概览', pos: 10 }, { level: 2, text: '细节', pos: 40 }];
+  const hMoved = [{ level: 1, text: '概览', pos: 22 }, { level: 2, text: '细节', pos: 52 }];
+  const hRenamed = [{ level: 1, text: '概览（新）', pos: 22 }, { level: 2, text: '细节', pos: 52 }];
+  const toc1 = new TocWidget(h1, 0);
+  const tocMoved = new TocWidget(hMoved, 12);
+  const tocRenamed = new TocWidget(hRenamed, 12);
+  assert.equal(toc1.eq(new TocWidget(h1, 0)), true);
+  assert.equal(toc1.eq(tocMoved), false);
+  const fakeLinks = [{ _headingPos: 10 }, { _headingPos: 40 }];
+  const fakeTocDom = { _tocFrom: 0, querySelectorAll: () => fakeLinks };
+  assert.equal(tocMoved.updateDOM(fakeTocDom, null, toc1), true);
+  assert.equal(fakeTocDom._tocFrom, 12);
+  assert.deepEqual(fakeLinks.map((l) => l._headingPos), [22, 52]);
+  assert.equal(tocRenamed.updateDOM(fakeTocDom, null, tocMoved), false);
+
+  // 3. FenceChipWidget & FenceLangWidget：仅偏移变化时 updateDOM 原地刷新 _fenceMeta
+  const chip1 = new FenceChipWidget('js', 0, 6, 20, 3, 5);
+  const chipMoved = new FenceChipWidget('js', 10, 16, 30, 13, 15);
+  const chipPy = new FenceChipWidget('py', 10, 16, 30, 13, 15);
+  const chipDom = { _fenceMeta: { from: 0, codeFrom: 6, codeTo: 20, infoFrom: 3, infoTo: 5 } };
+  assert.equal(chipMoved.updateDOM(chipDom, null, chip1), true);
+  assert.deepEqual(chipDom._fenceMeta, { from: 10, codeFrom: 16, codeTo: 30, infoFrom: 13, infoTo: 15 });
+  assert.equal(chipPy.updateDOM(chipDom, null, chipMoved), false);
+
+  const lang1 = new FenceLangWidget('js', 3, 5, false);
+  const langMoved = new FenceLangWidget('js', 13, 15, false);
+  const langActive = new FenceLangWidget('js', 13, 15, true);
+  const langDom = { _fenceMeta: { infoFrom: 3, infoTo: 5 } };
+  assert.equal(langMoved.updateDOM(langDom, null, lang1), true);
+  assert.deepEqual(langDom._fenceMeta, { infoFrom: 13, infoTo: 15 });
+  assert.equal(langActive.updateDOM(langDom, null, langMoved), false);
+
+  // 4. FrontMatterWidget 结构化相等比较
+  const fm1 = new FrontMatterWidget([{ key: 'title', value: 'A' }], 0);
+  const fm2 = new FrontMatterWidget([{ key: 'title', value: 'A' }], 0);
+  const fm3 = new FrontMatterWidget([{ key: 'title', value: 'B' }], 0);
+  assert.equal(fm1.eq(fm2), true);
+  assert.equal(fm1.eq(fm3), false);
+});
+
+test('search-panel countSearchMatches 命中缓存后纯光标移动走二分定位，不重复扫描文档', () => {
+  const text = 'target word and target again plus target end';
+  const query = new SearchQuery({ search: 'target' });
+  let cursorCalls = 0;
+  const origGetCursor = query.getCursor.bind(query);
+  query.getCursor = (st) => {
+    cursorCalls++;
+    return origGetCursor(st);
+  };
+
+  let st = EditorState.create({ doc: text, selection: { anchor: 0, head: 6 } });
+  assert.deepEqual(countSearchMatches(st, query), { total: 3, current: 1, capped: false });
+  assert.equal(cursorCalls, 1);
+
+  // 仅移动选区到第 2、第 3 处匹配（state.doc 未变）：不得再次调 query.getCursor 扫全文
+  const second = text.indexOf('target', 10);
+  const third = text.lastIndexOf('target');
+  st = st.update({ selection: { anchor: second, head: second + 6 } }).state;
+  assert.deepEqual(countSearchMatches(st, query), { total: 3, current: 2, capped: false });
+  st = st.update({ selection: { anchor: third + 2 } }).state;
+  assert.deepEqual(countSearchMatches(st, query), { total: 3, current: 3, capped: false });
+  assert.equal(cursorCalls, 1, '文档与查询未变时选区移动应 100% 命中缓存区间二分查找');
+});
+
+test('多开未命名标签草稿隔离：untitled://1 与 untitled://2 独立存储与清理，互不覆盖', () => {
+  assert.equal(draftIdForPath(null), 'untitled');
+  assert.equal(draftIdForPath('untitled://1'), 'untitled://1');
+  assert.equal(draftIdForPath('untitled://2'), 'untitled://2');
+
+  const prevStorage = globalThis.localStorage;
+  const store = createMockStorage();
+  globalThis.localStorage = store;
+  const prevWin = globalThis.window;
+  globalThis.window = { addEventListener() {} };
+  try {
+    const state = {
+      path: null,
+      untitledId: 'untitled://1',
+      untitledTitle: '未命名.md',
+      dirty: true,
+      eol: '\n',
+      bom: false,
+      encoding: 'utf-8',
+    };
+    let docText = '第一篇未命名长草稿';
+    const draftUI = createDraftUI({
+      state,
+      getView: () => ({ state: { doc: { toString: () => docText } } }),
+      loadDoc: () => {},
+      setDirty: () => {},
+      openSheet: () => {},
+      closeSettings: () => {},
+      flash: () => {},
+      countWords,
+    });
+
+    draftUI.writeDraft();
+
+    // 切换到第二个未命名标签并写入草稿
+    state.untitledId = 'untitled://2';
+    state.untitledTitle = '未命名 2.md';
+    docText = '第二篇未命名草稿';
+    draftUI.writeDraft();
+
+    const list = loadDraftList(store);
+    assert.equal(list.length, 2, '两个未命名标签应各自拥有独立草稿条目');
+    assert.ok(list.some((d) => d.id === 'untitled://1' && d.name === '未命名.md' && d.content === '第一篇未命名长草稿'));
+    assert.ok(list.some((d) => d.id === 'untitled://2' && d.name === '未命名 2.md' && d.content === '第二篇未命名草稿'));
+
+    // 第二个未命名标签另存或清理后，第一个未命名标签的草稿完好无损
+    draftUI.clearDraft();
+    const remain = loadDraftList(store);
+    assert.equal(remain.length, 1);
+    assert.equal(remain[0].id, 'untitled://1');
+    assert.equal(remain[0].content, '第一篇未命名长草稿');
+  } finally {
+    globalThis.localStorage = prevStorage;
+    globalThis.window = prevWin;
+  }
+});
+
+test('tabs.replaceTabPath 在另存为时保留已固定（pinned）标签状态', () => {
+  const state = { path: 'C:/docs/old.md' };
+  const mgr = createTabsManager({
+    state,
+    view: { state: EditorState.create({ doc: '# pinned' }) },
+    shell: { syncTabs: () => {} },
+    samePath: (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase(),
+    settleCurrentDocument: async () => true,
+    openDiskDoc: () => {},
+    loadDoc: () => {},
+    flash: () => {},
+    storage: createMockStorage(),
+  });
+  mgr.ensureTab('C:/docs/old.md');
+  mgr.togglePinTab('C:/docs/old.md');
+  assert.equal(mgr.documentTabs[0].pinned, true);
+
+  mgr.replaceTabPath('C:/docs/old.md', 'C:/docs/new.md');
+  assert.equal(mgr.documentTabs[0].path, 'C:/docs/new.md');
+  assert.equal(mgr.documentTabs[0].pinned, true, '已固定标签另存为新路径后仍应保持固定态');
+});
+
+test('openUnusedImagesModal 优先扫描工作区根目录（getRootDir）而非仅限当前子目录', async () => {
+  const prevWin = globalThis.window;
+  const scannedRoots = [];
+  globalThis.window = {
+    studio: {
+      scanUnusedImages: async (rootDir) => {
+        scannedRoots.push(rootDir);
+        return { scanned_docs: 5, scanned_images: 3, unused: [] };
+      },
+    },
+  };
+  try {
+    await openUnusedImagesModal({
+      state: { dir: 'C:/workspace/chapter1', path: 'C:/workspace/chapter1/intro.md' },
+      view: { state: { doc: { toString: () => '' } } },
+      openSheet: () => {},
+      flash: () => {},
+      currentImageFolder: () => 'assets',
+      getRootDir: () => 'C:/workspace',
+    });
+    assert.deepEqual(scannedRoots, ['C:/workspace'], '应以工作区根目录扫描，防止误删父目录或其他子目录引用的图片');
+  } finally {
+    globalThis.window = prevWin;
+  }
+});
+
+test('quick-open 正确展示后台未命名标签标题并通过 openTab / openPath 分发（避免分栏重复打开）', async () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const makeEl = (tag) => {
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      value: '',
+      textContent: '',
+      children: [],
+      append(...ns) { this.children.push(...ns); },
+      appendChild(n) { this.children.push(n); return n; },
+      replaceChildren(...ns) { this.children = [...ns]; },
+      setAttribute() {},
+      addEventListener(evt, fn) {
+        if (!listeners.has(evt)) listeners.set(evt, []);
+        listeners.get(evt).push(fn);
+      },
+      trigger(evt, payload = {}) {
+        for (const fn of listeners.get(evt) || []) fn({ preventDefault() {}, ...payload });
+      },
+      focus() {},
+      setSelectionRange() {},
+      scrollIntoView() {},
+    };
+    return el;
+  };
+  globalThis.document = { createElement: makeEl };
+  globalThis.window = {};
+  globalThis.requestAnimationFrame = (cb) => cb();
+
+  try {
+    let sheetBody = null;
+    const tabCalls = [];
+    const pathCalls = [];
+    const qo = createQuickOpen({
+      state: { path: 'C:/ws/a.md', dir: 'C:/ws', untitledId: null },
+      getRootDir: () => null,
+      openSheet: (_title, render) => {
+        sheetBody = makeEl('div');
+        render(sheetBody, () => {});
+      },
+      flash: () => {},
+      settleCurrentDocument: async () => true,
+      openDiskDoc: () => {},
+      openSearchHit: async () => {},
+      openTab: async (p) => { tabCalls.push(p); },
+      openPath: async (p) => { pathCalls.push(p); },
+      samePath: (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase(),
+      getOpenTabs: () => [
+        { path: 'C:/ws/a.md' },
+        { path: 'untitled://2', untitled: true, title: '未命名 2.md' },
+        { path: 'C:/ws/split.md' },
+      ],
+      getRecentFiles: () => ['C:/ws/recent.md'],
+    });
+
+    qo();
+    const wrap = sheetBody.children[0];
+    const list = wrap.children[1];
+    assert.equal(list.children.length, 3);
+    assert.equal(list.children[0].children[0].textContent, '未命名 2.md', '不得把 untitled://2 展示为乱码文件名 2');
+
+    await list.children[0].trigger('click');
+    assert.deepEqual(tabCalls, ['untitled://2'], '点击未命名标签应走 openTab 切换内存态，而非调 readFile');
+
+    await list.children[2].trigger('click');
+    assert.deepEqual(pathCalls, ['C:/ws/recent.md'], '点击最近磁盘文件应走 openPath 统一处理分栏聚焦去重');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.requestAnimationFrame = prevRaf;
+  }
+});
+
+test('editor-context openLink 在分栏中按分栏文档目录解析相对 .md 链接并支持折叠标题跳转展开', () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    addEventListener() {},
+    removeEventListener() {},
+    querySelectorAll: () => [],
+  };
+  try {
+    const md = '# 第一章\n\n正文段落\n\n## 子节\n\n内容\n';
+    let primaryState = EditorState.create({ doc: md, extensions: [headingFoldExtension()] });
+    const primaryView = {
+      get state() { return primaryState; },
+      dispatch(spec) { primaryState = primaryState.update(spec).state; },
+      contentDOM: { focus() {} },
+      scrollDOM: { scrollTo() {} },
+    };
+    assert.equal(foldAllHeadings(primaryView), true);
+    let foldCount = 0;
+    const iter1 = foldedRanges(primaryView.state).iter();
+    while (iter1.value) { foldCount++; iter1.next(); }
+    assert.equal(foldCount, 1);
+
+    const splitView = {
+      state: EditorState.create({ doc: '[兄弟文档](./sibling.md#安装)' }),
+      contentDOM: { focus() {} },
+      scrollDOM: { scrollTo() {} },
+      dispatch() {},
+    };
+
+    const openedLocal = [];
+    const subPos = md.indexOf('## 子节');
+    const ctx = createEditorContext({
+      getPrimaryView: () => primaryView,
+      activeView: () => splitView,
+      state: { path: 'C:/ws/root.md', dir: 'C:/ws' },
+      focusPane: () => {},
+      showContextMenu: () => {},
+      flash: () => {},
+      copyText: () => {},
+      askText: async () => null,
+      currentImageFolder: () => 'assets',
+      uploadImageFromMenu: async () => {},
+      headingPosBySlug: (slug) => (slug === '子节' ? subPos : -1),
+      recordJumpOrigin: () => {},
+      openLocalDoc: (p, a) => openedLocal.push({ path: p, anchor: a }),
+      getDocDirForView: (v) => (v === splitView ? 'C:/ws/nested/sub' : 'C:/ws'),
+      getWorkspaceDir: () => 'C:/ws',
+      run: () => {},
+    });
+
+    // 1. 分栏点击相对链接应按分栏所在目录 C:/ws/nested/sub 解析，而非主栏 C:/ws
+    assert.equal(ctx.openLink('./sibling.md#安装', splitView), true);
+    assert.deepEqual(openedLocal, [{ path: 'C:/ws/nested/sub/sibling.md', anchor: '安装' }]);
+
+    // 2. 页内锚点跳进已折叠章节时自动展开折叠区间
+    assert.equal(ctx.openLink('#子节', primaryView), true);
+    assert.equal(foldedRanges(primaryView.state).size, 0, '跳转到折叠章节内部标题时应自动展开折叠');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('command-runner save-then-close 在主栏聚焦时同样保存脏分栏与后台脏未命名标签后再退出', async () => {
+  const prevWin = globalThis.window;
+  let quitCalls = 0;
+  let primarySaves = 0;
+  let splitSaves = 0;
+  let untitledSettled = 0;
+  let splitSaveResult = true;
+  globalThis.window = {
+    studio: { quit: () => { quitCalls++; } },
+  };
+  try {
+    const view = { state: EditorState.create({ doc: 'hi' }), focus() {} };
+    const splitView = { state: EditorState.create({ doc: 'split' }) };
+    const runner = createCommandRunner({
+      view,
+      state: { path: 'C:/a.md', dirty: true },
+      shell: {},
+      getSplitView: () => splitView,
+      activeDocContext: () => ({ isSplit: false, view, state: { path: 'C:/a.md', dirty: true }, save: async () => true }),
+      activeView: () => view,
+      activeState: () => ({ path: 'C:/a.md', dir: 'C:/' }),
+      updater: { checkForUpdate() {} },
+      flash: () => {},
+      openSheet: () => {},
+      newDoc: () => {},
+      openFile: () => {},
+      quickOpen: () => {},
+      save: async () => { primarySaves++; return true; },
+      saveSplit: async () => { splitSaves++; return splitSaveResult; },
+      settleDirtyUntitledTabs: async () => { untitledSettled++; return true; },
+      saveAs: async () => true,
+      doExportHtml: () => {},
+      doExportHtmlBare: () => {},
+      doExportPdf: () => {},
+      doExportDocx: () => {},
+      doExportRtf: () => {},
+      doExportEpub: () => {},
+      doExportLatex: () => {},
+      doExportPng: () => {},
+      openMenu: () => {},
+      exportSettings: () => {},
+      importSettings: () => {},
+      openThemeStore: () => {},
+      showLicense: () => {},
+      requestClose: () => {},
+      wrap: () => {},
+      insertLink: () => {},
+      pickImage: () => {},
+      uploadDocumentImages: () => {},
+      cleanUnusedImages: () => {},
+      pickTableSize: () => {},
+      insertToc: () => {},
+      insertFence: () => {},
+      insertMathBlock: () => {},
+      insertHr: () => {},
+      toggleLinePrefix: () => {},
+      clearFormat: () => {},
+      setHeading: () => {},
+      focusFileSearch: () => {},
+      openDraftRecoveryModal: () => {},
+      showSide: () => {},
+      setSideView: () => {},
+      setSidebar: () => {},
+      sidebarVisible: () => true,
+      adjustFontSize: () => {},
+      resetFontSize: () => {},
+      jumpBack: () => {},
+      jumpForward: () => {},
+      handlePastedText: () => false,
+      insertAtCursor: () => {},
+      readRecent: () => [],
+      openRecent: () => {},
+      toggleReadMode: () => {},
+    });
+
+    // 分栏保存失败时禁止强退丢数据
+    splitSaveResult = false;
+    await runner.commands['save-then-close']();
+    assert.equal(primarySaves, 1);
+    assert.equal(splitSaves, 1);
+    assert.equal(quitCalls, 0, '分栏保存失败时不得调用 quit 强退');
+
+    // 全部保存成功后正常退出
+    splitSaveResult = true;
+    await runner.commands['save-then-close']();
+    assert.equal(splitSaves, 2);
+    assert.equal(untitledSettled, 1);
+    assert.equal(quitCalls, 1);
+  } finally {
+    globalThis.window = prevWin;
+  }
+});
+
+test('clipboard 与 heading-fold：本地图片 file:/// 解析、代码块/多行富文本复制与章节折叠/展开闭环', () => {
+  assert.equal(resolveImageForClipboard('https://example.com/a.png', 'C:/docs'), 'https://example.com/a.png');
+  assert.equal(resolveImageForClipboard('C:\\pics\\a.png', 'C:/docs'), 'file:///C:/pics/a.png');
+  assert.equal(resolveImageForClipboard('./assets/b.png', 'C:\\docs\\sub'), 'file:///C:/docs/sub/assets/b.png');
+
+  const md = [
+    '# 第一章',
+    '段落含 **粗体** 与 ![图](assets/a.png)',
+    '',
+    '```python',
+    'def add(a, b):',
+    '    return a + b',
+    '```',
+    '',
+    '# 第二章',
+    '结尾',
+  ].join('\n');
+
+  // 1. 选区位于代码块内部时只复制干净代码正文，不带围栏
+  const codeStart = md.indexOf('def add');
+  const codeEnd = md.indexOf('a + b') + 5;
+  const stCode = EditorState.create({ doc: md, selection: { anchor: codeStart, head: codeEnd } });
+  const clipCode = renderSelectionForClipboard(stCode, 'C:/docs');
+  assert.equal(clipCode.plain, 'def add(a, b):\n    return a + b');
+  assert.ok(clipCode.html.includes('class="language-python"'));
+
+  // 2. 多行正文选区复制出完整 HTML 与解析后的 file:/// 图片地址
+  const stBody = EditorState.create({ doc: md, selection: { anchor: 0, head: md.indexOf('\n\n```') } });
+  const clipBody = renderSelectionForClipboard(stBody, 'C:/docs');
+  assert.ok(clipBody.html.includes('<h1 id="第一章">第一章</h1>'));
+  assert.ok(clipBody.html.includes('<strong>粗体</strong>'));
+  assert.ok(clipBody.html.includes('src="file:///C:/docs/assets/a.png"'));
+
+  // 3. 章节折叠：computeHeadingFoldRange + foldCurrentHeading / unfoldCurrentHeading / unfoldAllHeadings
+  let foldState = EditorState.create({
+    doc: md,
+    selection: { anchor: md.indexOf('段落含') },
+    extensions: [headingFoldExtension()],
+  });
+  const foldView = {
+    get state() { return foldState; },
+    dispatch(spec) { foldState = foldState.update(spec).state; },
+  };
+  const r1 = computeHeadingFoldRange(foldState.doc, 1);
+  assert.ok(r1 && r1.to === foldState.doc.line(7).to);
+  assert.equal(foldCurrentHeading(foldView), true);
+  assert.ok(foldedRanges(foldState).size > 0);
+  assert.equal(unfoldCurrentHeading(foldView), true);
+  assert.equal(foldedRanges(foldState).size, 0);
+  assert.equal(foldAllHeadings(foldView), true);
+  assert.equal(unfoldAllHeadings(foldView), true);
+  assert.equal(foldedRanges(foldState).size, 0);
 });

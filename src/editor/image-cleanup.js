@@ -89,8 +89,9 @@ export function formatByteSize(bytes) {
 }
 
 /** 打开「扫描并清理未引用图片」弹窗。 */
-export async function openUnusedImagesModal({ state, view, openSheet, flash, currentImageFolder }) {
-  const rootDir = state.dir || (state.path ? state.path.replace(/[\\/][^\\/]*$/, '') : '');
+export async function openUnusedImagesModal({ state, view, openSheet, flash, currentImageFolder, getRootDir }) {
+  const workspaceRoot = typeof getRootDir === 'function' ? getRootDir() : '';
+  const rootDir = workspaceRoot || state.dir || (state.path ? state.path.replace(/[\\/][^\\/]*$/, '') : '');
   if (!rootDir) {
     flash('请先打开本地文档或文件夹，再扫描未引用图片');
     return;

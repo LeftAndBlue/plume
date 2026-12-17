@@ -90,7 +90,7 @@ fn pstr(p: &Path) -> String {
 
 /// 解码文件字节：优先按 UTF-8；失败时用 chardetng 检测（GBK/Big5/UTF-16 等）。
 /// 返回 (文本, 编码标签)。BOM 由 encoding_rs 的 decode 做嗅探剥离，UTF-8 BOM 留给前端处理。
-fn decode_text(bytes: &[u8]) -> (String, String) {
+pub(crate) fn decode_text(bytes: &[u8]) -> (String, String) {
     if let Ok(s) = std::str::from_utf8(bytes) {
         return (s.to_string(), "utf-8".to_string());
     }
@@ -155,6 +155,22 @@ pub fn read_doc(p: &str) -> Result<Doc, AnyErr> {
         dir,
         encoding,
     })
+}
+
+/// 读取带绝对路径校验与体积上限保护的二进制文件（用于原生拖入图片读取，防止超大文件撑爆内存）。
+pub fn read_bounded_bytes(p: &str, max_bytes: u64) -> Result<Vec<u8>, AnyErr> {
+    let path = PathBuf::from(p);
+    if !path.is_absolute() {
+        return Err("非法路径".into());
+    }
+    let meta = fs::metadata(&path)?;
+    if !meta.is_file() {
+        return Err("目标不是普通文件".into());
+    }
+    if meta.len() > max_bytes {
+        return Err(format!("文件超过 {} MiB 上限", max_bytes / (1024 * 1024)).into());
+    }
+    Ok(fs::read(&path)?)
 }
 
 /// 原子保存：同目录临时文件 → fsync → rename（Windows 下 rename 覆盖已存在目标）。
@@ -308,15 +324,15 @@ fn inside_fs_path(root: &str, target: &str) -> bool {
     }
     let r = norm(root);
     let t = norm(target);
-    let sep = std::path::MAIN_SEPARATOR;
-    if r.is_empty() || !(t == r || t.starts_with(&format!("{r}{sep}"))) {
+    // norm() 已将分隔符统一为 '\\'，必须用 '\\' 拼接前缀以保证跨平台一致性
+    if r.is_empty() || !(t == r || t.starts_with(&format!("{r}\\"))) {
         return false;
     }
     // 路径已存在时再用 canonicalize 校验，防止符号链接/联接点越出根目录。
     if let (Ok(cr), Ok(ct)) = (fs::canonicalize(root_path), fs::canonicalize(target_path)) {
         let cr_s = norm(&pstr(&cr));
         let ct_s = norm(&pstr(&ct));
-        return ct_s == cr_s || ct_s.starts_with(&format!("{cr_s}{sep}"));
+        return ct_s == cr_s || ct_s.starts_with(&format!("{cr_s}\\"));
     }
     true
 }
@@ -340,16 +356,21 @@ fn trim_hit(mut s: String) -> String {
     s.trim().to_string()
 }
 
+const MAX_SEARCH_DEPTH: usize = 24;
+
 pub fn search_files(dir: &str, query: &str, opts: SearchOpts) -> Result<SearchOutcome, AnyErr> {
     if query.is_empty() {
         return Ok(SearchOutcome { hits: vec![], truncated: false });
     }
     let matcher = build_matcher(query, &opts)?;
     let mut hits = vec![];
-    let mut stack = vec![PathBuf::from(dir)];
-    while let Some(cur) = stack.pop() {
-        if hits.len() >= MAX_HITS_TOTAL {
-            break;
+    let mut stack = vec![(PathBuf::from(dir), 0usize)];
+    while let Some((cur, depth)) = stack.pop() {
+        if hits.len() >= MAX_HITS_TOTAL || depth > MAX_SEARCH_DEPTH {
+            if hits.len() >= MAX_HITS_TOTAL {
+                break;
+            }
+            continue;
         }
         let read = match fs::read_dir(&cur) {
             Ok(v) => v,
@@ -360,6 +381,10 @@ pub fn search_files(dir: &str, query: &str, opts: SearchOpts) -> Result<SearchOu
                 Ok(v) => v,
                 Err(_) => continue,
             };
+            // 跳过目录符号链接/联接点，防止循环软链导致无限遍历
+            if item.file_type().is_ok_and(|ft| ft.is_symlink()) {
+                continue;
+            }
             let name = item.file_name().to_string_lossy().to_string();
             let path = item.path();
             let meta = match item.metadata() {
@@ -367,10 +392,10 @@ pub fn search_files(dir: &str, query: &str, opts: SearchOpts) -> Result<SearchOu
                 Err(_) => continue,
             };
             if meta.is_dir() {
-                if is_skipped_search_dir(&name) {
+                if is_skipped_search_dir(&name) || depth >= MAX_SEARCH_DEPTH {
                     continue;
                 }
-                stack.push(path);
+                stack.push((path, depth + 1));
                 continue;
             }
             if name.starts_with('.') {
@@ -437,14 +462,20 @@ pub fn replace_in_files(
         });
     }
     let matcher = build_matcher(query, &opts)?;
-    let mut stack = vec![PathBuf::from(dir)];
+    let mut stack = vec![(PathBuf::from(dir), 0usize)];
     let mut files_changed = 0usize;
     let mut replacements = 0usize;
     let mut changed_paths = vec![];
 
-    while let Some(cur) = stack.pop() {
+    while let Some((cur, depth)) = stack.pop() {
+        if depth > MAX_SEARCH_DEPTH {
+            continue;
+        }
         let Ok(entries) = fs::read_dir(&cur) else { continue };
         for ent in entries.flatten() {
+            if ent.file_type().is_ok_and(|ft| ft.is_symlink()) {
+                continue;
+            }
             let path = ent.path();
             let name = ent.file_name().to_string_lossy().to_string();
             if name.starts_with('.') {
@@ -452,10 +483,10 @@ pub fn replace_in_files(
             }
             let Ok(meta) = ent.metadata() else { continue };
             if meta.is_dir() {
-                if is_skipped_search_dir(&name) {
+                if is_skipped_search_dir(&name) || depth >= MAX_SEARCH_DEPTH {
                     continue;
                 }
-                stack.push(path);
+                stack.push((path, depth + 1));
                 continue;
             }
             let ext = path
@@ -550,7 +581,7 @@ pub fn move_entry(root: &str, source: &str, dest_dir: &str) -> Result<String, An
         return Err("目标已存在".into());
     }
     // 不能把目录移到自己里面
-    let with_sep = format!("{}{}", norm(source), std::path::MAIN_SEPARATOR);
+    let with_sep = format!("{}\\", norm(source));
     if norm(&pstr(&dest)).starts_with(&with_sep) {
         return Err("不能移动到自身内部".into());
     }
@@ -562,9 +593,8 @@ pub fn show_entry(root: &str, source: &str) -> Result<(), AnyErr> {
     if !inside_fs_path(root, source) {
         return Err("非法路径".into());
     }
-    std::process::Command::new("explorer")
-        .args(["/select,", source])
-        .spawn()?;
+    tauri_plugin_opener::reveal_item_in_dir(Path::new(source))
+        .map_err(|e| -> AnyErr { e.to_string().into() })?;
     Ok(())
 }
 
@@ -670,5 +700,67 @@ mod tests {
         let head = read_head_bytes(&pstr(&file), 700).unwrap();
         assert_eq!(head.len(), 700);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_bounded_bytes_enforces_absolute_and_max_size() {
+        assert!(read_bounded_bytes("relative/a.png", 1024).is_err());
+        let dir = std::env::temp_dir().join(format!("plume-bounded-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let small = dir.join("ok.bin");
+        fs::write(&small, vec![1u8; 128]).unwrap();
+        assert_eq!(read_bounded_bytes(&pstr(&small), 1024).unwrap().len(), 128);
+        assert!(read_bounded_bytes(&pstr(&small), 64).is_err());
+        assert!(read_bounded_bytes(&pstr(&dir), 1024).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fs_crud_search_and_replace_preserve_gbk_encoding() {
+        let root = std::env::temp_dir().join(format!("plume-fsops-crud-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let root_s = pstr(&root);
+
+        // create_entry / rename_entry / move_entry / list_dir
+        let sub = create_entry(&root_s, &root_s, "sub", true).unwrap();
+        let doc_a = create_entry(&root_s, &root_s, "alpha.md", false).unwrap();
+        assert!(create_entry(&root_s, &root_s, "../escape.md", false).is_err());
+        write_text_atomic(&doc_a, "# Alpha\nHello Plume $1 world\n").unwrap();
+
+        // GBK 文档写入
+        let gbk_path = root.join("gbk_note.md");
+        let (gbk_bytes, _, _) = encoding_rs::GBK.encode("# 中文标题\nHello Plume 旧词\n");
+        fs::write(&gbk_path, &gbk_bytes).unwrap();
+
+        let listed = list_dir(&root_s).unwrap();
+        assert_eq!(listed.len(), 3);
+        assert!(listed[0].dir && listed[0].name == "sub");
+
+        // search_files
+        let hits = search_files(&root_s, "Plume", SearchOpts::default()).unwrap();
+        assert_eq!(hits.hits.len(), 2);
+        assert!(!hits.truncated);
+
+        // 非正则替换不得把 "$99" 当捕获组展开，且 GBK 文件替换后仍保持 GBK 编码
+        let rep = replace_in_files(&root_s, "Plume", "Plume$99", SearchOpts::default()).unwrap();
+        assert_eq!(rep.files_changed, 2);
+        assert_eq!(rep.replacements, 2);
+        let reread_a = read_doc(&doc_a).unwrap();
+        assert!(reread_a.content.contains("Plume$99"));
+        let reread_gbk = read_doc(&pstr(&gbk_path)).unwrap();
+        assert_eq!(reread_gbk.encoding, "gbk");
+        assert!(reread_gbk.content.contains("Plume$99 旧词"));
+
+        // rename + move + 禁止目录移入自身
+        let renamed = rename_entry(&root_s, &doc_a, "beta.md").unwrap();
+        assert!(renamed.ends_with("beta.md"));
+        let moved = move_entry(&root_s, &renamed, &sub).unwrap();
+        assert!(Path::new(&moved).is_file());
+        let nested_sub = create_entry(&root_s, &sub, "child", true).unwrap();
+        assert!(move_entry(&root_s, &sub, &nested_sub).is_err());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

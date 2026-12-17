@@ -344,7 +344,7 @@ export function createMenubar({ bar, pop, menus, run, backLabel = '返回' }) {
       const settingsPanel = document.getElementById('settings');
       const modalOpen =
         (settingsPanel && !settingsPanel.hidden) ||
-        !!document.querySelector('.table-picker, .lang-pop, .mmd-lightbox');
+        !!document.querySelector('.table-picker, .lang-pop, .cm-mermaid-lightbox, .cm-image-lightbox, .mmd-lightbox, .img-lightbox');
 
       if (!modalOpen && e.altKey && !e.ctrlKey && !e.metaKey && e.key.length === 1) {
         const upper = e.key.toUpperCase();

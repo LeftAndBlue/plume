@@ -2,7 +2,8 @@ import { EditorView } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { ACCEL } from "./shortcuts.js";
 import { t } from "../i18n.js";
-import { formatImageMd, parseImageMd, setEditingImage } from "./widgets.js";
+import { blinkLine, formatImageMd, parseImageMd, setEditingImage } from "./widgets.js";
+import { unfoldCurrentHeading } from "./heading-fold.js";
 import {
   clearTableCells,
   deleteTableCol,
@@ -48,6 +49,8 @@ export function createEditorContext({
   headingPosBySlug,
   recordJumpOrigin,
   openLocalDoc = null,
+  getDocDirForView = null,
+  getWorkspaceDir = null,
   run,
 }) {
   function readTableGrid(lineNo, targetView = activeView()) {
@@ -820,7 +823,13 @@ export function createEditorContext({
         }),
       });
       if (isFirstLine) {
-        targetView.scrollDOM.scrollTo({ top: 0 });
+        targetView.scrollDOM.scrollTo?.({ top: 0 });
+      }
+      try {
+        unfoldCurrentHeading(targetView);
+        blinkLine(targetView, pos);
+      } catch {
+        /* 单测极简 mock view 可能无折叠扩展或 domAtPos */
       }
       return true;
     }
@@ -830,7 +839,9 @@ export function createEditorContext({
         ?.catch((e) => flash("无法打开链接：" + (e?.message || e)));
       return true;
     }
-    const localTarget = resolveLocalLinkTarget(url, state.dir, state.dir);
+    const targetDocDir = typeof getDocDirForView === "function" ? getDocDirForView(targetView) : state.dir;
+    const workspaceDir = typeof getWorkspaceDir === "function" ? getWorkspaceDir() : state.dir;
+    const localTarget = resolveLocalLinkTarget(url, targetDocDir, workspaceDir);
     if (localTarget && typeof openLocalDoc === "function") {
       if (targetView === getPrimaryView()) recordJumpOrigin();
       openLocalDoc(localTarget.path, localTarget.anchor);

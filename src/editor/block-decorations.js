@@ -88,8 +88,56 @@ export function parseDest(destRaw) {
 // 只有这些行需要随光标显形/收起。普通正文之间移动光标时，块级装饰完全不变，
 // 不必把整篇文档重新扫一遍。缓存按不可变 Text 保存，文档一变自然失效。
 const blockActivityCache = new WeakMap();
+const detailsBlockCache = new WeakMap();
 const largeDocNotified = new WeakSet();
 const blockDebug = { computed: 0, reused: 0 };
+
+/**
+ * 在不将整篇 Text rope 扁平化为巨型字符串的前提下，按叶子分片快速嗅探区间内是否存在 `<details` 标签。
+ * 99% 不含折叠块的普通 Markdown 文档在每次按键时可零字符串拷贝直接跳过。
+ */
+function rangeMayContainDetails(doc, from, to) {
+  if (typeof doc.iterRange === 'function') {
+    const iter = doc.iterRange(from, to);
+    let tail = '';
+    while (!iter.next().done) {
+      const val = iter.value;
+      if (!val) continue;
+      const probe = tail + val;
+      if (probe.includes('<') && /<details/i.test(probe)) return true;
+      tail = val.length > 8 ? val.slice(-8) : val;
+    }
+    return false;
+  }
+  return /<details/i.test(doc.sliceString(from, to));
+}
+
+function getDetailsBlocksInRange(doc, scanStart, scanEnd, large) {
+  if (!large) {
+    const cached = detailsBlockCache.get(doc);
+    if (cached) return cached;
+    if (!rangeMayContainDetails(doc, 0, doc.length)) {
+      const empty = [];
+      detailsBlockCache.set(doc, empty);
+      return empty;
+    }
+    const parsed = scanDetailsBlocks(doc.toString()).map((blk) => ({
+      blk,
+      absFrom: blk.from,
+      absTo: blk.to,
+    }));
+    detailsBlockCache.set(doc, parsed);
+    return parsed;
+  }
+  const sliceBase = doc.line(scanStart).from;
+  const sliceEnd = doc.line(scanEnd).to;
+  if (!rangeMayContainDetails(doc, sliceBase, sliceEnd)) return [];
+  return scanDetailsBlocks(doc.sliceString(sliceBase, sliceEnd)).map((blk) => ({
+    blk,
+    absFrom: sliceBase + blk.from,
+    absTo: sliceBase + blk.to,
+  }));
+}
 
 export function blockDecorationStats() {
   return { ...blockDebug };
@@ -179,25 +227,18 @@ function computeBlockDecos(state) {
   const headingList = () => (headingsCache || (headingsCache = buildOutline(state)));
 
   // 预扫描 <details> 折叠块区间，并在主循环跳过其内部块级装饰，防止嵌套 Decoration.replace 重叠导致全文档块渲染崩塌。
-  const sliceBase = large ? doc.line(scanStart).from : 0;
-  const sliceEnd = large ? doc.line(scanEnd).to : doc.length;
-  const docStr = large ? doc.sliceString(sliceBase, sliceEnd) : doc.toString();
   const detailsByLine = new Map();
-  if (docStr.includes('<details')) {
-    for (const blk of scanDetailsBlocks(docStr)) {
-      const absFrom = sliceBase + blk.from;
-      const absTo = sliceBase + blk.to;
-      if (absTo <= absFrom || absTo > doc.length) continue;
-      const startNo = doc.lineAt(absFrom).number;
-      const endNo = doc.lineAt(absTo).number;
-      let touched = false;
-      for (let ln = startNo; ln <= endNo; ln++) {
-        sensitive.add(ln);
-        if (active.has(ln)) touched = true;
-      }
-      if (!touched) {
-        detailsByLine.set(startNo, { blk, absFrom, absTo, endNo });
-      }
+  for (const { blk, absFrom, absTo } of getDetailsBlocksInRange(doc, scanStart, scanEnd, large)) {
+    if (absTo <= absFrom || absTo > doc.length) continue;
+    const startNo = doc.lineAt(absFrom).number;
+    const endNo = doc.lineAt(absTo).number;
+    let touched = false;
+    for (let ln = startNo; ln <= endNo; ln++) {
+      sensitive.add(ln);
+      if (active.has(ln)) touched = true;
+    }
+    if (!touched) {
+      detailsByLine.set(startNo, { blk, absFrom, absTo, endNo });
     }
   }
 

@@ -41,7 +41,7 @@ export function createDraftUI({
     } catch {
       /* 存储不可用时，内存编辑不受影响 */
     }
-    removeDraftEntry(state.path);
+    removeDraftEntry(state.path || state.untitledId || null);
   }
 
   function writeDraft() {
@@ -50,7 +50,9 @@ export function createDraftUI({
     const view = getView();
     if (!view) return;
     const snapshot = {
+      id: state.path ? undefined : (state.untitledId || 'untitled'),
       path: state.path,
+      name: state.path ? undefined : (state.untitledTitle || '未命名.md'),
       content: view.state.doc.toString(),
       eol: state.eol,
       bom: state.bom,

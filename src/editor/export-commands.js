@@ -4,6 +4,7 @@
  */
 import { exportHtmlReady } from "./markdown-export.js";
 import { markdownToDocx } from "./docx-export.js";
+import { computeExportBaseName } from "./markdown-source.js";
 import { markdownToEpub, markdownToLatex, markdownToRtf } from "./text-export.js";
 import { currentThemeId, getAppearance } from "./theme.js";
 
@@ -29,10 +30,7 @@ export function createExportCommands({ state, view, getActiveDoc, flash, browser
   }
 
   function exportBaseName() {
-    const st = docState();
-    return st.path
-      ? st.path.split(/[\\/]/).pop().replace(/\.md$/i, "")
-      : "未命名";
+    return computeExportBaseName(docState());
   }
 
   const isCancelled = (err) => String(err?.message || err || "").trim() === "已取消";

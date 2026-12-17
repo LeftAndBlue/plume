@@ -39,6 +39,8 @@ export function createCommandRunner({
   openFile,
   quickOpen,
   save,
+  saveSplit = null,
+  settleDirtyUntitledTabs = null,
   saveAs,
   doExportHtml,
   doExportHtmlBare,
@@ -431,14 +433,17 @@ export function createCommandRunner({
       }
     },
     "save-then-close": async () => {
-      const okPrimary = await save();
-      if (!okPrimary) return;
-      if (typeof getSplitView === "function" && getSplitView()) {
-        const ctx = activeDocContext();
-        if (ctx.pane === "split") {
-          const okSplit = await ctx.save();
-          if (!okSplit) return;
-        }
+      if (state.dirty || state.path) {
+        const okPrimary = await save();
+        if (!okPrimary) return;
+      }
+      if (typeof getSplitView === "function" && getSplitView() && typeof saveSplit === "function") {
+        const okSplit = await saveSplit();
+        if (!okSplit) return;
+      }
+      if (typeof settleDirtyUntitledTabs === "function") {
+        const okUntitled = await settleDirtyUntitledTabs();
+        if (!okUntitled) return;
       }
       window.studio?.quit?.();
     },

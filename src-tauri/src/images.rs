@@ -74,14 +74,13 @@ fn inside_fs_path(root: &Path, target: &Path) -> bool {
     }
     let r = norm(&pstr(root));
     let t = norm(&pstr(target));
-    let sep = std::path::MAIN_SEPARATOR;
-    if r.is_empty() || !(t == r || t.starts_with(&format!("{r}{sep}"))) {
+    if r.is_empty() || !(t == r || t.starts_with(&format!("{r}\\"))) {
         return false;
     }
     if let (Ok(cr), Ok(ct)) = (fs::canonicalize(root), fs::canonicalize(target)) {
         let cr_s = norm(&pstr(&cr));
         let ct_s = norm(&pstr(&ct));
-        return ct_s == cr_s || ct_s.starts_with(&format!("{cr_s}{sep}"));
+        return ct_s == cr_s || ct_s.starts_with(&format!("{cr_s}\\"));
     }
     true
 }
@@ -126,7 +125,11 @@ fn decode_plain(doc_dir: &Path, source: &str) -> Option<PathBuf> {
     for prefix in ["http://asset.localhost/", "https://asset.localhost/", "asset://localhost/"] {
         if lower.starts_with(prefix) {
             let rest = &clean[prefix.len()..];
-            return Some(PathBuf::from(percent_decode(rest).replace('/', "\\")));
+            let mut decoded = percent_decode(rest).replace('/', "\\");
+            if decoded.len() > 2 && decoded.starts_with('\\') && decoded.as_bytes().get(2) == Some(&b':') {
+                decoded.remove(0);
+            }
+            return Some(PathBuf::from(decoded));
         }
     }
     let decoded = if clean.contains('%') {
@@ -134,6 +137,9 @@ fn decode_plain(doc_dir: &Path, source: &str) -> Option<PathBuf> {
     } else {
         clean.to_string()
     };
+    if decoded.len() > 2 && decoded.starts_with('/') && decoded.as_bytes().get(2) == Some(&b':') {
+        return Some(PathBuf::from(decoded[1..].replace('/', "\\")));
+    }
     if Path::new(&decoded).is_absolute() {
         return Some(PathBuf::from(decoded));
     }
@@ -399,13 +405,31 @@ fn should_skip_scan_dir(name: &str) -> bool {
         )
 }
 
+fn strip_optional_image_title(inner: &str) -> &str {
+    let s = inner.trim();
+    for quote in ['"', '\''] {
+        if let Some(without_end) = s.strip_suffix(quote) {
+            if let Some(open_idx) = without_end.rfind(quote) {
+                let before = &without_end[..open_idx];
+                if before.ends_with(char::is_whitespace) {
+                    let candidate = before.trim_end();
+                    if !candidate.is_empty() {
+                        return candidate;
+                    }
+                }
+            }
+        }
+    }
+    s
+}
+
 fn extract_image_refs_from_md(md: &str) -> Vec<String> {
     let mut out = Vec::new();
     let bytes = md.as_bytes();
     let len = bytes.len();
     let mut i = 0;
 
-    // 1. Markdown 图片语法：![alt](dest "title")
+    // 1. Markdown 图片语法：![alt](dest "title")，兼容尖括号路径与含空格裸路径（与前端编辑器保持一致）
     while i + 2 < len {
         if bytes[i] == b'!' && bytes[i + 1] == b'[' {
             let mut j = i + 2;
@@ -439,7 +463,7 @@ fn extract_image_refs_from_md(md: &str) -> Vec<String> {
                     let dest = if let Some(rest) = inner.strip_prefix('<') {
                         rest.split('>').next().unwrap_or("").trim()
                     } else {
-                        inner.split_whitespace().next().unwrap_or("").trim()
+                        strip_optional_image_title(inner)
                     };
                     if !dest.is_empty() {
                         out.push(dest.to_string());
@@ -514,7 +538,17 @@ pub fn scan_unused_images(
     }
     let configured = safe_image_folder(image_folder);
     let configured_first = configured.split(['/', '\\']).next().unwrap_or("");
-    let cur_doc_norm = current_doc_path.map(|p| normalize_clean_path(Path::new(p)));
+    let mut norm_cache = HashMap::<PathBuf, String>::new();
+    let mut cached_norm = |p: &Path| -> String {
+        if let Some(hit) = norm_cache.get(p) {
+            return hit.clone();
+        }
+        let val = normalize_clean_path(p);
+        norm_cache.insert(p.to_path_buf(), val.clone());
+        val
+    };
+
+    let cur_doc_norm = current_doc_path.map(|p| cached_norm(Path::new(p)));
 
     let mut md_files: Vec<PathBuf> = Vec::new();
     let mut candidate_images: Vec<(PathBuf, u64)> = Vec::new();
@@ -532,6 +566,9 @@ pub fn scan_unused_images(
             visited_entries += 1;
             if visited_entries > 6000 {
                 break;
+            }
+            if entry.file_type().is_ok_and(|ft| ft.is_symlink()) {
+                continue;
             }
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
@@ -558,20 +595,31 @@ pub fn scan_unused_images(
         }
     }
 
+    let read_doc_lossless = |p: &Path| -> String {
+        fs::read(p)
+            .map(|bytes| crate::fs_ops::decode_text(&bytes).0)
+            .unwrap_or_default()
+    };
+
     let mut referenced = std::collections::HashSet::<String>::new();
     let mut seen_cur_doc = false;
     for md_path in &md_files {
-        let md_norm = normalize_clean_path(md_path);
-        let content = if cur_doc_norm.as_deref() == Some(md_norm.as_str()) {
+        let is_cur = match cur_doc_norm.as_deref() {
+            Some(cur) => cached_norm(md_path) == cur,
+            None => false,
+        };
+        let content = if is_cur {
             seen_cur_doc = true;
-            current_doc_content.map(|s| s.to_string()).unwrap_or_else(|| fs::read_to_string(md_path).unwrap_or_default())
+            current_doc_content
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| read_doc_lossless(md_path))
         } else {
-            fs::read_to_string(md_path).unwrap_or_default()
+            read_doc_lossless(md_path)
         };
         let doc_dir = md_path.parent().unwrap_or(&root);
         for raw_ref in extract_image_refs_from_md(&content) {
             if let Some(resolved) = decode_image_source(doc_dir, &raw_ref) {
-                referenced.insert(normalize_clean_path(&resolved));
+                referenced.insert(cached_norm(&resolved));
             }
         }
     }
@@ -580,7 +628,7 @@ pub fn scan_unused_images(
             let doc_dir = Path::new(cp).parent().unwrap_or(&root);
             for raw_ref in extract_image_refs_from_md(content) {
                 if let Some(resolved) = decode_image_source(doc_dir, &raw_ref) {
-                    referenced.insert(normalize_clean_path(&resolved));
+                    referenced.insert(cached_norm(&resolved));
                 }
             }
         }
@@ -588,7 +636,7 @@ pub fn scan_unused_images(
 
     let mut unused: Vec<UnusedImageItem> = Vec::new();
     for (img_path, size) in &candidate_images {
-        let key = normalize_clean_path(img_path);
+        let key = cached_norm(img_path);
         if !referenced.contains(&key) {
             let rel = relative_to(&root, img_path);
             let name = img_path
@@ -704,5 +752,103 @@ mod tests {
     #[test]
     fn save_image_bytes_rejects_empty_payload() {
         assert!(save_image_bytes(&[], "png", None, None).is_err());
+    }
+
+    #[test]
+    fn extract_image_refs_handles_unbracketed_spaces_and_titles() {
+        let md = [
+            r#"![含空格无尖括号](assets/my pic.png)"#,
+            r#"![含空格与标题](assets/second pic.jpg "图片说明")"#,
+            r#"![单引号标题](assets/third(1).webp '说明')"#,
+            r#"![尖括号](<assets/angle pic.png>)"#,
+            r#"<img width="200" src="./assets/html pic.svg">"#,
+        ]
+        .join("\n");
+        let refs = extract_image_refs_from_md(&md);
+        assert_eq!(
+            refs,
+            vec![
+                "assets/my pic.png",
+                "assets/second pic.jpg",
+                "assets/third(1).webp",
+                "assets/angle pic.png",
+                "./assets/html pic.svg",
+            ]
+        );
+    }
+
+    #[test]
+    fn scan_unused_images_preserves_gbk_docs_and_space_filenames() {
+        let root = std::env::temp_dir().join(format!("plume-unused-scan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let assets = root.join("assets");
+        fs::create_dir_all(&assets).unwrap();
+
+        let png = b"\x89PNG\r\n\x1a\n";
+        fs::write(assets.join("gbk_used.png"), png).unwrap();
+        fs::write(assets.join("space used.png"), png).unwrap();
+        fs::write(assets.join("memory_used.png"), png).unwrap();
+        fs::write(assets.join("real_orphan.png"), png).unwrap();
+
+        // 1. GBK 编码文档引用的图片绝不能被误判为未引用
+        let (gbk_bytes, _, _) = encoding_rs::GBK.encode("# 中文说明\n![图](assets/gbk_used.png)\n");
+        fs::write(root.join("gbk_doc.md"), &gbk_bytes).unwrap();
+
+        // 2. 含空格裸路径引用的图片绝不能被误判为未引用
+        fs::write(
+            root.join("utf8_doc.md"),
+            "![空格图](assets/space used.png \"标题\")\n",
+        )
+        .unwrap();
+
+        // 3. 当前内存未保存修改引用的图片也应被保护
+        let cur_doc = pstr(&root.join("editing.md"));
+        let res = scan_unused_images(
+            &pstr(&root),
+            Some(&cur_doc),
+            Some("![](assets/memory_used.png)"),
+            Some("assets"),
+        )
+        .unwrap();
+
+        assert_eq!(res.scanned_docs, 2);
+        assert_eq!(res.scanned_images, 4);
+        assert_eq!(res.unused.len(), 1);
+        assert_eq!(res.unused[0].name, "real_orphan.png");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn collect_and_adopt_images_copy_into_configured_folder() {
+        let root = std::env::temp_dir().join(format!("plume-img-collect-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let raw_dir = root.join("raw");
+        fs::create_dir_all(&raw_dir).unwrap();
+        let src_img = raw_dir.join("diagram.png");
+        fs::write(&src_img, b"\x89PNG\r\n\x1a\n1234").unwrap();
+        let doc_path = root.join("note.md");
+        fs::write(&doc_path, "![](raw/diagram.png)").unwrap();
+
+        let collected = collect_images(
+            vec!["raw/diagram.png".to_string()],
+            &pstr(&doc_path),
+            Some("note.assets"),
+        )
+        .unwrap();
+        let saved = collected.get("raw/diagram.png").expect("should collect local relative image");
+        assert_eq!(saved.rel, "note.assets/diagram.png");
+        assert!(Path::new(&saved.abs).is_file());
+
+        // 已在归集目录内的图片再次 collect 不重复复制
+        let again = collect_images(
+            vec!["note.assets/diagram.png".to_string()],
+            &pstr(&doc_path),
+            Some("note.assets"),
+        )
+        .unwrap();
+        assert!(again.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

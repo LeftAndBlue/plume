@@ -77,7 +77,7 @@ export function renderTex(tex, display) {
       output: 'htmlAndMathml',
     });
   } catch (e) {
-    return '<span class="cm-math-error">' + (e && e.message ? e.message : '公式解析失败') + '</span>';
+    return '<span class="cm-math-error">' + escTex(e && e.message ? e.message : '公式解析失败') + '</span>';
   }
 }
 
@@ -236,8 +236,11 @@ export function renderInline(src, { resolve, depth = 0 } = {}) {
 
 /** 去掉行内标记、只留可读文本。大纲、链接标题和纯文本比较共用同一套规则。 */
 export function plainInline(value) {
-  let s = String(value ?? '');
-  s = s.replace(/\\([\\`*_{}[\]()#+\-.!~$>|])/g, '$1');
+  const escaped = [];
+  let s = String(value ?? '').replace(/\\([\\`*_{}[\]()#+\-.!~$>|])/g, (_, ch) => {
+    escaped.push(ch);
+    return `\u0000${escaped.length - 1}\u0000`;
+  });
   s = s.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1');
   s = s.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
   s = s.replace(/`+([^`]*)`+/g, '$1');
@@ -253,5 +256,8 @@ export function plainInline(value) {
   s = s.replace(/(?<![*\w])\*([^*\n]+?)\*(?!\*)/g, '$1');
   s = s.replace(/_([^_\n]+?)_/g, '$1');
   s = s.replace(/\$([^$\n]+?)\$/g, '$1');
+  if (escaped.length) {
+    s = s.replace(/\u0000(\d+)\u0000/g, (_, idx) => escaped[Number(idx)] || '');
+  }
   return s.replace(/\s+/g, ' ').trim();
 }

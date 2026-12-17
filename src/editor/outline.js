@@ -6,15 +6,27 @@
 import { plainInline } from './inline-text.js';
 export { plainInline };
 
+const outlineCache = new WeakMap();
+const headingNumCache = new WeakMap();
+
+const isHrLine = (l) => /^\s{0,3}((-\s*){3,}|(\*\s*){3,}|(_\s*){3,})$/.test(l);
+const isNonSetextLead = (l) =>
+  isHrLine(l) ||
+  /^\s{0,3}(?:>|[-*+]\s|\d+[.)]\s|<|\[\^[^\]]+\]:)/.test(l);
+
 export function buildOutline(state) {
   const doc = state.doc;
+  if (doc && typeof doc === 'object') {
+    const cached = outlineCache.get(doc);
+    if (cached) return cached;
+  }
   const items = [];
   let inFence = false;
   let fenceMark = '';
   let fenceLen = 0;
   let i = 1;
-  // 跳过文首 YAML Front Matter（避免把末尾 --- 前的一行误判为 Setext H2 标题）
-  if (doc.lines >= 3 && /^---\s*$/.test(doc.line(1).text)) {
+  // 跳过文首 YAML Front Matter（兼容首行 UTF-8 BOM，避免把末尾 --- 前的一行误判为 Setext H2 标题）
+  if (doc.lines >= 3 && /^---\s*$/.test(doc.line(1).text.replace(/^\uFEFF/, ''))) {
     for (let j = 2; j <= doc.lines; j++) {
       const t = doc.line(j).text;
       if (/^(?:---|\.\.\.)\s*$/.test(t)) {
@@ -47,12 +59,21 @@ export function buildOutline(state) {
       items.push({ level: m[1].length, text: plainInline(m[2]) || '(空标题)', pos: doc.line(i).from, line: i });
       continue;
     }
-    // setext
-    if (i < doc.lines && /^\s{0,3}(=+|-+)\s*$/.test(doc.line(i + 1).text) && text.trim()) {
+    // Setext 标题：首行不能是分割线、列表、引用或脚注，且匹配后跳过下划线行
+    if (
+      i < doc.lines &&
+      text.trim() &&
+      !isNonSetextLead(text) &&
+      /^\s{0,3}(=+|-+)\s*$/.test(doc.line(i + 1).text)
+    ) {
       const nx = doc.line(i + 1).text;
       const level = /=/.test(nx) ? 1 : 2;
-      items.push({ level, text: plainInline(text), pos: doc.line(i).from, line: i });
+      items.push({ level, text: plainInline(text) || '(空标题)', pos: doc.line(i).from, line: i });
+      i++;
     }
+  }
+  if (doc && typeof doc === 'object') {
+    outlineCache.set(doc, items);
   }
   return items;
 }
@@ -64,8 +85,10 @@ export function buildOutline(state) {
  * 返回 Map<lineNo, numberLabel>，确保 CM6 虚拟滚动时编号绝不重置。
  */
 export function computeHeadingNumbers(headings) {
+  if (!Array.isArray(headings) || !headings.length) return new Map();
+  const cached = headingNumCache.get(headings);
+  if (cached) return cached;
   const map = new Map();
-  if (!Array.isArray(headings) || !headings.length) return map;
   const h1Count = headings.filter((h) => h.level === 1).length;
   const baseLevel = h1Count >= 2 ? 1 : 2;
   const counters = [0, 0, 0, 0, 0, 0];
@@ -81,6 +104,7 @@ export function computeHeadingNumbers(headings) {
     if (h.line != null) map.set(h.line, label);
     map.set(h, label);
   }
+  headingNumCache.set(headings, map);
   return map;
 }
 

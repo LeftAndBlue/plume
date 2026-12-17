@@ -51,7 +51,12 @@ export function inline(text, refs = new Map(), resolveImageSrc = null) {
     slots.push(html);
     return `\u0000${slots.length - 1}\u0000`;
   };
-  let s = text.replace(/<br\s*\/?\s*>/gi, '\u0001').replace(/`([^`]+)`/g, (_, c) => hold(`<code>${esc(c)}</code>`));
+  let s = text
+    .replace(/<br\s*\/?\s*>/gi, '\u0001')
+    .replace(/(`+)([^\n]*?)\1(?!`)/g, (_, _ticks, c) => {
+      const trimmed = c.length >= 2 && c.startsWith(' ') && c.endsWith(' ') && c.trim() ? c.slice(1, -1) : c;
+      return hold(`<code>${esc(trimmed)}</code>`);
+    });
   s = esc(s);
   // 只还原白名单内的表现标签与安全过滤后的 <span style="..."> / <center>；script 与事件属性保持转义文本。
   s = s.replace(/&lt;(kbd|u|mark|sup|sub)&gt;([\s\S]*?)&lt;\/\1&gt;/gi, (_, tag, body) => {
@@ -133,6 +138,30 @@ const isList = (l) => /^\s*([-*+]|\d+[.)])\s+/.test(l);
 const isQuote = (l) => /^\s{0,3}>/.test(l);
 const isHr = (l) => /^\s{0,3}((-\s*){3,}|(\*\s*){3,}|(_\s*){3,})$/.test(l);
 const isToc = (l) => /^\s{0,3}\[toc\]\s*$/i.test(l);
+const isSetextUnderline = (l) => /^\s{0,3}(?:=+|-+)\s*$/.test(l);
+
+function isSetextHeadingAt(lines, idx) {
+  if (idx < 0 || idx + 1 >= lines.length) return 0;
+  const line = lines[idx];
+  const next = lines[idx + 1];
+  if (!line.trim() || !isSetextUnderline(next)) return 0;
+  if (
+    isHeading(line) ||
+    isFence(line) ||
+    isQuote(line) ||
+    isList(line) ||
+    isHr(line) ||
+    isToc(line) ||
+    /^\s*<details\b/i.test(line) ||
+    /^\s*\$\$/.test(line) ||
+    /^\[\^[^\]]+\]:/.test(line) ||
+    /^\s{0,3}\[[^\]^][^\]]*\]:\s*\S+/.test(line) ||
+    tableColumnsAt(lines, idx)
+  ) {
+    return 0;
+  }
+  return /=/.test(next) ? 1 : 2;
+}
 
 function splitTableLine(text) {
   return splitTableRow(text).map((cell) => cell.text);
@@ -152,7 +181,16 @@ function scanHeadings(lines) {
   const list = [];
   let fence = null;
   let fenceLen = 0;
-  for (let idx = 0; idx < lines.length; idx++) {
+  let startIdx = 0;
+  if (lines.length >= 2 && /^---\s*$/.test(lines[0])) {
+    for (let j = 1; j < lines.length; j++) {
+      if (/^(?:---|\.\.\.)\s*$/.test(lines[j])) {
+        startIdx = j + 1;
+        break;
+      }
+    }
+  }
+  for (let idx = startIdx; idx < lines.length; idx++) {
     const l = lines[idx];
     const f = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(l);
     if (f) {
@@ -172,6 +210,13 @@ function scanHeadings(lines) {
       const level = /^(#{1,6})/.exec(l)[1].length;
       const text = l.replace(/^#{1,6}\s+/, '').replace(/\s+#+\s*$/, '');
       list.push({ level, text, id: slugify(text, used) });
+      continue;
+    }
+    const setextLv = isSetextHeadingAt(lines, idx);
+    if (setextLv) {
+      const text = l.trim();
+      list.push({ level: setextLv, text, id: slugify(text, used) });
+      idx++;
     }
   }
   return list;
@@ -253,9 +298,27 @@ export function renderMarkdown(md, inheritedRefs, resolveImageSrc = null) {
   const out = [];
   const headings = scanHeadings(lines);
   const refs = new Map(inheritedRefs || []);
-  for (const line of lines) {
-    const def = /^\s{0,3}\[([^\]^][^\]]*)\]:\s*(\S+)(?:\s+["'(](.*)["')])?\s*$/.exec(line);
-    if (def) refs.set(def[1].toLowerCase(), { href: def[2].replace(/^<|>$/g, ''), title: def[3] || '' });
+  {
+    let refFence = null;
+    let refFenceLen = 0;
+    for (const line of lines) {
+      const f = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (f) {
+        if (!refFence) {
+          refFence = f[1][0];
+          refFenceLen = f[1].length;
+          continue;
+        }
+        if (f[1][0] === refFence && f[1].length >= refFenceLen && !f[2].trim()) {
+          refFence = null;
+          refFenceLen = 0;
+          continue;
+        }
+      }
+      if (refFence) continue;
+      const def = /^\s{0,3}\[([^\]^][^\]]*)\]:\s*(\S+)(?:\s+["'(](.*)["')])?\s*$/.exec(line);
+      if (def) refs.set(def[1].toLowerCase(), { href: def[2].replace(/^<|>$/g, ''), title: def[3] || '' });
+    }
   }
   // 按出现顺序取 id：scanHeadings 与下面的主循环走同一批行、同样的跳过规则，序号对得上
   let headingNo = 0;
@@ -380,6 +443,16 @@ export function renderMarkdown(md, inheritedRefs, resolveImageSrc = null) {
       continue;
     }
 
+    const setextLevel = isSetextHeadingAt(lines, i);
+    if (setextLevel) {
+      const meta = headings[headingNo++];
+      out.push(
+        `<h${setextLevel}${meta ? ` id="${meta.id}"` : ''}>${inline(line.trim(), refs, resolveImageSrc)}</h${setextLevel}>`
+      );
+      i += 2;
+      continue;
+    }
+
     if (isHr(line)) {
       out.push('<hr>');
       i++;
@@ -445,10 +518,13 @@ export function renderMarkdown(md, inheritedRefs, resolveImageSrc = null) {
       !isFence(lines[i]) &&
       !isQuote(lines[i]) &&
       !isList(lines[i]) &&
+      !isToc(lines[i]) &&
+      !/^\s*<details\b/i.test(lines[i]) &&
       !tableColumnsAt(lines, i) &&
-      !/^\s*\$\$\s*$/.test(lines[i]) &&
+      !/^\s*\$\$/.test(lines[i]) &&
       !isHr(lines[i])
     ) {
+      if (isSetextHeadingAt(lines, i) && buf.length > 0) break;
       buf.push(lines[i++]);
     }
     if (buf.length) out.push('<p>' + inline(buf.join('\n'), refs, resolveImageSrc).replace(/\n/g, '<br>') + '</p>');

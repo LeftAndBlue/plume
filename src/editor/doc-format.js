@@ -12,12 +12,18 @@ export function withTrailingBlank(content) {
   return text + "\n";
 }
 
-/** 载入时记录原文件的换行风格（按多数）与 BOM；新文档默认 LF、无 BOM。 */
+/** 载入时记录原文件的换行风格（按多数，单趟零数组分配）与 BOM；新文档默认 LF、无 BOM。 */
 export function detectDocFormat(raw) {
   const text = String(raw ?? "");
   const bom = text.startsWith("\uFEFF");
-  const crlf = (text.match(/\r\n/g) || []).length;
-  const lf = (text.match(/(?<!\r)\n/g) || []).length;
+  let crlf = 0;
+  let lf = 0;
+  let idx = text.indexOf("\n");
+  while (idx !== -1) {
+    if (idx > 0 && text.charCodeAt(idx - 1) === 13) crlf++;
+    else lf++;
+    idx = text.indexOf("\n", idx + 1);
+  }
   return { bom, eol: crlf > lf ? "\r\n" : "\n" };
 }
 

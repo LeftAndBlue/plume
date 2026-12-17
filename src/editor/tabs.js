@@ -266,13 +266,16 @@ export function createTabsManager({
     const oldIndex = oldKey ? documentTabs.findIndex((item) => samePath(item.path, oldKey)) : -1;
     const existingNew = documentTabs.findIndex((item) => samePath(item.path, newPath));
     const prevScroll = oldIndex >= 0 ? (documentTabs[oldIndex].scrollSnapshot ?? null) : null;
+    const prevPinned = oldIndex >= 0 ? !!documentTabs[oldIndex].pinned : false;
     if (oldIndex >= 0 && existingNew < 0 && !samePath(oldKey, newPath)) {
-      documentTabs[oldIndex] = {
+      const replacement = {
         path: newPath,
         editorState: view.state,
         scrollSnapshot: captureScrollSnapshot() || prevScroll,
         lastUsed: ++tabTouchSeq,
       };
+      if (prevPinned) replacement.pinned = true;
+      documentTabs[oldIndex] = replacement;
       pruneTabStates();
       return;
     }

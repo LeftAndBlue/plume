@@ -81,6 +81,55 @@ fn app_info(app: AppHandle) -> Result<AppInfo, String> {
     })
 }
 
+/// 解析 WinINET `ProxyServer` 注册表字符串（如 `"127.0.0.1:7890"` 或 `"http=h:p;https=h:p;socks=h:p"`）。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn parse_wininet_proxy_server(raw: &str) -> Option<String> {
+    let server = raw.trim();
+    if server.is_empty() {
+        return None;
+    }
+    let (mut https, mut http, mut socks) = (None, None, None);
+    if server.contains('=') {
+        for part in server.split(';') {
+            let part = part.trim();
+            if let Some(v) = part.strip_prefix("https=") {
+                let v = v.trim();
+                if !v.is_empty() {
+                    https = https.or(Some(v));
+                }
+            } else if let Some(v) = part.strip_prefix("http=") {
+                let v = v.trim();
+                if !v.is_empty() {
+                    http = http.or(Some(v));
+                }
+            } else if let Some(v) = part.strip_prefix("socks=") {
+                let v = v.trim();
+                if !v.is_empty() {
+                    socks = socks.or(Some(v));
+                }
+            }
+        }
+    } else {
+        http = Some(server);
+    }
+    let (scheme, host) = match https.or(http).or(socks) {
+        Some(h) if !h.is_empty() => (
+            if socks.is_some() && https.is_none() && http.is_none() {
+                "socks5://"
+            } else {
+                "http://"
+            },
+            h,
+        ),
+        _ => return None,
+    };
+    Some(if host.contains("://") {
+        host.to_string()
+    } else {
+        format!("{scheme}{host}")
+    })
+}
+
 /// 读取 Windows 系统代理（WinINET 设置），供 updater 的检查/下载请求使用。
 /// updater 的 reqwest 默认只认环境变量代理，不认系统代理；国内网络直连
 /// GitHub 常失败，这里把系统代理显式传给 check({ proxy })。
@@ -95,42 +144,7 @@ fn system_proxy() -> Option<String> {
             return None;
         }
         let server = key.get_string("ProxyServer").ok()?;
-        let server = server.trim().to_string();
-        if server.is_empty() {
-            return None;
-        }
-        // 形如 "127.0.0.1:7890" 或 "http=host:port;https=host:port;socks=host:port"
-        let (mut https, mut http, mut socks) = (None, None, None);
-        if server.contains('=') {
-            for part in server.split(';') {
-                let part = part.trim();
-                if let Some(v) = part.strip_prefix("https=") {
-                    https = https.or(Some(v.trim()));
-                } else if let Some(v) = part.strip_prefix("http=") {
-                    http = http.or(Some(v.trim()));
-                } else if let Some(v) = part.strip_prefix("socks=") {
-                    socks = socks.or(Some(v.trim()));
-                }
-            }
-        } else {
-            http = Some(server.as_str());
-        }
-        let (scheme, host) = match https.or(http).or(socks) {
-            Some(h) if !h.is_empty() => (
-                if socks.is_some() && https.is_none() && http.is_none() {
-                    "socks5://"
-                } else {
-                    "http://"
-                },
-                h,
-            ),
-            _ => return None,
-        };
-        Some(if host.contains("://") {
-            host.to_string()
-        } else {
-            format!("{scheme}{host}")
-        })
+        parse_wininet_proxy_server(&server)
     }
     #[cfg(not(windows))]
     {
@@ -285,9 +299,12 @@ async fn settings_import_pick(app: AppHandle) -> Result<Option<String>, String> 
 
 #[tauri::command]
 async fn file_read_bytes(p: String) -> Result<tauri::ipc::Response, String> {
-    let bytes = tauri::async_runtime::spawn_blocking(move || std::fs::read(p).map_err(|e| e.to_string()))
-        .await
-        .map_err(|e| e.to_string())??;
+    const MAX_READ_BYTES: u64 = 20 * 1024 * 1024;
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        fs_ops::read_bounded_bytes(&p, MAX_READ_BYTES).map_err(cmd_err)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -929,4 +946,48 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running Plume");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wininet_proxy_parser_handles_bare_and_keyed_formats() {
+        assert_eq!(parse_wininet_proxy_server(""), None);
+        assert_eq!(parse_wininet_proxy_server("   "), None);
+        assert_eq!(
+            parse_wininet_proxy_server("127.0.0.1:7890"),
+            Some("http://127.0.0.1:7890".to_string())
+        );
+        assert_eq!(
+            parse_wininet_proxy_server("http=127.0.0.1:8080;https=127.0.0.1:8443"),
+            Some("http://127.0.0.1:8443".to_string())
+        );
+        assert_eq!(
+            parse_wininet_proxy_server("socks=127.0.0.1:1080"),
+            Some("socks5://127.0.0.1:1080".to_string())
+        );
+        assert_eq!(
+            parse_wininet_proxy_server("http://proxy.local:3128"),
+            Some("http://proxy.local:3128".to_string())
+        );
+    }
+
+    #[test]
+    fn file_arg_picks_existing_file_and_strips_quotes() {
+        let dir = std::env::temp_dir().join(format!("plume-cli-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let md = dir.join("note.md");
+        std::fs::write(&md, "# hi").unwrap();
+        let quoted = format!("\"{}\"", md.to_string_lossy());
+        let args = vec![
+            "plume.exe".to_string(),
+            "--flag".to_string(),
+            quoted,
+        ];
+        assert_eq!(file_arg(&args), Some(md.to_string_lossy().to_string()));
+        assert_eq!(file_arg(&["plume.exe".to_string()]), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

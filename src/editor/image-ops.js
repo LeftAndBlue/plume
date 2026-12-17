@@ -16,6 +16,7 @@ import { t } from '../i18n.js';
 export function createImageOps({
   view,
   state,
+  getRootDir = null,
   flash,
   copyText,
   insertAtCursor,
@@ -462,7 +463,7 @@ function pickImage() {
 
 
 function cleanUnusedImages() {
-  return openUnusedImagesModal({ state, view, openSheet, flash, currentImageFolder });
+  return openUnusedImagesModal({ state, view, openSheet, flash, currentImageFolder, getRootDir });
 }
 
   return {

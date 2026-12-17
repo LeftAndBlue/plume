@@ -29,40 +29,83 @@ export const replaceExpandedField = StateField.define({
   },
 });
 
+const searchMatchesCache = new WeakMap();
+
+function findCurrentMatchIndex(ranges, count, sel) {
+  if (!count) return 0;
+  // ranges 为交替存放的 Int32Array: [from0, to0, from1, to1, ...]
+  const target = sel.from;
+  let lo = 0;
+  let hi = count - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const mTo = ranges[mid * 2 + 1];
+    if (mTo < target) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  for (let idx = Math.max(0, lo - 1); idx < count; idx++) {
+    const from = ranges[idx * 2];
+    const to = ranges[idx * 2 + 1];
+    if (from > sel.to) break;
+    if (sel.from === from && sel.to === to) return idx + 1;
+    if (sel.empty && sel.head >= from && sel.head <= to) return idx + 1;
+  }
+  return 0;
+}
+
 /**
  * 统计当前文档内所有匹配项总数与当前选区所处序号（1-based）。
- * 大文档保护：最多扫描 maxCount + 1 条命中，超出标记 capped: true。
+ * - 大文档保护：最多扫描 maxCount + 1 条命中，超出标记 capped: true。
+ * - 按不可变 `state.doc` + `SearchQuery` 缓存命中区间：仅光标移动或 findNext/findPrevious 时走 O(log M) 二分定位，不再重复扫全文。
  */
 export function countSearchMatches(state, query, maxCount = 9999) {
   if (!state || !query || !query.search || !query.valid) {
     return { total: 0, current: 0, capped: false };
   }
+  const doc = state.doc;
   const sel = state.selection.main;
-  let total = 0;
-  let current = 0;
-  let capped = false;
-  try {
-    const cursor = query.getCursor(state);
-    while (!cursor.next().done) {
-      total++;
-      if (total > maxCount) {
-        total = maxCount;
-        capped = true;
-        break;
-      }
-      const { from, to } = cursor.value;
-      if (current === 0) {
-        if (sel.from === from && sel.to === to) {
-          current = total;
-        } else if (sel.empty && sel.head >= from && sel.head <= to) {
-          current = total;
+  let entry = doc && typeof doc === 'object' ? searchMatchesCache.get(doc) : null;
+  const hitCache =
+    entry &&
+    entry.maxCount === maxCount &&
+    typeof query.eq === 'function' &&
+    query.eq(entry.query);
+
+  if (!hitCache) {
+    const buf = [];
+    let total = 0;
+    let capped = false;
+    try {
+      const cursor = query.getCursor(state);
+      while (!cursor.next().done) {
+        total++;
+        if (total > maxCount) {
+          total = maxCount;
+          capped = true;
+          break;
         }
+        buf.push(cursor.value.from, cursor.value.to);
       }
+    } catch {
+      return { total: 0, current: 0, capped: false };
     }
-  } catch {
-    return { total: 0, current: 0, capped: false };
+    entry = {
+      query,
+      maxCount,
+      total,
+      capped,
+      ranges: Int32Array.from(buf),
+    };
+    if (doc && typeof doc === 'object') {
+      searchMatchesCache.set(doc, entry);
+    }
   }
-  return { total, current, capped };
+
+  return {
+    total: entry.total,
+    current: findCurrentMatchIndex(entry.ranges, entry.total, sel),
+    capped: entry.capped,
+  };
 }
 
 /** 格式化匹配计数显示文本。 */

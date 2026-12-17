@@ -26,8 +26,12 @@ export class FenceChipWidget extends WidgetType {
     this.infoFrom = infoFrom;
     this.infoTo = infoTo;
   }
+  sameContent(other) {
+    return !!other && other.lang === this.lang;
+  }
   eq(other) {
     return (
+      other instanceof FenceChipWidget &&
       other.lang === this.lang &&
       other.codeFrom === this.codeFrom &&
       other.codeTo === this.codeTo &&
@@ -35,13 +39,25 @@ export class FenceChipWidget extends WidgetType {
       other.infoTo === this.infoTo
     );
   }
+  updateDOM(dom, _view, oldWidget) {
+    if (!(oldWidget instanceof FenceChipWidget) || !this.sameContent(oldWidget)) return false;
+    dom._fenceMeta = {
+      from: this.from,
+      codeFrom: this.codeFrom,
+      codeTo: this.codeTo,
+      infoFrom: this.infoFrom,
+      infoTo: this.infoTo,
+    };
+    return true;
+  }
   /** 改语言 = 只改围栏行里 ``` 后面那一段，代码正文一个字不动 */
-  setLang(view, lang) {
+  setLang(view, lang, meta = this) {
     if (view.state.readOnly) return;
-    const to = Math.max(this.infoFrom, this.infoTo);
+    const infoFrom = Math.max(0, Math.min(meta.infoFrom, view.state.doc.length));
+    const to = Math.max(infoFrom, Math.min(meta.infoTo, view.state.doc.length));
     view.dispatch({
-      changes: { from: this.infoFrom, to, insert: lang },
-      selection: { anchor: this.infoFrom + lang.length },
+      changes: { from: infoFrom, to, insert: lang },
+      selection: { anchor: infoFrom + lang.length },
       scrollIntoView: true,
     });
     view.focus();
@@ -51,6 +67,13 @@ export class FenceChipWidget extends WidgetType {
     // CM 会把这一行当成无法测量的块，连带后面的代码行都不再渲染（实测整块只剩两行）
     const bar = document.createElement('span');
     bar.className = 'cm-fence-bar';
+    bar._fenceMeta = {
+      from: this.from,
+      codeFrom: this.codeFrom,
+      codeTo: this.codeTo,
+      infoFrom: this.infoFrom,
+      infoTo: this.infoTo,
+    };
 
     const copy = document.createElement('button');
     copy.type = 'button';
@@ -62,7 +85,12 @@ export class FenceChipWidget extends WidgetType {
     copy.addEventListener('click', async (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const text = view.state.doc.sliceString(this.codeFrom, this.codeTo);
+      const meta = bar._fenceMeta || this;
+      const docLen = view.state.doc.length;
+      const text = view.state.doc.sliceString(
+        Math.max(0, Math.min(meta.codeFrom, docLen)),
+        Math.max(0, Math.min(meta.codeTo, docLen)),
+      );
       try {
         await navigator.clipboard.writeText(text);
         copy.innerHTML = ICON_CHECK;
@@ -95,20 +123,30 @@ export class FenceLangWidget extends WidgetType {
     this.infoTo = infoTo;
     this.active = !!active;
   }
+  sameContent(other) {
+    return !!other && other.lang === this.lang && other.active === this.active;
+  }
   eq(other) {
     return (
+      other instanceof FenceLangWidget &&
       other.lang === this.lang &&
       other.infoFrom === this.infoFrom &&
       other.infoTo === this.infoTo &&
       other.active === this.active
     );
   }
-  setLang(view, lang) {
+  updateDOM(dom, _view, oldWidget) {
+    if (!(oldWidget instanceof FenceLangWidget) || !this.sameContent(oldWidget)) return false;
+    dom._fenceMeta = { infoFrom: this.infoFrom, infoTo: this.infoTo };
+    return true;
+  }
+  setLang(view, lang, meta = this) {
     if (view.state.readOnly) return;
-    const to = Math.max(this.infoFrom, this.infoTo);
+    const infoFrom = Math.max(0, Math.min(meta.infoFrom, view.state.doc.length));
+    const to = Math.max(infoFrom, Math.min(meta.infoTo, view.state.doc.length));
     view.dispatch({
-      changes: { from: this.infoFrom, to, insert: lang },
-      selection: { anchor: this.infoFrom + lang.length },
+      changes: { from: infoFrom, to, insert: lang },
+      selection: { anchor: infoFrom + lang.length },
       scrollIntoView: true,
     });
     view.focus();
@@ -118,11 +156,12 @@ export class FenceLangWidget extends WidgetType {
     el.className = 'cm-fence-chip cm-lang-badge' + (this.active ? ' is-on' : '');
     el.textContent = this.lang || 'text';
     el.title = this.lang ? `语法高亮：${this.lang} · 点击更换` : '没有语言标记，按纯文本显示 · 点击选择';
+    el._fenceMeta = { infoFrom: this.infoFrom, infoTo: this.infoTo };
     el.addEventListener('mousedown', (e) => {
       e.preventDefault();
       e.stopPropagation();
       if (view.state.readOnly) return;
-      openLangMenu(el, this.lang, (lang) => this.setLang(view, lang));
+      openLangMenu(el, this.lang, (lang) => this.setLang(view, lang, el._fenceMeta || this));
     });
     return el;
   }

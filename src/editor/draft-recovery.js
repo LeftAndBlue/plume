@@ -19,7 +19,10 @@ function getStorage(storage) {
 }
 
 export function draftIdForPath(path) {
-  return path ? 'file:' + String(path).replace(/\\/g, '/').toLowerCase() : 'untitled';
+  if (!path) return 'untitled';
+  const raw = String(path);
+  if (/^untitled:\/\//i.test(raw)) return raw.toLowerCase();
+  return 'file:' + raw.replace(/\\/g, '/').toLowerCase();
 }
 
 export function draftBodyKey(id) {
@@ -235,9 +238,10 @@ export function upsertDraftEntry(entry, storage) {
 
 export function removeDraftEntry(idOrPath, storage) {
   const store = getStorage(storage);
+  const raw = String(idOrPath || '');
   const targetId =
-    String(idOrPath || '').startsWith('file:') || idOrPath === 'untitled'
-      ? idOrPath
+    raw.startsWith('file:') || /^untitled:\/\//i.test(raw) || idOrPath === 'untitled'
+      ? raw.toLowerCase()
       : draftIdForPath(idOrPath);
   if (!store) return [];
 

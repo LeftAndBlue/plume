@@ -338,7 +338,12 @@ window.addEventListener(
   "wheel",
   (e) => {
     if (!e.ctrlKey && !e.metaKey) return;
-    if (e.target instanceof Element && e.target.closest(".mmd-lightbox, .img-lightbox")) return;
+    if (
+      e.target instanceof Element &&
+      e.target.closest(".cm-mermaid-lightbox, .cm-image-lightbox, .mmd-lightbox, .img-lightbox")
+    ) {
+      return;
+    }
     e.preventDefault();
     adjustFontSize(e.deltaY < 0 ? 1 : -1);
     document.body.classList.add("on-zoom");
@@ -683,9 +688,10 @@ function getWorkspaceLinkContext() {
   for (const p of readRecent() || []) {
     if (p) files.push(p);
   }
+  const activeS = activeState();
   return {
-    dir: state.dir || rootDir,
-    path: state.path || "",
+    dir: activeS.dir || rootDir,
+    path: activeS.path || "",
     files,
   };
 }
@@ -741,6 +747,8 @@ const {
   headingPosBySlug,
   recordJumpOrigin,
   openLocalDoc: (targetPath, anchor) => openLocalDocLink(targetPath, anchor),
+  getDocDirForView: (v) => (v && v === getSplitView() ? splitStateProxy().dir : state.dir),
+  getWorkspaceDir: () => shell.dir || state.dir,
   run: (cmd) => run(cmd),
 });
 bindViewInteractions(view, "primary");
@@ -749,6 +757,7 @@ bindViewInteractions(view, "primary");
 const imageOps = createImageOps({
   view,
   state,
+  getRootDir: () => shell.dir || state.dir,
   flash: (msg) => flash(msg),
   copyText,
   insertAtCursor,
@@ -918,6 +927,8 @@ const quickOpen = createQuickOpen({
   settleCurrentDocument,
   openDiskDoc,
   openSearchHit: openSearchedFile,
+  openTab,
+  openPath: openTreePath,
   samePath,
   getCommands: buildPaletteCommands,
   getRecentFiles: () => readRecent(),
@@ -1065,6 +1076,8 @@ const { run, commands, openFolder, copyMarkdownSelection } = createCommandRunner
   openFile,
   quickOpen,
   save,
+  saveSplit: () => splitPane?.saveSplit?.() ?? true,
+  settleDirtyUntitledTabs: () => tabs.settleDirtyUntitledTabs(),
   saveAs,
   doExportHtml,
   doExportHtmlBare,

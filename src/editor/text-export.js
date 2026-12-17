@@ -109,10 +109,19 @@ export function markdownToLatex(md) {
 }
 
 function toXhtmlBody(html) {
-  // EPUB 3 正文按 application/xhtml+xml 严格解析：HTML5 空元素必须自闭合，裸 & 需实体化。
+  // EPUB 3 正文按 application/xhtml+xml 严格解析：HTML5 空元素必须自闭合，布尔属性必须补齐显式值，非法控制字符需剥离。
   return String(html || '')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+    .replace(/<details\s+open(?=\s|>)/gi, '<details open="open"')
+    .replace(/<input\b([^>]*?)(?<!\/)>/gi, (_, attrs) => {
+      const normAttrs = attrs
+        .replace(/\bdisabled(?=\s|$)/gi, 'disabled="disabled"')
+        .replace(/\bchecked(?=\s|$)/gi, 'checked="checked"');
+      return `<input${normAttrs}/>`;
+    })
     .replace(/<(br|hr)\s*>/gi, '<$1/>')
-    .replace(/<(img|input)\b([^>]*?)(?<!\/)>/gi, '<$1$2/>');
+    .replace(/<img\b([^>]*?)(?<!\/)>/gi, '<img$1/>');
 }
 
 export function markdownToEpub(md, title = '未命名') {
