@@ -1,6 +1,6 @@
 {
   "productName": "Plume",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "identifier": "com.plume.editor",
   "build": {
     "frontendDist": "../dist",
