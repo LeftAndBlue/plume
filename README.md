@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="public/plume-icon.png" alt="Plume Logo" width="88" height="88" />
+<img src="docs/screenshots/cover.jpg" alt="Plume 封面图" width="100%" />
 
 # Plume
 
@@ -17,6 +17,8 @@
 Plume 仅面向 Windows（WebView2），由原 Electron 版「墨行 Markline」重构而来。它保留了单栏即写即预览的流畅写作体验，同时依托 Rust 原生能力实现轻量安装包、极速启动与多格式高保真导出。
 
 ## 功能亮点与界面预览
+
+![Plume 界面展示](docs/screenshots/showcase.png)
 
 ### 1. 所见即所得写作与完整 Markdown 生态
 
