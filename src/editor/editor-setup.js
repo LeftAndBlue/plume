@@ -8,6 +8,7 @@ import { tags } from "@lezer/highlight";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { createFloatingSearchPanel, openFindPanel, openReplacePanel, replaceExpandedField } from "./search-panel.js";
 import { codeLanguages } from "./code-languages.js";
+import { codeHorizontalScroll } from "./code-scroll.js";
 import { codeSelectionFit } from "./selection-fit.js";
 import { caretFit, dropCursor } from "./caret-fit.js";
 import { createQuickInsert } from "./quick-insert.js";
@@ -43,8 +44,10 @@ import {
   continueQuote,
   handleShiftTab,
   handleTab,
+  moveLinesVertical,
   outdentSoftTabOnBackspace,
   softNewline,
+  toggleTaskCheckbox,
 } from "./typing-ergonomics.js";
 import { renderSelectionForClipboard } from "./clipboard.js";
 import { docBaseField, editingImageField } from "./widgets.js";
@@ -232,6 +235,8 @@ export function createEditorSetup({
       drawSelection({ drawRangeCursor: false }),
       // 正文光标跟这一行的字，代码块光标只跟代码行高，两套互不借用。
       caretFit,
+      // 关闭代码折行时，整块代码同步横向滚动并提供底部可拖拽滚动条。
+      codeHorizontalScroll,
       // 代码块里的多行选区只铺在代码文字上，不盖行号和行尾空白。
       codeSelectionFit,
       createQuickInsert({
@@ -386,7 +391,10 @@ export function createEditorSetup({
             { key: "Enter", run: whenEditable((v) => continueList(v, { tabSize: DEFAULT_INDENT_WIDTH, isCodeBlock: inCodeBlock })) },
             { key: "Enter", run: whenEditable((v) => continueQuote(v, { tabSize: DEFAULT_INDENT_WIDTH, isCodeBlock: inCodeBlock })) },
             { key: "Enter", run: whenEditable(newlineAfterLazyQuote) },
+            { key: "Mod-Enter", run: whenEditable((v) => toggleTaskCheckbox(v, { isCodeBlock: inCodeBlock })) },
             { key: "Shift-Enter", run: whenEditable((v) => softNewline(v, { isCodeBlock: inCodeBlock })) },
+            { key: "Alt-ArrowUp", run: whenEditable((v) => moveLinesVertical(v, -1)) },
+            { key: "Alt-ArrowDown", run: whenEditable((v) => moveLinesVertical(v, 1)) },
             { key: "Tab", run: whenEditable((v) => handleTab(v, { indentWidth: DEFAULT_INDENT_WIDTH, tabSize: DEFAULT_INDENT_WIDTH, isCodeBlock: inCodeBlock })) },
             { key: "Shift-Tab", run: whenEditable((v) => handleShiftTab(v, { indentWidth: DEFAULT_INDENT_WIDTH, tabSize: DEFAULT_INDENT_WIDTH, isCodeBlock: inCodeBlock })) },
             { key: "ArrowLeft", run: (v) => navigateFence(v, "left") },
@@ -441,6 +449,7 @@ export function createEditorSetup({
       editingTheme,
       keymap.of([
         { key: "Mod-s", run: () => (run("save"), true) },
+        { key: "Mod-Alt-h", run: () => (run("version-history"), true) },
         { key: "Mod-o", run: () => (openFile(), true) },
         { key: "Mod-Shift-p", run: () => (quickOpen(), true) },
         { key: "Mod-b", run: (v) => (getFormatting().wrap("**", "**", v), true) },

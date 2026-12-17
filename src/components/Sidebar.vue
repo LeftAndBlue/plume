@@ -5,6 +5,7 @@ import { useShellStore } from '../stores/shell.js';
 import { t } from '../i18n.js';
 import FileTree from './FileTree.vue';
 import OutlinePanel from './OutlinePanel.vue';
+import KnowledgePanel from './KnowledgePanel.vue';
 
 const shell = useShellStore();
 const query = ref('');
@@ -83,7 +84,7 @@ async function runReplaceAll() {
   const prompt = t('side.replaceConfirm', {
     q,
     r: replaceText.value,
-    files: fileCount || '多个',
+    files: fileCount || t('side.multipleFiles'),
   });
   const ok = window.studio?.confirm ? await window.studio.confirm(prompt) : window.confirm(prompt);
   if (!ok) return;
@@ -115,7 +116,7 @@ async function runReplaceAll() {
 
 const createEntry = (directory) => {
   if (shell.dir) shell.runtime?.fileOps.create(shell.dir, directory);
-  else shell.runtime?.flash?.('请先打开文件夹，再新建文件或目录');
+  else shell.runtime?.flash?.(t('side.openFolderFirst'));
 };
 </script>
 
@@ -137,6 +138,13 @@ const createEntry = (directory) => {
           :class="{ 'is-active': shell.side === 'outline' }"
           @click="shell.runtime?.selectSide('outline')"
         >{{ t('side.outline') }}</button>
+        <button
+          class="sb-tab"
+          data-view="tags"
+          role="tab"
+          :class="{ 'is-active': shell.side === 'tags' }"
+          @click="shell.runtime?.selectSide('tags')"
+        >{{ t('side.tags') }}</button>
       </div>
     </div>
     <div v-show="shell.side === 'files'" id="file-search" class="file-search" :class="{ 'is-loading': searching }">
@@ -217,6 +225,7 @@ const createEntry = (directory) => {
       :error="searchError"
     />
     <OutlinePanel v-show="shell.side === 'outline'" />
+    <KnowledgePanel v-show="shell.side === 'tags'" />
   </aside>
   <div id="sidebar-split" :title="t('side.resize')"></div>
 </template>

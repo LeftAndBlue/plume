@@ -9,6 +9,7 @@ import { FootnoteDefWidget, FrontMatterWidget, MermaidWidget } from './rich-widg
 import {
   DetailsWidget,
   HrWidget,
+  PageBreakWidget,
   ImageWidget,
   editingImageField,
   setEditingImage,
@@ -392,6 +393,18 @@ function computeBlockDecos(state) {
       if (!active.has(i)) {
         out.push(
           Decoration.replace({ block: true, widget: new TocWidget(headingList(), line.from) }).range(line.from, line.to)
+        );
+      }
+      i++;
+      continue;
+    }
+
+    // PDF 打印分页符：<div class="page-break"></div> 或 <!-- pagebreak -->
+    if (/^\s*(?:<div\s+class=["']page-break["']\s*>\s*<\/div>|<!--\s*pagebreak\s*-->)\s*$/i.test(text)) {
+      sensitive.add(i);
+      if (!active.has(i)) {
+        out.push(
+          Decoration.replace({ block: true, widget: new PageBreakWidget(line.from) }).range(line.from, line.to),
         );
       }
       i++;

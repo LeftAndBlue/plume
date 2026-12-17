@@ -211,6 +211,51 @@ export function createFsOpsUI({
     return pathInsideEntry(state.path, entry);
   }
 
+  /**
+   * 重命名或移动文档/目录后，扫描工作区自动修正指向旧路径的相对 Markdown 链接；
+   * 若主栏或分栏当前打开的干净文档恰好被更新了链接，原地无损同步编辑器文本并保持光标不跳。
+   */
+  async function syncMovedDocLinks(rootDir, oldEntryPath, newEntryPath, baseToast) {
+    if (!rootDir || !oldEntryPath || !newEntryPath || !window.studio?.updateMovedLinks) {
+      flash(baseToast);
+      return;
+    }
+    try {
+      const outcome = await window.studio.updateMovedLinks(rootDir, oldEntryPath, newEntryPath);
+      const changedPaths = Array.isArray(outcome?.changedPaths) ? outcome.changedPaths : [];
+      if (changedPaths.length > 0 && window.studio?.readFile) {
+        const refreshCleanView = async (paneState, paneView, setPaneDirty) => {
+          if (!paneState?.path || paneState.dirty || !paneView) return;
+          if (!changedPaths.some((p) => samePath(p, paneState.path))) return;
+          try {
+            const fresh = await window.studio.readFile(paneState.path);
+            const nextText = String(fresh?.content ?? '').replace(/\r\n?/g, '\n');
+            const curText = paneView.state.doc.toString();
+            if (nextText && nextText !== curText) {
+              const anchor = Math.min(paneView.state.selection.main.anchor, nextText.length);
+              paneView.dispatch({
+                changes: { from: 0, to: curText.length, insert: nextText },
+                selection: { anchor },
+              });
+              setPaneDirty?.(false);
+            }
+          } catch {
+            /* ignore reload failure */
+          }
+        };
+        await refreshCleanView(state, getPrimaryView(), setDirty);
+        await refreshCleanView(getSplitState(), getSplitView(), null);
+      }
+      if (outcome?.replacements > 0) {
+        flash(`${baseToast}（已同步更新 ${outcome.filesChanged} 篇文档中的 ${outcome.replacements} 处引用链接）`);
+        return;
+      }
+    } catch {
+      /* ignore link rewrite errors so rename/move itself succeeds */
+    }
+    flash(baseToast);
+  }
+
   async function renameFsEntry(entry) {
     const splitState = getSplitState();
     const splitView = getSplitView();
@@ -230,7 +275,7 @@ export function createFsOpsUI({
     try {
       const oldPath = state.path;
       const oldSplitPath = splitState.path;
-      const rootDir = state.dir || shell.dir;
+      const rootDir = shell.dir || state.dir;
       const renamed = await window.studio.renameFsEntry(rootDir, entry.path, name);
       if (currentInsideEntry(entry) && oldPath) {
         state.path = renamed + oldPath.slice(entry.path.length);
@@ -253,7 +298,7 @@ export function createFsOpsUI({
       remapDocumentTabs(entry.path, renamed);
       syncTabs();
       shell.bumpFileTree();
-      flash('已重命名');
+      await syncMovedDocLinks(rootDir, entry.path, renamed, '已重命名');
     } catch (err) {
       flash('重命名失败：' + (err?.message || err));
     }
@@ -327,7 +372,7 @@ export function createFsOpsUI({
       remapDocumentTabs(source, moved);
       syncTabs();
       shell.bumpFileTree();
-      flash('已移动');
+      await syncMovedDocLinks(rootDir, source, moved, '已移动');
     } catch (err) {
       flash('移动失败：' + (err?.message || err));
     }

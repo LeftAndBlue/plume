@@ -172,9 +172,9 @@ fn make_webview_visible(window: &WebviewWindow) {
     });
 }
 
-/// 导出 PDF：A4、四边距 20mm、保留背景色。
+/// 导出 PDF：A4、四边距 20mm、保留背景色，可选显示底部页码。
 /// 20mm 是按中文文档的常规版心给的；原来的 0.4in（10mm）四边太窄，纸感像网页截图。
-pub fn print_to_pdf(app: &AppHandle, html: &str, out: &Path) -> Result<(), AnyErr> {
+pub fn print_to_pdf(app: &AppHandle, html: &str, out: &Path, page_numbers: bool) -> Result<(), AnyErr> {
     let (window, key) = build_export_window(app, html)?;
     let guard = ExportWindowGuard::new(window, key);
     make_webview_visible(&guard.window);
@@ -207,7 +207,12 @@ pub fn print_to_pdf(app: &AppHandle, html: &str, out: &Path) -> Result<(), AnyEr
             let _ = settings.SetMarginLeft(0.79);
             let _ = settings.SetMarginRight(0.79);
             let _ = settings.SetShouldPrintBackgrounds(true);
-            let _ = settings.SetShouldPrintHeaderAndFooter(false);
+            let _ = settings.SetShouldPrintHeaderAndFooter(page_numbers);
+            if page_numbers {
+                let empty = wide(" ");
+                let _ = settings.SetHeaderTitle(PCWSTR(empty.as_ptr()));
+                let _ = settings.SetFooterUri(PCWSTR(empty.as_ptr()));
+            }
         }
         let handler = PrintToPdfCompletedHandler::create(Box::new(move |result, success| {
             let _ = tx.send(result.is_ok() && success);

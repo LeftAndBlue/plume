@@ -323,12 +323,94 @@
   user-select: none;
 }
 
-/* 代码块超长直接换行。每一视觉行都从同一条左边线起排，不因为行号把首行和续行错开。 */
+/* 代码块默认开启自动折行；关闭折行（data-code-wrap="0"）时改为单行横向滚动。 */
 .cm-content.cm-lineWrapping > .cm-line.cm-code-line:not(.cm-fence-open):not(.cm-fence-close) {
   white-space: pre-wrap;
   overflow-wrap: break-word;
   word-break: break-word;
   text-indent: 0 !important;
+}
+
+:root[data-code-wrap="0"] .cm-content.cm-lineWrapping > .cm-line.cm-code-line:not(.cm-fence-open):not(.cm-fence-close) {
+  position: relative;
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+:root[data-code-wrap="0"] .cm-content.cm-lineWrapping > .cm-line.cm-code-line:not(.cm-fence-open):not(.cm-fence-close)::-webkit-scrollbar {
+  display: none;
+}
+
+/* 通过行内占位伪元素拉齐同一代码块所有非空行的 scrollWidth，使整块代码列对齐同步滚动（跳过含 <br> 的空行避免撑高行距） */
+:root[data-code-wrap="0"] .cm-content.cm-lineWrapping > .cm-line.cm-code-line:not(.cm-fence-open):not(.cm-fence-close):not(:has(> br))::after {
+  content: "";
+  display: inline-block;
+  width: var(--code-pad-r, 0px);
+  height: 1px;
+  vertical-align: top;
+  pointer-events: none;
+}
+
+/* 横向滚动时保持左侧行号列固定在代码块左缘，并用不透明底色遮挡滚入槽内的代码文字 */
+:root[data-code-wrap="0"][data-code-ln="1"] .cm-code-line:not(.cm-fence-open):not(.cm-fence-close):not(.cm-fence-pending):not(.cm-no-ln)::before {
+  width: 58px;
+  padding-right: 18px;
+  transform: translateX(var(--code-scroll-x, 0px));
+  background: var(--code-bg);
+}
+
+:root[data-code-wrap="0"][data-code-ln="1"] .cm-code-line.cm-code-active:not(.cm-fence-open):not(.cm-fence-close):not(.cm-fence-pending):not(.cm-no-ln)::before {
+  background: color-mix(in srgb, var(--code-bg) 94%, var(--text) 6%);
+}
+
+/* 为底部横向滚动条预留 6px 呼吸空间，避免遮挡末行代码 */
+:root[data-code-wrap="0"] .cm-content.cm-lineWrapping > .cm-line.cm-code-line.cm-code-body-last:not(.cm-fence-open):not(.cm-fence-close) {
+  padding-bottom: 18px !important;
+}
+
+.cm-code-hscroll-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.cm-code-hscroll {
+  position: absolute;
+  height: 11px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  pointer-events: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar, rgba(128, 128, 128, 0.36)) transparent;
+}
+
+.cm-code-hscroll-spacer {
+  height: 1px;
+}
+
+.cm-code-hscroll::-webkit-scrollbar {
+  height: 7px;
+}
+
+.cm-code-hscroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.cm-code-hscroll::-webkit-scrollbar-thumb {
+  background: var(--scrollbar, rgba(128, 128, 128, 0.36));
+  border-radius: 999px;
+}
+
+.cm-code-hscroll:hover::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-hover, rgba(128, 128, 128, 0.56));
 }
 
 .cm-code-line {
@@ -515,6 +597,42 @@
   min-height: 18px;
 }
 
+/* 折叠态代码块：恢复为单行圆角卡片，左侧「展开代码」胶囊与右侧工具按钮在同一水平中轴对齐 */
+.cm-code-first.cm-fence-open:has(.cm-code-fold-pill) {
+  height: auto;
+  min-height: 38px;
+  font-size: var(--code-font-size);
+  line-height: 24px;
+  padding: 7px 104px 7px 14px !important;
+  border: 1px solid var(--code-border);
+  border-radius: 8px;
+  background: var(--code-bg);
+  box-shadow: none;
+  pointer-events: auto;
+}
+
+.cm-code-first.cm-fence-open:has(.cm-code-fold-pill) .cm-code-fold-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  margin-left: 0;
+  padding: 0 10px;
+  line-height: 1;
+  vertical-align: middle;
+  pointer-events: auto;
+}
+
+.cm-code-first.cm-fence-open:has(.cm-code-fold-pill) .cm-fence-bar {
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+}
+
+.cm-code-first.cm-fence-open:has(.cm-code-fold-pill) .cm-fence-fold {
+  color: var(--accent);
+  opacity: 0.9;
+}
+
 /* 顶栏和行号不参与框选。围栏行本身不接鼠标，只有语言标签和复制按钮能点。 */
 .cm-fence-bar,
 .cm-fence-chip,
@@ -581,6 +699,10 @@
 .cm-fence-copy.is-done {
   opacity: 1;
   color: #2f9e62;
+}
+
+.cm-fence-copy.is-on {
+  color: var(--accent);
 }
 
 .cm-task {
@@ -948,15 +1070,50 @@
   opacity: 0;
 }
 
-.cm-frontmatter-title {
+.cm-frontmatter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   margin-bottom: 6px;
+}
+
+.cm-frontmatter-title {
   color: var(--text-faint);
   font-size: 12px;
   letter-spacing: 0.04em;
 }
 
+.cm-frontmatter-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.cm-frontmatter:hover .cm-frontmatter-actions {
+  opacity: 1;
+}
+
+.cm-frontmatter-btn {
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.cm-frontmatter-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .cm-frontmatter-row {
   display: flex;
+  align-items: center;
   gap: 12px;
   padding: 2px 0;
   font-size: 13px;
@@ -965,6 +1122,58 @@
 .cm-frontmatter-row span:first-child {
   min-width: 5em;
   color: var(--text-muted);
+  cursor: pointer;
+}
+
+.cm-frontmatter-val {
+  flex: 1;
+  min-width: 0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  cursor: text;
+  transition: background 0.12s ease;
+}
+
+.cm-frontmatter-val:hover {
+  background: var(--hover-bg);
+}
+
+.cm-frontmatter-input {
+  flex: 1;
+  min-width: 0;
+  padding: 1px 6px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.cm-page-break {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px var(--gutter-x);
+  color: var(--text-faint);
+  font-size: 11px;
+  user-select: none;
+  cursor: pointer;
+}
+
+.cm-page-break::before,
+.cm-page-break::after {
+  content: "";
+  flex: 1;
+  border-top: 1px dashed var(--border-strong, var(--border));
+}
+
+.cm-page-break-label {
+  padding: 1px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 999px;
+  background: var(--bg-soft);
 }
 
 .cm-fn-ref {

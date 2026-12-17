@@ -16,6 +16,7 @@ export {
   TextWidget,
   TaskWidget,
   HrWidget,
+  PageBreakWidget,
   TocWidget,
   MathWidget,
   DetailsWidget,

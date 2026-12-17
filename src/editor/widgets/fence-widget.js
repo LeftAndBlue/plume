@@ -1,10 +1,17 @@
 import { WidgetType } from '@codemirror/view';
+import { toggleCodeFenceFold } from '../heading-fold.js';
 import { openLangMenu } from '../lang-menu.js';
+import { getAppearance, updateAppearance } from '../theme.js';
+import { t } from '../../i18n.js';
 
 const ICON_COPY =
   '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
 const ICON_CHECK =
   '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+const ICON_WRAP =
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M3 12h15a3 3 0 1 1 0 6h-4"/><polyline points="16 16 14 18 16 20"/><path d="M3 18h7"/></svg>';
+const ICON_FOLD =
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="7 15 12 20 17 15"/><polyline points="7 9 12 4 17 9"/></svg>';
 
 /* ---------------- 代码块语言标识 + 复制 ---------------- */
 
@@ -79,8 +86,8 @@ export class FenceChipWidget extends WidgetType {
     copy.type = 'button';
     copy.className = 'cm-fence-copy';
     copy.innerHTML = ICON_COPY;
-    copy.title = '复制整段代码';
-    copy.setAttribute('aria-label', '复制整段代码');
+    copy.title = t('fence.copy');
+    copy.setAttribute('aria-label', t('fence.copy'));
     copy.addEventListener('mousedown', (e) => e.preventDefault());
     copy.addEventListener('click', async (e) => {
       e.preventDefault();
@@ -95,18 +102,50 @@ export class FenceChipWidget extends WidgetType {
         await navigator.clipboard.writeText(text);
         copy.innerHTML = ICON_CHECK;
         copy.classList.add('is-done');
-        copy.title = '已复制';
+        copy.title = t('fence.copied');
       } catch {
-        copy.title = '复制失败';
+        copy.title = t('fence.copyFailed');
       }
       setTimeout(() => {
         copy.innerHTML = ICON_COPY;
         copy.classList.remove('is-done');
-        copy.title = '复制整段代码';
+        copy.title = t('fence.copy');
       }, 1200);
     });
 
-    bar.append(copy);
+    const wrapBtn = document.createElement('button');
+    wrapBtn.type = 'button';
+    const isWrapped = getAppearance().codeWordWrap !== false;
+    wrapBtn.className = 'cm-fence-copy cm-fence-wrap' + (isWrapped ? ' is-on' : '');
+    wrapBtn.innerHTML = ICON_WRAP;
+    wrapBtn.title = isWrapped ? t('fence.wrapOn') : t('fence.wrapOff');
+    wrapBtn.setAttribute('aria-label', t('fence.wrapAria'));
+    wrapBtn.addEventListener('mousedown', (e) => e.preventDefault());
+    wrapBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const next = getAppearance().codeWordWrap === false;
+      updateAppearance({ codeWordWrap: next });
+      wrapBtn.classList.toggle('is-on', next);
+      wrapBtn.title = next ? t('fence.wrapOn') : t('fence.wrapOff');
+    });
+
+    const foldBtn = document.createElement('button');
+    foldBtn.type = 'button';
+    foldBtn.className = 'cm-fence-copy cm-fence-fold';
+    foldBtn.innerHTML = ICON_FOLD;
+    foldBtn.title = t('fence.fold');
+    foldBtn.setAttribute('aria-label', t('fence.fold'));
+    foldBtn.addEventListener('mousedown', (e) => e.preventDefault());
+    foldBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const meta = bar._fenceMeta || this;
+      const openLineNo = view.state.doc.lineAt(Math.max(0, Math.min(meta.from, view.state.doc.length))).number;
+      toggleCodeFenceFold(view, openLineNo);
+    });
+
+    bar.append(wrapBtn, foldBtn, copy);
     return bar;
   }
   ignoreEvent(e) {

@@ -784,3 +784,148 @@ export function normalizeEmptyTaskListInput(view, from, to, text, isCodeBlock) {
   });
   return true;
 }
+
+/**
+ * 键盘一键切换任务列表勾选态（Ctrl+Enter）：
+ * - 已是任务列表项（`- [ ] ` / `- [x] `，含引用内列表）：在完成与未完成之间切换（多选时若未全勾则统一勾选，全勾则统一取消）；
+ * - 普通无序/有序列表项（`- item` / `1. item`）：一键升级为待办任务项（`- [ ] item`）。
+ */
+export function toggleTaskCheckbox(view, options = {}) {
+  const { isCodeBlock } = options;
+  const { state } = view;
+  const doc = state.doc;
+  const lineNos = [];
+  for (const r of state.selection.ranges) {
+    const a = doc.lineAt(r.from).number;
+    const endPos = r.to > r.from && r.to === doc.lineAt(r.to).from ? r.to - 1 : r.to;
+    const b = doc.lineAt(endPos).number;
+    for (let n = a; n <= b; n++) {
+      if (!lineNos.includes(n)) lineNos.push(n);
+    }
+  }
+
+  const targets = [];
+  for (const n of lineNos) {
+    const line = doc.line(n);
+    if (isInsideCodeBlock(state, line.from, isCodeBlock)) continue;
+    const parsed = parseListLine(line.text);
+    if (!parsed) continue;
+    targets.push({ line, parsed });
+  }
+  if (!targets.length) return false;
+
+  const taskTargets = targets.filter((t) => !!t.parsed.task);
+  const changes = [];
+  if (taskTargets.length) {
+    const allChecked = taskTargets.every((t) => /^\[[xX]\]/.test(t.parsed.task));
+    const nextChar = allChecked ? ' ' : 'x';
+    for (const { line, parsed } of taskTargets) {
+      const bracketOffset =
+        line.from + parsed.quotePrefix.length + parsed.indent.length + parsed.marker.length + parsed.space.length;
+      const curChar = doc.sliceString(bracketOffset + 1, bracketOffset + 2);
+      if (curChar !== nextChar) {
+        changes.push({ from: bracketOffset + 1, to: bracketOffset + 2, insert: nextChar });
+      }
+    }
+  } else {
+    for (const { line, parsed } of targets) {
+      const insertAt =
+        line.from + parsed.quotePrefix.length + parsed.indent.length + parsed.marker.length + parsed.space.length;
+      changes.push({ from: insertAt, to: insertAt, insert: '[ ] ' });
+    }
+  }
+
+  if (!changes.length) return true;
+  view.dispatch({ changes, userEvent: 'input' });
+  return true;
+}
+
+/**
+ * 整行（或连续选中多行）上下移动（Alt+↑ / Alt+↓）：
+ * - 保持光标/选区在移动块内部的相对字符偏移不变；
+ * - 保护围栏代码块结构边界：代码块内部行只在围栏内移动，不拆坏开/闭围栏行。
+ */
+export function moveLinesVertical(view, dir) {
+  if (dir !== -1 && dir !== 1) return false;
+  const { state } = view;
+  if (state.selection.ranges.length !== 1) return false;
+  const doc = state.doc;
+  const sel = state.selection.main;
+  const startLineNo = doc.lineAt(sel.from).number;
+  const endPos = sel.to > sel.from && sel.to === doc.lineAt(sel.to).from ? sel.to - 1 : sel.to;
+  let endLineNo = doc.lineAt(endPos).number;
+
+  // 若选中的就是已闭合代码块首行或内含围栏边界：只有完整覆盖整块围栏才允许跨块移动
+  const fences = getCodeFences(state).filter((b) => b.close || b.implicit);
+  for (const f of fences) {
+    const openNo = f.open.line.number;
+    const closeNo = f.close ? f.close.line.number : f.endLineNo;
+    const strictlyInsideBody = startLineNo > openNo && endLineNo < closeNo;
+    if (strictlyInsideBody) {
+      // 在代码块正文内移动：不得越出开/闭围栏行
+      if (dir === -1 && startLineNo - 1 <= openNo) return false;
+      if (dir === 1 && endLineNo + 1 >= closeNo) return false;
+      continue;
+    }
+    // 选区部分触碰围栏边界时，自动扩展为整块或拒绝破坏围栏
+    const overlaps = endLineNo >= openNo && startLineNo <= closeNo;
+    const coversAll = startLineNo <= openNo && endLineNo >= closeNo;
+    if (overlaps && !coversAll) return false;
+  }
+
+  const swapLineNo = dir === -1 ? startLineNo - 1 : endLineNo + 1;
+  if (swapLineNo < 1 || swapLineNo > doc.lines) return false;
+  // 若编辑器维持文末守护空行（最后一行空且光标不在最后一行），下移时不越过末尾空行制造多余换行
+  if (dir === 1 && swapLineNo === doc.lines && !doc.line(doc.lines).text && endLineNo < doc.lines) {
+    // 仅当倒数第二行下移到末尾空行且该空行仅为 transactionFilter 守护空行时跳过
+    if (doc.lines >= 2 && !doc.line(doc.lines).text) return false;
+  }
+
+  // 目标相邻行若属于某个闭合围栏的一部分，则将整块围栏作为被跨过的目标单元
+  let targetStartNo = swapLineNo;
+  let targetEndNo = swapLineNo;
+  for (const f of fences) {
+    const openNo = f.open.line.number;
+    const closeNo = f.close ? f.close.line.number : f.endLineNo;
+    if (swapLineNo >= openNo && swapLineNo <= closeNo) {
+      // 代码块内部移动已在上面处理，走到这里说明是从外部跨过整块代码围栏
+      if (startLineNo > openNo && endLineNo < closeNo) break;
+      targetStartNo = openNo;
+      targetEndNo = closeNo;
+      break;
+    }
+  }
+
+  const blockFrom = doc.line(startLineNo).from;
+  const blockTo = doc.line(endLineNo).to;
+  const blockText = doc.sliceString(blockFrom, blockTo);
+  const relAnchor = sel.anchor - blockFrom;
+  const relHead = sel.head - blockFrom;
+
+  if (dir === -1) {
+    const aboveFrom = doc.line(targetStartNo).from;
+    const aboveTo = doc.line(targetEndNo).to;
+    const aboveText = doc.sliceString(aboveFrom, aboveTo);
+    const insert = blockText + '\n' + aboveText;
+    view.dispatch({
+      changes: { from: aboveFrom, to: blockTo, insert },
+      selection: { anchor: aboveFrom + relAnchor, head: aboveFrom + relHead },
+      scrollIntoView: true,
+      userEvent: 'move',
+    });
+    return true;
+  }
+
+  const belowFrom = doc.line(targetStartNo).from;
+  const belowTo = doc.line(targetEndNo).to;
+  const belowText = doc.sliceString(belowFrom, belowTo);
+  const insert = belowText + '\n' + blockText;
+  const newBlockStart = blockFrom + belowText.length + 1;
+  view.dispatch({
+    changes: { from: blockFrom, to: belowTo, insert },
+    selection: { anchor: newBlockStart + relAnchor, head: newBlockStart + relHead },
+    scrollIntoView: true,
+    userEvent: 'move',
+  });
+  return true;
+}

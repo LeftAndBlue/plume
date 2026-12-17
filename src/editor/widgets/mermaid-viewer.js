@@ -132,6 +132,7 @@ export function computeFitTransform({
   viewHeight,
   padX = 36,
   padY = 36,
+  minFitScale = MIN_SCALE,
   maxFitScale = 1.5,
 }) {
   const safeW = Math.max(1, Number(svgWidth) || 1);
@@ -139,7 +140,7 @@ export function computeFitTransform({
   const availW = Math.max(80, viewWidth - padX * 2);
   const availH = Math.max(80, viewHeight - padY * 2);
   const scale = Math.max(
-    MIN_SCALE,
+    minFitScale,
     Math.min(maxFitScale, availW / safeW, availH / safeH)
   );
   const tx = (viewWidth - safeW * scale) / 2;

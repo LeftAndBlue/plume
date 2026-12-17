@@ -6,6 +6,7 @@
  */
 import { codeFolding, foldEffect, foldedRanges, foldGutter, foldService, unfoldEffect } from '@codemirror/language';
 import { keymap } from '@codemirror/view';
+import { getCodeFences } from './code-fences.js';
 import { computeHeadingFoldLines, headingLevelOfLine } from './extrasText.js';
 import { t } from '../i18n.js';
 
@@ -147,20 +148,59 @@ export function unfoldAllHeadings(view) {
   return true;
 }
 
+/** 计算闭合围栏代码块的折叠范围（从首围栏行末到尾围栏行末），至少包含 1 行代码正文才允许折叠。 */
+export function computeCodeFenceFoldRange(state, lineNo) {
+  if (!state?.doc || lineNo < 1 || lineNo > state.doc.lines) return null;
+  const block = getCodeFences(state).find((b) => b.close && b.open.line.number === lineNo);
+  if (!block || block.close.line.number <= block.open.line.number + 1) return null;
+  return { from: block.open.line.to, to: block.close.line.to };
+}
+
+/** 切换指定首行行号的围栏代码块折叠/展开状态。 */
+export function toggleCodeFenceFold(view, openLineNo) {
+  if (!view?.state) return false;
+  const range = computeCodeFenceFoldRange(view.state, openLineNo);
+  if (!range) return false;
+  let alreadyFolded = false;
+  foldedRanges(view.state).between(range.from, range.to, (from, to) => {
+    if (from === range.from && to === range.to) alreadyFolded = true;
+  });
+  view.dispatch({
+    effects: alreadyFolded ? unfoldEffect.of(range) : foldEffect.of(range),
+  });
+  return true;
+}
+
 export function headingFoldExtension() {
   return [
     foldService.of((state, lineStart) => {
       const line = state.doc.lineAt(lineStart);
-      return computeHeadingFoldRange(state.doc, line.number, 3);
+      return computeHeadingFoldRange(state.doc, line.number, 3) || computeCodeFenceFoldRange(state, line.number);
     }),
     codeFolding({
-      placeholderDOM(view, onclick) {
+      placeholderDOM(view, onclick, prepared) {
         const el = document.createElement('span');
-        el.className = 'cm-heading-fold-pill';
-        el.textContent = t('fold.pill');
-        el.title = t('fold.pillTitle');
+        const isCode = prepared?.kind === 'code';
+        el.className = isCode ? 'cm-heading-fold-pill cm-code-fold-pill' : 'cm-heading-fold-pill';
+        if (isCode) {
+          const langPrefix = prepared.lang ? `${prepared.lang} · ` : '';
+          const linesSuffix = prepared.lines > 0 ? ` (${prepared.lines})` : '';
+          el.textContent = `${langPrefix}${t('fold.codePill')}${linesSuffix}`;
+          el.title = t('fold.codePillTitle');
+        } else {
+          el.textContent = t('fold.pill');
+          el.title = t('fold.pillTitle');
+        }
         el.addEventListener('click', onclick);
         return el;
+      },
+      preparePlaceholder(state, range) {
+        const line = state.doc.lineAt(range.from);
+        const m = /^\s{0,3}(?:`{3,}|~{3,})\s*([^\s`~]*)/.exec(line.text);
+        if (!m) return { kind: 'heading' };
+        const endLine = state.doc.lineAt(Math.min(range.to, state.doc.length)).number;
+        const lines = Math.max(0, endLine - line.number - 1);
+        return { kind: 'code', lang: m[1] || '', lines };
       },
     }),
     foldGutter({

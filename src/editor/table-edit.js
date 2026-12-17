@@ -363,6 +363,76 @@ export function buildCellInlineRanges(text, selFrom = -1, selTo = -1) {
   return out;
 }
 
+/**
+ * 在单元格纯文本上切换对称行内标记（`**` / `*` / `` ` `` / `~~` / `==`），保护 `**` 不被 `*` 误拆。
+ * @returns {{ text: string, selFrom: number, selTo: number }}
+ */
+export function toggleCellWrapString(text, from, to, marker) {
+  const s = String(text ?? '');
+  const a = Math.max(0, Math.min(from, to, s.length));
+  const b = Math.max(a, Math.min(Math.max(from, to), s.length));
+  const len = marker.length;
+  const sel = s.slice(a, b);
+
+  const isSingleStarOnDouble = (pos, side) => {
+    if (marker !== '*') return false;
+    return side === 'before'
+      ? pos >= 2 && s.slice(pos - 2, pos) === '**' && (pos < 3 || s.slice(pos - 3, pos) !== '***')
+      : s.slice(pos, pos + 2) === '**' && s.slice(pos, pos + 3) !== '***';
+  };
+
+  // 1. 选区本身已被 marker 包裹
+  if (
+    sel.length >= len * 2 &&
+    sel.startsWith(marker) &&
+    sel.endsWith(marker) &&
+    !(marker === '*' && sel.length >= 4 && sel.startsWith('**') && sel.endsWith('**') && !sel.startsWith('***'))
+  ) {
+    const inner = sel.slice(len, sel.length - len);
+    return {
+      text: s.slice(0, a) + inner + s.slice(b),
+      selFrom: a,
+      selTo: a + inner.length,
+    };
+  }
+
+  // 2. 选区外侧紧贴 marker
+  const hasBefore = a >= len && s.slice(a - len, a) === marker && !isSingleStarOnDouble(a, 'before');
+  const hasAfter = s.slice(b, b + len) === marker && !isSingleStarOnDouble(b, 'after');
+  if (hasBefore && hasAfter) {
+    return {
+      text: s.slice(0, a - len) + sel + s.slice(b + len),
+      selFrom: a - len,
+      selTo: b - len,
+    };
+  }
+
+  // 3. 包裹选区（空光标时插入成对标记并落光标在中间）
+  return {
+    text: s.slice(0, a) + marker + sel + marker + s.slice(b),
+    selFrom: a + len,
+    selTo: b + len,
+  };
+}
+
+/** 在单元格纯文本上插入或包裹 Markdown 链接 `[文字](https://)`，自动选中 URL 部分。 */
+export function wrapCellLinkString(text, from, to) {
+  const s = String(text ?? '');
+  const a = Math.max(0, Math.min(from, to, s.length));
+  const b = Math.max(a, Math.min(Math.max(from, to), s.length));
+  const label = a === b ? '链接文字' : s.slice(a, b);
+  const url = 'https://';
+  const insert = `[${label}](${url})`;
+  const next = s.slice(0, a) + insert + s.slice(b);
+  if (a === b) {
+    return { text: next, selFrom: a + 1, selTo: a + 1 + label.length };
+  }
+  const urlStart = a + 1 + label.length + 2;
+  return { text: next, selFrom: urlStart, selTo: urlStart + url.length };
+}
+
+const CELL_SINGLE_PAIRS = { '(': ')', '[': ']', '{': '}', '`': '`', '"': '"' };
+const CELL_CLOSERS = new Set([')', ']', '}', '`', '"']);
 const HIDE_DECO = Decoration.replace({});
 const MARK_DECO_CACHE = new Map();
 const markDeco = (cls) => {
@@ -501,6 +571,49 @@ export async function openCellEditor(view, td, opts = {}) {
       return false;
     };
 
+    const applyCellTransform = (cv, fn) => {
+      const { from, to } = cv.state.selection.main;
+      const res = fn(cv.state.doc.toString(), from, to);
+      cv.dispatch({
+        changes: { from: 0, to: cv.state.doc.length, insert: res.text },
+        selection: { anchor: res.selFrom, head: res.selTo },
+        userEvent: 'input',
+      });
+      return true;
+    };
+
+    const cellPairHandler = EditorView.inputHandler.of((cv, from, to, inserted) => {
+      if (inserted.length !== 1) return false;
+      const docStr = cv.state.doc.toString();
+      if (from !== to) {
+        const right = CELL_SINGLE_PAIRS[inserted] || (['*', '_', '~', '='].includes(inserted) ? inserted : null);
+        if (!right) return false;
+        const inner = docStr.slice(from, to);
+        cv.dispatch({
+          changes: { from, to, insert: inserted + inner + right },
+          selection: { anchor: from + 1, head: from + 1 + inner.length },
+          userEvent: 'input.type',
+        });
+        return true;
+      }
+      const nextCh = docStr[from] || '';
+      if (CELL_CLOSERS.has(inserted) && nextCh === inserted) {
+        cv.dispatch({ selection: { anchor: from + 1 }, userEvent: 'input.type' });
+        return true;
+      }
+      const prevCh = from > 0 ? docStr[from - 1] : '';
+      if (CELL_SINGLE_PAIRS[inserted] && prevCh !== '\\') {
+        if (inserted === '"' && prevCh && !/[\s([{，。：；！？、]/.test(prevCh)) return false;
+        cv.dispatch({
+          changes: { from, insert: inserted + CELL_SINGLE_PAIRS[inserted] },
+          selection: { anchor: from + 1 },
+          userEvent: 'input.type',
+        });
+        return true;
+      }
+      return false;
+    });
+
     const cellKeymap = Prec.highest(
       keymap.of([
         { key: 'Escape', run: () => handleNavKey('Escape', false, false) },
@@ -508,6 +621,12 @@ export async function openCellEditor(view, td, opts = {}) {
         { key: 'Shift-Tab', run: () => handleNavKey('Tab', true, false) },
         { key: 'Enter', run: () => handleNavKey('Enter', false, false) },
         { key: 'Alt-Enter', run: () => handleNavKey('Enter', false, true) },
+        { key: 'Mod-b', run: (cv) => applyCellTransform(cv, (s, a, b) => toggleCellWrapString(s, a, b, '**')) },
+        { key: 'Mod-i', run: (cv) => applyCellTransform(cv, (s, a, b) => toggleCellWrapString(s, a, b, '*')) },
+        { key: 'Mod-e', run: (cv) => applyCellTransform(cv, (s, a, b) => toggleCellWrapString(s, a, b, '`')) },
+        { key: 'Mod-Shift-x', run: (cv) => applyCellTransform(cv, (s, a, b) => toggleCellWrapString(s, a, b, '~~')) },
+        { key: 'Mod-Shift-h', run: (cv) => applyCellTransform(cv, (s, a, b) => toggleCellWrapString(s, a, b, '==')) },
+        { key: 'Mod-k', run: (cv) => applyCellTransform(cv, wrapCellLinkString) },
         {
           key: 'Shift-Enter',
           run: (cv) => {
@@ -529,6 +648,7 @@ export async function openCellEditor(view, td, opts = {}) {
         EditorView.lineWrapping,
         history(),
         cellKeymap,
+        cellPairHandler,
         keymap.of([...historyKeymap, ...defaultKeymap]),
         cellInlinePreview,
         EditorView.updateListener.of((u) => {
@@ -604,6 +724,26 @@ export async function openCellEditor(view, td, opts = {}) {
     ta.addEventListener('keydown', (e) => {
       // 中文输入法组字过程中的 Enter/Tab 属于 IME，不能当导航
       if (e.isComposing || e.keyCode === 229) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const key = String(e.key || '').toLowerCase();
+      if (mod && !e.altKey) {
+        const from = ta.selectionStart ?? ta.value.length;
+        const to = ta.selectionEnd ?? from;
+        let res = null;
+        if (!e.shiftKey && key === 'b') res = toggleCellWrapString(ta.value, from, to, '**');
+        else if (!e.shiftKey && key === 'i') res = toggleCellWrapString(ta.value, from, to, '*');
+        else if (!e.shiftKey && key === 'e') res = toggleCellWrapString(ta.value, from, to, '`');
+        else if (e.shiftKey && key === 'x') res = toggleCellWrapString(ta.value, from, to, '~~');
+        else if (e.shiftKey && key === 'h') res = toggleCellWrapString(ta.value, from, to, '==');
+        else if (!e.shiftKey && key === 'k') res = wrapCellLinkString(ta.value, from, to);
+        if (res) {
+          e.preventDefault();
+          ta.value = res.text;
+          if (typeof ta.setSelectionRange === 'function') ta.setSelectionRange(res.selFrom, res.selTo);
+          syncHeight();
+          return;
+        }
+      }
       if (e.key === 'Escape') {
         e.preventDefault();
         closeCellEditor();

@@ -1,6 +1,8 @@
 import { EditorView, WidgetType } from '@codemirror/view';
 import { renderTex, isTexReady } from '../inline-text.js';
-import { blinkLine } from './widget-utils.js';
+import { renderMarkdown } from '../markdown-render.js';
+import { blinkLine, currentDocBase, resolveSrc } from './widget-utils.js';
+import { t } from '../../i18n.js';
 
 /* ---------------- 纯文本替换件（列表圆点等） ---------------- */
 
@@ -95,6 +97,47 @@ export class HrWidget extends WidgetType {
     const d = document.createElement('div');
     d.className = 'cm-hr';
     d.appendChild(document.createElement('hr'));
+    return d;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
+/* ---------------- PDF 打印分页符 ---------------- */
+
+export class PageBreakWidget extends WidgetType {
+  constructor(from) {
+    super();
+    this.from = from;
+  }
+  get estimatedHeight() {
+    return 28;
+  }
+  eq(other) {
+    return other instanceof PageBreakWidget;
+  }
+  toDOM(view) {
+    const d = document.createElement('div');
+    d.className = 'cm-page-break';
+    const label = document.createElement('span');
+    label.className = 'cm-page-break-label';
+    label.textContent = t('widget.pageBreak');
+    d.appendChild(label);
+    d.title = t('widget.pageBreakTip');
+    d.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      if (view?.state?.readOnly) return;
+      let anchor = this.from;
+      try {
+        anchor = view.posAtDOM(d);
+      } catch {
+        /* fallback */
+      }
+      anchor = Math.max(0, Math.min(anchor, view.state.doc.length));
+      view.dispatch({ selection: { anchor }, scrollIntoView: true });
+      view.focus?.();
+    });
     return d;
   }
   ignoreEvent() {
@@ -387,18 +430,15 @@ export class DetailsWidget extends WidgetType {
 
     const bodyEl = document.createElement('div');
     bodyEl.className = 'cm-html-details-body';
-    const paras = String(this.body || '').split(/\n\s*\n/).filter(Boolean);
-    if (!paras.length) {
+    const rawBody = String(this.body || '').trim();
+    if (!rawBody) {
       const p = document.createElement('p');
-      p.textContent = '（空）';
+      p.textContent = t('widget.emptyDetails');
       p.className = 'cm-html-details-empty';
       bodyEl.appendChild(p);
     } else {
-      for (const block of paras) {
-        const p = document.createElement('p');
-        p.textContent = block;
-        bodyEl.appendChild(p);
-      }
+      const base = currentDocBase(view?.state);
+      bodyEl.innerHTML = renderMarkdown(rawBody, null, (u) => resolveSrc(u, base));
     }
 
     details.append(sum, bodyEl);

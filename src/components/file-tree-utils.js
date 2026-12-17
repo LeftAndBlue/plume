@@ -19,15 +19,40 @@ export function relTime(ms) {
 
 export function fileSnippet(raw, plainInline) {
   if (!raw) return '';
-  for (const line of String(raw).split(/\r?\n/)) {
-    const t = line.trim();
-    if (!t) continue;
-    if (/^(`{3,}|~{3,})/.test(t)) continue;
+  const lines = String(raw).replace(/^\uFEFF/, '').split(/\r?\n/);
+  let idx = 0;
+  // 跳过文首 YAML Front Matter（--- ... ---）
+  if (lines[0]?.trim() === '---') {
+    let closeIdx = -1;
+    for (let i = 1; i < lines.length; i++) {
+      const tr = lines[i].trim();
+      if (tr === '---' || tr === '...') {
+        closeIdx = i;
+        break;
+      }
+    }
+    if (closeIdx > 0) idx = closeIdx + 1;
+  }
+
+  let fence = null;
+  for (; idx < lines.length; idx++) {
+    const t = lines[idx].trim();
+    const fm = /^(`{3,}|~{3,})(.*)$/.exec(t);
+    if (fm) {
+      if (!fence) fence = { ch: fm[1][0], len: fm[1].length };
+      else if (fm[1][0] === fence.ch && fm[1].length >= fence.len && !fm[2].trim()) fence = null;
+      continue;
+    }
+    if (fence || !t) continue;
     if (/^!\[/.test(t)) continue;
     if (/^\|/.test(t)) continue;
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) continue;
+    if (/^(?:<!--.*-->|<div\s+class=["']page-break["']\s*>\s*<\/div>)$/i.test(t)) continue;
     const clean = plainInline(
-      t.replace(/^\s{0,3}#{1,6}\s*/, '').replace(/^>\s*/, '').replace(/^([-*+]|\d+[.)])\s+/, ''),
+      t
+        .replace(/^\s{0,3}#{1,6}\s*/, '')
+        .replace(/^>\s*(?:\[![A-Z]+\]\s*)?/, '')
+        .replace(/^([-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, ''),
     );
     if (clean) return clean;
   }
@@ -39,6 +64,10 @@ export const stripMdExt = (name) => name.replace(/\.(md|markdown|txt)$/i, '');
 export const TREE_SORT_KEY = 'plume.treeSort.v1';
 
 export const TREE_SORT_MODES = ['name-asc', 'name-desc', 'mtime-desc', 'mtime-asc'];
+
+export const TREE_VIEW_KEY = 'plume.treeView.v1';
+
+export const TREE_VIEW_MODES = ['compact', 'card'];
 
 const zhCollator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
 

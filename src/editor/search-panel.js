@@ -16,6 +16,7 @@ import {
   replaceNext,
   setSearchQuery,
 } from '@codemirror/search';
+import { t } from '../i18n.js';
 
 export const setReplaceExpanded = StateEffect.define();
 
@@ -111,10 +112,10 @@ export function countSearchMatches(state, query, maxCount = 9999) {
 /** 格式化匹配计数显示文本。 */
 export function formatMatchCount(query, stats) {
   if (!query || !query.search) return '';
-  if (!query.valid) return '正则无效';
-  if (stats.total === 0) return '无结果';
+  if (!query.valid) return t('search.invalidRegex');
+  if (stats.total === 0) return t('search.noResult');
   const totalStr = stats.capped ? `${stats.total}+` : String(stats.total);
-  return stats.current > 0 ? `${stats.current} / ${totalStr}` : `共 ${totalStr} 处`;
+  return stats.current > 0 ? `${stats.current} / ${totalStr}` : t('search.totalCount', { n: totalStr });
 }
 
 /** Ctrl+F：以紧凑单行查找条打开面板（收起替换行）。 */
@@ -170,7 +171,7 @@ export function createFloatingSearchPanel(view) {
   const dom = document.createElement('div');
   dom.className = 'plume-search';
   dom.setAttribute('role', 'region');
-  dom.setAttribute('aria-label', '页内查找与替换');
+  dom.setAttribute('aria-label', t('search.regionAria'));
 
   let query = getSearchQuery(view.state);
   let replaceOpen = !!view.state.field(replaceExpandedField, false) && !view.state.readOnly;
@@ -181,7 +182,7 @@ export function createFloatingSearchPanel(view) {
 
   const toggleRepBtn = makeIconBtn(
     '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>',
-    '展开 / 收起替换 (Ctrl+H)',
+    t('search.toggleReplace'),
     'plume-search-chevron',
   );
 
@@ -191,9 +192,9 @@ export function createFloatingSearchPanel(view) {
   const findInput = document.createElement('input');
   findInput.type = 'text';
   findInput.className = 'plume-search-input plume-search-find';
-  findInput.placeholder = '查找…';
+  findInput.placeholder = t('search.findPlaceholder');
   findInput.setAttribute('main-field', 'true');
-  findInput.setAttribute('aria-label', '查找内容');
+  findInput.setAttribute('aria-label', t('search.findAria'));
   findInput.spellcheck = false;
   findInput.value = query.search;
 
@@ -202,21 +203,21 @@ export function createFloatingSearchPanel(view) {
 
   findWrap.append(findInput, countEl);
 
-  const caseBtn = makeToggleBtn('Aa', '区分大小写');
-  const wordBtn = makeToggleBtn('ab', '整词匹配');
-  const regexpBtn = makeToggleBtn('.*', '正则表达式');
+  const caseBtn = makeToggleBtn('Aa', t('side.matchCase'));
+  const wordBtn = makeToggleBtn('ab', t('side.wholeWord'));
+  const regexpBtn = makeToggleBtn('.*', t('side.regex'));
 
   const prevBtn = makeIconBtn(
     '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>',
-    '上一个匹配 (Shift+Enter)',
+    t('search.prevMatch'),
   );
   const nextBtn = makeIconBtn(
     '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>',
-    '下一个匹配 (Enter)',
+    t('search.nextMatch'),
   );
   const closeBtn = makeIconBtn(
     '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
-    '关闭 (Esc)',
+    t('search.close'),
   );
 
   findRow.append(toggleRepBtn, findWrap, caseBtn, wordBtn, regexpBtn, prevBtn, nextBtn, closeBtn);
@@ -228,22 +229,22 @@ export function createFloatingSearchPanel(view) {
   const repInput = document.createElement('input');
   repInput.type = 'text';
   repInput.className = 'plume-search-input plume-search-replace';
-  repInput.placeholder = '替换为…';
-  repInput.setAttribute('aria-label', '替换内容');
+  repInput.placeholder = t('search.replacePlaceholder');
+  repInput.setAttribute('aria-label', t('search.replaceAria'));
   repInput.spellcheck = false;
   repInput.value = query.replace;
 
   const repOneBtn = document.createElement('button');
   repOneBtn.type = 'button';
   repOneBtn.className = 'plume-search-act';
-  repOneBtn.textContent = '替换';
-  repOneBtn.title = '替换当前匹配 (Enter)';
+  repOneBtn.textContent = t('search.replaceOne');
+  repOneBtn.title = t('search.replaceOneTip');
 
   const repAllBtn = document.createElement('button');
   repAllBtn.type = 'button';
   repAllBtn.className = 'plume-search-act';
-  repAllBtn.textContent = '全部';
-  repAllBtn.title = '替换全部匹配';
+  repAllBtn.textContent = t('search.replaceAll');
+  repAllBtn.title = t('search.replaceAllTip');
 
   repRow.append(repInput, repOneBtn, repAllBtn);
   dom.append(findRow, repRow);

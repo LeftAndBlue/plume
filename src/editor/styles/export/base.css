@@ -107,6 +107,16 @@ pre.code code {
   font-size: 0.86em;
   line-height: 1.62;
 }
+pre.code .tok-kw { color: var(--syn-keyword, #a626a4); font-weight: 500 }
+pre.code .tok-name { color: var(--syn-name, var(--text, #2f3440)) }
+pre.code .tok-func { color: var(--syn-func, #4078f2) }
+pre.code .tok-const { color: var(--syn-const, #986801) }
+pre.code .tok-type { color: var(--syn-type, #c18401) }
+pre.code .tok-op { color: var(--syn-op, #0184bc) }
+pre.code .tok-punct { color: var(--text-muted, #6b7280) }
+pre.code .tok-cmt { color: var(--syn-comment, #9aa1ad); font-style: italic }
+pre.code .tok-str { color: var(--syn-string, #50a14f) }
+pre.code .tok-inv { color: var(--syn-invalid, #e45649) }
 
 blockquote {
   margin: 1.15em 0;
@@ -211,6 +221,14 @@ aside.footnote {
   color: var(--text-muted, #57606a);
 }
 aside.footnote sup { color: var(--accent, #2563eb); margin-right: 0.3em }
+
+.page-break {
+  height: 0;
+  margin: 0;
+  border: 0;
+  break-after: page;
+  page-break-after: always;
+}
 
 @media print {
   /* 纸张尺寸交给 @page（边距仍由 PrintToPdf 的 PrintSettings 决定，

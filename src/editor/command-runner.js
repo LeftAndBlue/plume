@@ -3,6 +3,7 @@ import { EditorView } from "@codemirror/view";
 import { redo, undo } from "@codemirror/commands";
 import { openSearchPanel } from "@codemirror/search";
 import { olPrefix, quotePrefix, taskPrefix, ulPrefix } from "./editor-formatting.js";
+import { moveLinesVertical, toggleTaskCheckbox } from "./typing-ergonomics.js";
 import {
   foldAllHeadings,
   foldCurrentHeading,
@@ -68,9 +69,12 @@ export function createCommandRunner({
   insertHr,
   toggleLinePrefix,
   clearFormat,
+  setInlineColor,
+  setCallout,
   setHeading,
   focusFileSearch,
   openDraftRecoveryModal,
+  openVersionHistoryModal,
   showSide,
   setSideView,
   setSidebar,
@@ -313,6 +317,11 @@ export function createCommandRunner({
     ul: () => toggleLinePrefix(ulPrefix),
     ol: () => toggleLinePrefix(olPrefix),
     task: () => toggleLinePrefix(taskPrefix),
+    "toggle-task": () => {
+      if (!toggleTaskCheckbox(activeView())) toggleLinePrefix(taskPrefix);
+    },
+    "move-line-up": () => moveLinesVertical(activeView(), -1),
+    "move-line-down": () => moveLinesVertical(activeView(), 1),
     "clear-format": () => clearFormat(),
     "format-spacing": () => {
       const av = activeView();
@@ -344,6 +353,7 @@ export function createCommandRunner({
     },
     "search-files": () => focusFileSearch(),
     "draft-recovery": () => openDraftRecoveryModal(),
+    "version-history": () => openVersionHistoryModal?.(),
     "fold-heading": () => {
       if (!foldCurrentHeading(activeView())) flash("当前位置不在可折叠的 H1–H3 章节内");
     },
@@ -352,6 +362,7 @@ export function createCommandRunner({
     "unfold-all-headings": () => unfoldAllHeadings(activeView()),
     "view-files": () => showSide("files"),
     "view-outline": () => showSide("outline"),
+    "view-tags": () => showSide("tags"),
     "toggle-sidebar": () => setSidebar(!sidebarVisible()),
     // 标签栏显隐：状态栏 / 视图菜单是唯一入口；偏好由 store 持久化
     "toggle-tabs": () => shell.toggleTabsVisible(),
@@ -485,15 +496,37 @@ export function createCommandRunner({
   const EDIT_ONLY_COMMANDS = new Set([
     "bold", "italic", "strike", "highlight", "code", "link", "image",
     "upload-document-images", "table", "toc", "fence", "math", "hr",
-    "quote", "ul", "ol", "task", "clear-format", "format-spacing",
+    "quote", "ul", "ol", "task", "toggle-task", "move-line-up", "move-line-down",
+    "clear-format", "format-spacing",
     "undo", "redo", "h1", "h2", "h3", "h4", "h5", "h6", "p",
     "cut", "paste", "paste-plain",
   ]);
 
   function run(cmd) {
     if (!cmd) return;
-    if (EDIT_ONLY_COMMANDS.has(cmd) && activeView()?.state?.readOnly) {
+    const isEditPrefix =
+      cmd === "clear-color" ||
+      cmd.startsWith("text-color:") ||
+      cmd.startsWith("bg-color:") ||
+      cmd.startsWith("callout:");
+    if ((EDIT_ONLY_COMMANDS.has(cmd) || isEditPrefix) && activeView()?.state?.readOnly) {
       flash("当前处于阅读模式（只读）");
+      return;
+    }
+    if (cmd === "clear-color") {
+      setInlineColor?.("", "color");
+      return;
+    }
+    if (cmd.startsWith("text-color:")) {
+      setInlineColor?.(cmd.slice("text-color:".length), "color");
+      return;
+    }
+    if (cmd.startsWith("bg-color:")) {
+      setInlineColor?.(cmd.slice("bg-color:".length), "background-color");
+      return;
+    }
+    if (cmd.startsWith("callout:")) {
+      setCallout?.(cmd.slice("callout:".length));
       return;
     }
     if (cmd.startsWith("theme:")) {

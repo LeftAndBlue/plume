@@ -5,6 +5,7 @@ import { buildPaletteCommands, createMenus } from "./menu-config.js";
 import { createEditorSetup } from "./editor-setup.js";
 import { createEditorContext } from "./editor-context.js";
 import { createDraftUI } from "./draft-ui.js";
+import { createVersionHistoryUI } from "./version-history-ui.js";
 import { createOutlineSync } from "./outline-sync.js";
 import { createFsOpsUI, samePath } from "./fs-ops-ui.js";
 import { createSplitPane } from "./split-pane.js";
@@ -93,6 +94,9 @@ function runtimeLogContext() {
 
 window.addEventListener("error", (e) => {
   const msg = e.message || (e.error && e.error.message) || String(e.error || "未知运行错误");
+  // Chromium/WebView2 在单帧内同时发生多路 ResizeObserver 布局更新时会派发此无害规范提示，
+  // 并非脚本异常（VS Code / Monaco / CM6 均忽略），不写错误日志也不打扰用户。
+  if (/^ResizeObserver loop\b/i.test(msg)) return;
   logError(
     "window.error",
     e.error || new Error(msg),
@@ -462,6 +466,13 @@ const draftUI = createDraftUI({
 });
 const { clearDraft, writeDraft, scheduleDraft, openDraftRecoveryModal, offerDraftRecovery } = draftUI;
 
+const { openVersionHistoryModal } = createVersionHistoryUI({
+  getActiveDoc: () => activeDocContext(),
+  openSheet: (...args) => openSheet(...args),
+  closeSettings: () => closeSettings(),
+  flash: (msg) => flash(msg),
+});
+
 function syncWindowChrome() {
   const { state: activeS } = activeDocContext();
   const ss = splitStateProxy();
@@ -511,7 +522,8 @@ const sidebarEl = document.getElementById("sidebar");
 
 /** 当前视图以 DOM 上的 data-side 为准，Pinia 同步给 Vue 组件 */
 function sideView() {
-  return document.body.dataset.side === "files" ? "files" : "outline";
+  const s = document.body.dataset.side;
+  return s === "files" || s === "tags" ? s : "outline";
 }
 
 function setSideView(v, { persist = true } = {}) {
@@ -1105,9 +1117,12 @@ const { run, commands, openFolder, copyMarkdownSelection } = createCommandRunner
   insertHr,
   toggleLinePrefix,
   clearFormat,
+  setInlineColor: (...args) => formatting.setInlineColor(...args),
+  setCallout: (...args) => formatting.setCallout(...args),
   setHeading,
   focusFileSearch,
   openDraftRecoveryModal,
+  openVersionHistoryModal,
   showSide,
   setSideView,
   setSidebar,

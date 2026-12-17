@@ -3,6 +3,7 @@
 
 mod exports;
 mod fs_ops;
+mod history;
 mod images;
 mod logger;
 mod uploader;
@@ -317,6 +318,11 @@ async fn file_save(app: AppHandle, p: String, c: String, enc: Option<String>) ->
         let out = fs_ops::write_bytes_atomic(&p, &bytes).map_err(cmd_err)?;
         // 登记自写指纹，目录监听据此过滤自己保存产生的事件，避免误报外部修改。
         watch::note_self_write(&app, &p);
+        // 静默维护按 2 分钟节流与内容去重的本地历史版本快照（Time Machine）
+        if let Ok(snap_root) = history::resolve_snapshots_root(&app) {
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let _ = history::save_snapshot_in_dir(&snap_root, &out, &c, None, false, now_ms);
+        }
         Ok(out)
     })
     .await
@@ -355,6 +361,10 @@ async fn file_save_as(app: AppHandle, c: String, s: Option<String>) -> Result<Op
         // 另存为新文件统一写 UTF-8（前端随后也会把文档编码标记重置为 utf-8）。
         let saved = fs_ops::write_text_atomic(&path.to_string_lossy(), &c).map_err(cmd_err)?;
         watch::note_self_write(&app_for_save, &saved);
+        if let Ok(snap_root) = history::resolve_snapshots_root(&app_for_save) {
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let _ = history::save_snapshot_in_dir(&snap_root, &saved, &c, Some("另存为"), false, now_ms);
+        }
         Ok::<String, String>(saved)
     })
     .await
@@ -455,8 +465,99 @@ async fn fs_show(root: String, source: String) -> Result<bool, String> {
 }
 
 #[tauri::command]
+async fn fs_knowledge_index(
+    dir: String,
+    current_path: Option<String>,
+) -> Result<fs_ops::KnowledgeIndex, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fs_ops::scan_knowledge_index(&dir, current_path.as_deref()).map_err(cmd_err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn doc_watch(app: AppHandle, p: Option<String>) -> Result<(), String> {
     watch::watch_document(&app, p)
+}
+
+#[tauri::command]
+fn workspace_watch(app: AppHandle, dir: Option<String>) -> Result<(), String> {
+    watch::watch_workspace(&app, dir)
+}
+
+#[tauri::command]
+async fn fs_update_links(
+    app: AppHandle,
+    root: String,
+    old_path: String,
+    new_path: String,
+) -> Result<fs_ops::ReplaceOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let outcome = fs_ops::rewrite_moved_doc_links(&root, &old_path, &new_path)?;
+        for p in &outcome.changed_paths {
+            watch::note_self_write(&app, p);
+        }
+        Ok::<_, fs_ops::AnyErr>(outcome)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(cmd_err)
+}
+
+/* ---------------- 本地历史版本快照（Time Machine） ---------------- */
+
+#[tauri::command]
+async fn snapshot_save(
+    app: AppHandle,
+    path: String,
+    content: String,
+    label: Option<String>,
+    force: Option<bool>,
+) -> Result<Option<history::SnapshotMeta>, String> {
+    let snap_root = history::resolve_snapshots_root(&app).map_err(cmd_err)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        history::save_snapshot_in_dir(
+            &snap_root,
+            &path,
+            &content,
+            label.as_deref(),
+            force.unwrap_or(true),
+            now_ms,
+        )
+        .map_err(cmd_err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn snapshot_list(app: AppHandle, path: String) -> Result<Vec<history::SnapshotMeta>, String> {
+    let snap_root = history::resolve_snapshots_root(&app).map_err(cmd_err)?;
+    tauri::async_runtime::spawn_blocking(move || history::list_snapshots_in_dir(&snap_root, &path))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn snapshot_read(app: AppHandle, path: String, id: String) -> Result<String, String> {
+    let snap_root = history::resolve_snapshots_root(&app).map_err(cmd_err)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        history::read_snapshot_in_dir(&snap_root, &path, &id).map_err(cmd_err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn snapshot_delete(app: AppHandle, path: String, id: String) -> Result<bool, String> {
+    let snap_root = history::resolve_snapshots_root(&app).map_err(cmd_err)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        history::delete_snapshot_in_dir(&snap_root, &path, &id).map_err(cmd_err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /* ---------------- 图片 ---------------- */
@@ -606,17 +707,25 @@ async fn export_html(app: AppHandle, html: String, s: String, doc_dir: Option<St
 }
 
 #[tauri::command]
-async fn export_pdf(app: AppHandle, html: String, s: String, doc_dir: Option<String>) -> Result<String, String> {
+async fn export_pdf(
+    app: AppHandle,
+    html: String,
+    s: String,
+    doc_dir: Option<String>,
+    page_numbers: Option<bool>,
+) -> Result<String, String> {
     let Some(out) = exports::save_dialog(&app, "导出为 PDF", "PDF 文档", "pdf", &s).await else {
         return Err("已取消".into());
     };
     let fonts = exports::fonts_dir(&app);
+    let show_page_nums = page_numbers.unwrap_or(false);
     #[cfg(target_os = "windows")]
     {
         // 打印链路含消息泵等待，与 HTML 资源内嵌一并放线程池执行
         tauri::async_runtime::spawn_blocking(move || {
             let page = exports::materialize_html(&html, doc_dir.as_deref(), fonts.as_deref());
-            webview_print::print_to_pdf(&app, &page, &out).map(|_| out.to_string_lossy().to_string())
+            webview_print::print_to_pdf(&app, &page, &out, show_page_nums)
+                .map(|_| out.to_string_lossy().to_string())
         })
         .await
         .map_err(|e| e.to_string())?
@@ -624,7 +733,7 @@ async fn export_pdf(app: AppHandle, html: String, s: String, doc_dir: Option<Str
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (html, doc_dir, fonts, out);
+        let _ = (html, doc_dir, fonts, out, show_page_nums);
         Err("当前平台尚未实现 PDF 导出".into())
     }
 }
@@ -879,7 +988,14 @@ pub fn run() {
             fs_trash,
             fs_move,
             fs_show,
+            fs_update_links,
+            fs_knowledge_index,
             doc_watch,
+            workspace_watch,
+            snapshot_save,
+            snapshot_list,
+            snapshot_read,
+            snapshot_delete,
             image_save,
             image_adopt,
             image_collect,

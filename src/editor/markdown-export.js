@@ -1,4 +1,5 @@
 import katexCss from 'katex/dist/katex.min.css?raw';
+import { preloadCodeLanguages } from './code-highlight-html.js';
 import { ensureKatex } from './inline-text.js';
 import { buildExportCss } from './export-style.js';
 import { esc, unesc, inline, renderMarkdown, slugify } from './markdown-render.js';
@@ -57,7 +58,10 @@ let exportMermaidSeq = 0;
  * 测试可以注入 renderMermaid，避免为了解析器断言加载整套图表依赖。
  */
 export async function exportHtmlReady(markdown, options = {}) {
-  await ensureKatex();
+  await Promise.all([
+    ensureKatex(),
+    options.bare ? Promise.resolve() : preloadCodeLanguages(markdown),
+  ]);
   let html = exportHtml(markdown, options);
   const blocks = [...html.matchAll(/<pre class="mermaid">([\s\S]*?)<\/pre>/g)];
   if (!blocks.length) return html;

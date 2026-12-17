@@ -68,6 +68,38 @@ pub struct ReplaceOutcome {
     pub changed_paths: Vec<String>,
 }
 
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct TagFileHit {
+    pub path: String,
+    pub name: String,
+    pub line: usize,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct TagEntry {
+    pub tag: String,
+    pub count: usize,
+    pub files: Vec<TagFileHit>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BacklinkHit {
+    pub path: String,
+    pub name: String,
+    pub line: usize,
+    pub text: String,
+}
+
+#[derive(Serialize, Default, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgeIndex {
+    pub tags: Vec<TagEntry>,
+    pub backlinks: Vec<BacklinkHit>,
+}
+
 fn build_matcher(query: &str, opts: &SearchOpts) -> Result<regex::Regex, AnyErr> {
     let mut pattern = if opts.regex {
         query.to_string()
@@ -598,6 +630,550 @@ pub fn show_entry(root: &str, source: &str) -> Result<(), AnyErr> {
     Ok(())
 }
 
+fn logical_clean_norm(p: &Path) -> String {
+    let mut stack: Vec<std::ffi::OsString> = Vec::new();
+    for comp in p.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                let _ = stack.pop();
+            }
+            other => stack.push(other.as_os_str().to_os_string()),
+        }
+    }
+    let rebuilt: PathBuf = stack.into_iter().collect();
+    norm(&pstr(&rebuilt))
+}
+
+fn relative_doc_href(from_dir: &Path, target_file: &Path) -> String {
+    let from_comps: Vec<String> = from_dir
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().to_string())
+        .collect();
+    let to_comps: Vec<String> = target_file
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().to_string())
+        .collect();
+    if !from_comps.is_empty() && !to_comps.is_empty() && !from_comps[0].eq_ignore_ascii_case(&to_comps[0]) {
+        return pstr(target_file).replace('\\', "/");
+    }
+    let mut common = 0;
+    while common < from_comps.len()
+        && common + 1 < to_comps.len()
+        && from_comps[common].eq_ignore_ascii_case(&to_comps[common])
+    {
+        common += 1;
+    }
+    let ups = from_comps.len().saturating_sub(common);
+    let mut segs = vec!["..".to_string(); ups];
+    segs.extend(to_comps[common..].iter().cloned());
+    let rel = segs.join("/");
+    let formatted = if ups == 0 { format!("./{rel}") } else { rel };
+    if formatted.contains([' ', '(', ')']) {
+        format!("<{formatted}>")
+    } else {
+        formatted
+    }
+}
+
+fn percent_decode_simple(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(v) = u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn rewrite_links_in_markdown(content: &str, doc_dir: &Path, old_norm: &str, new_root: &Path, old_is_dir: bool) -> (String, usize) {
+    static LINK_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = LINK_RE.get_or_init(|| {
+        regex::Regex::new(r#"(!?\[[^\]\n]*\]\()(<[^>\n]+>|[^)\n]+)(\))"#).unwrap()
+    });
+
+    let mut out = String::with_capacity(content.len());
+    let mut count = 0usize;
+    let mut fence: Option<(char, usize)> = None;
+
+    for chunk in content.split_inclusive('\n') {
+        let line_trim = chunk.trim_end_matches(['\r', '\n']);
+        let fm = line_trim.trim_start();
+        if fm.starts_with("```") || fm.starts_with("~~~") {
+            let ch = fm.chars().next().unwrap_or('`');
+            let len = fm.chars().take_while(|&c| c == ch).count();
+            if len >= 3 {
+                if let Some((fch, flen)) = fence {
+                    if fch == ch && len >= flen && fm[len..].trim().is_empty() {
+                        fence = None;
+                    }
+                } else {
+                    fence = Some((ch, len));
+                }
+                out.push_str(chunk);
+                continue;
+            }
+        }
+        if fence.is_some() {
+            out.push_str(chunk);
+            continue;
+        }
+
+        let replaced_line = re.replace_all(chunk, |caps: &regex::Captures| {
+            let prefix = &caps[1];
+            let raw_inner = caps[2].trim();
+            let suffix = &caps[3];
+            // 仅处理文档链接（跳过外链与图片 ![] 保持安全，或同时支持目录移动下的相对 .md 链接）
+            if prefix.starts_with('!') {
+                return caps[0].to_string();
+            }
+            let unwrapped = raw_inner
+                .strip_prefix('<')
+                .and_then(|s| s.strip_suffix('>'))
+                .unwrap_or(raw_inner)
+                .trim();
+            let lower = unwrapped.to_ascii_lowercase();
+            if unwrapped.is_empty()
+                || unwrapped.starts_with('#')
+                || lower.starts_with("http://")
+                || lower.starts_with("https://")
+                || lower.starts_with("mailto:")
+                || lower.starts_with("data:")
+            {
+                return caps[0].to_string();
+            }
+            // 分离可选 title 与 #anchor
+            let (target_and_hash, title_part) = if !raw_inner.starts_with('<') {
+                if let Some(q_idx) = unwrapped.find(" \"") {
+                    (&unwrapped[..q_idx], &unwrapped[q_idx..])
+                } else {
+                    (unwrapped, "")
+                }
+            } else {
+                (unwrapped, "")
+            };
+            let (path_part, anchor_part) = match target_and_hash.find('#') {
+                Some(h) => (&target_and_hash[..h], &target_and_hash[h..]),
+                None => (target_and_hash, ""),
+            };
+            let decoded_path = percent_decode_simple(path_part.trim());
+            if decoded_path.is_empty() {
+                return caps[0].to_string();
+            }
+            let candidate = if Path::new(&decoded_path).is_absolute() {
+                PathBuf::from(&decoded_path)
+            } else {
+                doc_dir.join(&decoded_path)
+            };
+            let cand_norm = logical_clean_norm(&candidate);
+            let next_target = if !old_is_dir && cand_norm == old_norm {
+                Some(new_root.to_path_buf())
+            } else if old_is_dir && cand_norm.starts_with(&format!("{old_norm}\\")) {
+                let tail = &cand_norm[old_norm.len() + 1..];
+                // 从原解码路径恢复原始大小写后缀
+                let cand_clean_str = pstr(&candidate).replace('/', "\\");
+                let suffix_orig = if cand_clean_str.len() >= tail.len() {
+                    &cand_clean_str[cand_clean_str.len() - tail.len()..]
+                } else {
+                    tail
+                };
+                Some(new_root.join(suffix_orig))
+            } else {
+                None
+            };
+
+            let Some(dest_file) = next_target else {
+                return caps[0].to_string();
+            };
+            let new_rel = relative_doc_href(doc_dir, &dest_file);
+            let combined = if new_rel.starts_with('<') && new_rel.ends_with('>') && !anchor_part.is_empty() {
+                format!("<{}{}>{title_part}", &new_rel[1..new_rel.len() - 1], anchor_part)
+            } else {
+                format!("{new_rel}{anchor_part}{title_part}")
+            };
+            if combined == caps[2].trim() {
+                return caps[0].to_string();
+            }
+            count += 1;
+            format!("{prefix}{combined}{suffix}")
+        });
+        out.push_str(&replaced_line);
+    }
+
+    (out, count)
+}
+
+/// 当工作区内文档或目录重命名/移动后，自动扫描全部 Markdown 文档并重写指向旧路径的相对链接（保留原文件编码与锚点）。
+pub fn rewrite_moved_doc_links(
+    root: &str,
+    old_path: &str,
+    new_path: &str,
+) -> Result<ReplaceOutcome, AnyErr> {
+    if !inside_fs_path(root, old_path) || !inside_fs_path(root, new_path) {
+        return Err("非法路径".into());
+    }
+    let old_norm = logical_clean_norm(Path::new(old_path));
+    let new_pb = PathBuf::from(new_path);
+    let old_is_dir = new_pb.is_dir();
+
+    let mut stack = vec![(PathBuf::from(root), 0usize)];
+    let mut files_changed = 0usize;
+    let mut replacements = 0usize;
+    let mut changed_paths = vec![];
+
+    while let Some((cur, depth)) = stack.pop() {
+        if depth > MAX_SEARCH_DEPTH {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&cur) else { continue };
+        for ent in entries.flatten() {
+            if ent.file_type().is_ok_and(|ft| ft.is_symlink()) {
+                continue;
+            }
+            let path = ent.path();
+            let name = ent.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(meta) = ent.metadata() else { continue };
+            if meta.is_dir() {
+                if is_skipped_search_dir(&name) || depth >= MAX_SEARCH_DEPTH {
+                    continue;
+                }
+                stack.push((path, depth + 1));
+                continue;
+            }
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase())
+                .unwrap_or_default();
+            if !matches!(ext.as_str(), "md" | "markdown") || meta.len() > SEARCHABLE_MAX {
+                continue;
+            }
+            let Ok(raw_bytes) = fs::read(&path) else { continue };
+            let (content, encoding) = decode_text(&raw_bytes);
+            let doc_dir = path.parent().unwrap_or_else(|| Path::new(root));
+            let (updated, count) = rewrite_links_in_markdown(&content, doc_dir, &old_norm, &new_pb, old_is_dir);
+            if count == 0 || updated == content {
+                continue;
+            }
+            let out_bytes = encode_for_save(&updated, &encoding)?;
+            let target = pstr(&path);
+            write_bytes_atomic(&target, &out_bytes)?;
+            files_changed += 1;
+            replacements += count;
+            changed_paths.push(target);
+        }
+    }
+
+    Ok(ReplaceOutcome {
+        files_changed,
+        replacements,
+        changed_paths,
+    })
+}
+
+fn is_valid_tag_token(tok: &str) -> bool {
+    if tok.is_empty() || tok.len() > 64 || tok.starts_with('/') || tok.ends_with('/') {
+        return false;
+    }
+    if tok.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    if matches!(tok.len(), 3 | 6 | 8)
+        && tok.chars().all(|c| c.is_ascii_hexdigit())
+        && tok.chars().any(|c| c.is_ascii_digit())
+    {
+        return false;
+    }
+    true
+}
+
+fn strip_inline_code_and_urls(line: &str) -> String {
+    static STRIP_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = STRIP_RE.get_or_init(|| {
+        regex::Regex::new(r"(`+[^`]*`+|!?\[[^\]]*\]\([^)]*\)|https?://\S+)").unwrap()
+    });
+    re.replace_all(line, " ").into_owned()
+}
+
+fn scan_doc_tags_and_backlinks(
+    content: &str,
+    doc_path: &Path,
+    target_norm: Option<&str>,
+    target_stem_lower: Option<&str>,
+) -> (Vec<(String, usize)>, Vec<(usize, String)>) {
+    static TAG_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static MD_LINK_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static WIKI_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+
+    let tag_re = TAG_RE.get_or_init(|| {
+        regex::Regex::new(r##"(?:^|[\s,，、。；;：！？（【「『(])#([^\s#`\[\](){}<>,.;:!?'"，。；：！？、（）【】「」『』]+)"##).unwrap()
+    });
+    let md_link_re = MD_LINK_RE.get_or_init(|| {
+        regex::Regex::new(r#"\[[^\]\n]*\]\((<[^>\n]+>|[^)\n]+)\)"#).unwrap()
+    });
+    let wiki_re = WIKI_RE.get_or_init(|| {
+        regex::Regex::new(r"\[\[([^\]\n|#]+)(?:[|#][^\]\n]*)?\]\]").unwrap()
+    });
+
+    let mut found_tags: Vec<(String, usize)> = Vec::new();
+    let mut seen_tags = std::collections::HashSet::new();
+    let mut backlinks: Vec<(usize, String)> = Vec::new();
+
+    let lines: Vec<&str> = content.lines().collect();
+    let mut idx = 0usize;
+
+    if lines.first().is_some_and(|l| l.trim_start_matches('\u{feff}').trim() == "---") {
+        idx = 1;
+        let mut in_yaml_tags_list = false;
+        while idx < lines.len() {
+            let line = lines[idx];
+            let trimmed = line.trim();
+            if trimmed == "---" || trimmed == "..." {
+                idx += 1;
+                break;
+            }
+            if let Some(rest) = trimmed.strip_prefix("tags:") {
+                let val = rest.trim();
+                if val.is_empty() {
+                    in_yaml_tags_list = true;
+                } else {
+                    in_yaml_tags_list = false;
+                    let inner = val.trim_start_matches('[').trim_end_matches(']');
+                    for item in inner.split([',', ' ']) {
+                        let clean = item.trim().trim_matches(['"', '\'']).trim_start_matches('#');
+                        if is_valid_tag_token(clean) && seen_tags.insert(clean.to_lowercase()) {
+                            found_tags.push((clean.to_string(), idx + 1));
+                        }
+                    }
+                }
+            } else if in_yaml_tags_list {
+                if let Some(item) = trimmed.strip_prefix('-') {
+                    let clean = item.trim().trim_matches(['"', '\'']).trim_start_matches('#');
+                    if is_valid_tag_token(clean) && seen_tags.insert(clean.to_lowercase()) {
+                        found_tags.push((clean.to_string(), idx + 1));
+                    }
+                } else if !trimmed.is_empty() && !line.starts_with([' ', '\t']) {
+                    in_yaml_tags_list = false;
+                }
+            }
+            idx += 1;
+        }
+    }
+
+    let doc_dir = doc_path.parent().unwrap_or_else(|| Path::new(""));
+    let self_norm = logical_clean_norm(doc_path);
+    let check_backlink = target_norm.is_some_and(|tn| tn != self_norm);
+
+    let mut fence: Option<(char, usize)> = None;
+    while idx < lines.len() {
+        let line_no = idx + 1;
+        let line = lines[idx];
+        idx += 1;
+        let fm = line.trim_start();
+        if fm.starts_with("```") || fm.starts_with("~~~") {
+            let ch = fm.chars().next().unwrap_or('`');
+            let len = fm.chars().take_while(|&c| c == ch).count();
+            if len >= 3 {
+                if let Some((fch, flen)) = fence {
+                    if fch == ch && len >= flen && fm[len..].trim().is_empty() {
+                        fence = None;
+                    }
+                } else {
+                    fence = Some((ch, len));
+                }
+                continue;
+            }
+        }
+        if fence.is_some() {
+            continue;
+        }
+
+        let cleaned = strip_inline_code_and_urls(line);
+        for caps in tag_re.captures_iter(&cleaned) {
+            let tok = caps[1].trim();
+            if is_valid_tag_token(tok) && seen_tags.insert(tok.to_lowercase()) {
+                found_tags.push((tok.to_string(), line_no));
+            }
+        }
+
+        if check_backlink {
+            let t_norm = target_norm.unwrap_or_default();
+            let t_stem = target_stem_lower.unwrap_or_default();
+            let mut matched = false;
+
+            for caps in md_link_re.captures_iter(line) {
+                let raw = caps[1].trim();
+                let unwrapped = raw
+                    .strip_prefix('<')
+                    .and_then(|s| s.strip_suffix('>'))
+                    .unwrap_or(raw)
+                    .trim();
+                let lower = unwrapped.to_ascii_lowercase();
+                if unwrapped.is_empty()
+                    || unwrapped.starts_with('#')
+                    || lower.starts_with("http://")
+                    || lower.starts_with("https://")
+                    || lower.starts_with("mailto:")
+                {
+                    continue;
+                }
+                let no_title = unwrapped.split(" \"").next().unwrap_or(unwrapped);
+                let path_part = no_title.split('#').next().unwrap_or(no_title).trim();
+                let decoded = percent_decode_simple(path_part);
+                if decoded.is_empty() {
+                    continue;
+                }
+                let cand = if Path::new(&decoded).is_absolute() {
+                    PathBuf::from(&decoded)
+                } else {
+                    doc_dir.join(&decoded)
+                };
+                let mut cand_norm = logical_clean_norm(&cand);
+                if cand_norm == t_norm {
+                    matched = true;
+                    break;
+                }
+                if Path::new(&decoded).extension().is_none() {
+                    cand_norm.push_str(".md");
+                    if cand_norm == t_norm {
+                        matched = true;
+                        break;
+                    }
+                }
+            }
+
+            if !matched && !t_stem.is_empty() {
+                for caps in wiki_re.captures_iter(line) {
+                    let target = percent_decode_simple(caps[1].trim());
+                    let base_name = target
+                        .rsplit(['/', '\\'])
+                        .next()
+                        .unwrap_or(&target)
+                        .trim_end_matches(".md")
+                        .trim_end_matches(".markdown")
+                        .to_lowercase();
+                    if !base_name.is_empty() && base_name == t_stem {
+                        matched = true;
+                        break;
+                    }
+                }
+            }
+
+            if matched {
+                let preview: String = line.trim().chars().take(120).collect();
+                backlinks.push((line_no, preview));
+            }
+        }
+    }
+
+    (found_tags, backlinks)
+}
+
+/// 扫描工作区内全部 Markdown 文档的 `#标签` 聚合索引，以及指向 `current_path` 的反向链接列表。
+pub fn scan_knowledge_index(dir: &str, current_path: Option<&str>) -> Result<KnowledgeIndex, AnyErr> {
+    let root = Path::new(dir);
+    if !root.is_dir() {
+        return Ok(KnowledgeIndex::default());
+    }
+
+    let target_pb = current_path.filter(|s| !s.trim().is_empty()).map(PathBuf::from);
+    let target_norm = target_pb.as_deref().map(logical_clean_norm);
+    let target_stem_lower = target_pb
+        .as_deref()
+        .and_then(|p| p.file_stem())
+        .map(|s| s.to_string_lossy().to_lowercase());
+
+    let mut tag_map: std::collections::HashMap<String, (String, Vec<TagFileHit>)> =
+        std::collections::HashMap::new();
+    let mut backlinks: Vec<BacklinkHit> = Vec::new();
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+
+    while let Some((cur, depth)) = stack.pop() {
+        if depth > MAX_SEARCH_DEPTH {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&cur) else { continue };
+        for ent in entries.flatten() {
+            if ent.file_type().is_ok_and(|ft| ft.is_symlink()) {
+                continue;
+            }
+            let path = ent.path();
+            let name = ent.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(meta) = ent.metadata() else { continue };
+            if meta.is_dir() {
+                if is_skipped_search_dir(&name) || depth >= MAX_SEARCH_DEPTH {
+                    continue;
+                }
+                stack.push((path, depth + 1));
+                continue;
+            }
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase())
+                .unwrap_or_default();
+            if !matches!(ext.as_str(), "md" | "markdown") || meta.len() > SEARCHABLE_MAX {
+                continue;
+            }
+            let Ok(bytes) = fs::read(&path) else { continue };
+            let (content, _) = decode_text(&bytes);
+            let (doc_tags, doc_backlinks) = scan_doc_tags_and_backlinks(
+                &content,
+                &path,
+                target_norm.as_deref(),
+                target_stem_lower.as_deref(),
+            );
+            let path_s = pstr(&path);
+            for (tag_display, line) in doc_tags {
+                let key = tag_display.to_lowercase();
+                let entry = tag_map
+                    .entry(key)
+                    .or_insert_with(|| (tag_display.clone(), Vec::new()));
+                entry.1.push(TagFileHit {
+                    path: path_s.clone(),
+                    name: name.clone(),
+                    line,
+                });
+            }
+            for (line, text) in doc_backlinks {
+                backlinks.push(BacklinkHit {
+                    path: path_s.clone(),
+                    name: name.clone(),
+                    line,
+                    text,
+                });
+            }
+        }
+    }
+
+    let mut tags: Vec<TagEntry> = tag_map
+        .into_values()
+        .map(|(tag, mut files)| {
+            files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            let count = files.len();
+            TagEntry { tag, count, files }
+        })
+        .collect();
+    tags.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.tag.to_lowercase().cmp(&b.tag.to_lowercase())));
+    backlinks.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.line.cmp(&b.line)));
+
+    Ok(KnowledgeIndex { tags, backlinks })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -760,6 +1336,81 @@ mod tests {
         assert!(Path::new(&moved).is_file());
         let nested_sub = create_entry(&root_s, &sub, "child", true).unwrap();
         assert!(move_entry(&root_s, &sub, &nested_sub).is_err());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rewrite_moved_doc_links_updates_relative_links_and_preserves_anchors_and_code_blocks() {
+        let root = std::env::temp_dir().join(format!("plume-relink-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let sub = root.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        let root_s = pstr(&root);
+
+        let old_guide = root.join("guide.md");
+        let new_guide = sub.join("handbook.md");
+        fs::write(&new_guide, "# Handbook\n").unwrap();
+
+        let index_md = root.join("index.md");
+        fs::write(
+            &index_md,
+            "详见 [使用指南](./guide.md#安装) 与代码块：\n```md\n[代码块不改](./guide.md)\n```\n",
+        )
+        .unwrap();
+
+        let sibling_md = sub.join("other.md");
+        fs::write(&sibling_md, "参考 [上级指南](../guide.md)\n").unwrap();
+
+        let res = rewrite_moved_doc_links(&root_s, &pstr(&old_guide), &pstr(&new_guide)).unwrap();
+        assert_eq!(res.files_changed, 2);
+        assert_eq!(res.replacements, 2);
+
+        let updated_index = fs::read_to_string(&index_md).unwrap();
+        assert!(updated_index.contains("[使用指南](./sub/handbook.md#安装)"));
+        assert!(updated_index.contains("[代码块不改](./guide.md)"));
+
+        let updated_sibling = fs::read_to_string(&sibling_md).unwrap();
+        assert!(updated_sibling.contains("[上级指南](./handbook.md)"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scan_knowledge_index_aggregates_yaml_and_inline_tags_and_resolves_backlinks() {
+        let root = std::env::temp_dir().join(format!("plume-kg-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let sub = root.join("notes");
+        fs::create_dir_all(&sub).unwrap();
+
+        let target_doc = sub.join("architecture.md");
+        fs::write(
+            &target_doc,
+            "---\ntags: [架构/核心, Rust]\n---\n# 系统设计\n颜色 #2563eb 与 #123 不算标签，但 #性能优化 算。\n```rust\n// #代码块内不算\n```\n",
+        )
+        .unwrap();
+
+        let ref_a = root.join("roadmap.md");
+        fs::write(
+            &ref_a,
+            "# 路线图\n推进 #Rust 落地，详见 [架构设计](./notes/architecture.md#概览)。\n",
+        )
+        .unwrap();
+
+        let ref_b = sub.join("daily.md");
+        fs::write(&ref_b, "今日回顾 [[architecture|架构笔记]] #日常\n").unwrap();
+
+        let idx = scan_knowledge_index(&pstr(&root), Some(&pstr(&target_doc))).unwrap();
+        let tag_names: Vec<&str> = idx.tags.iter().map(|t| t.tag.as_str()).collect();
+        assert_eq!(idx.tags[0].tag.to_lowercase(), "rust");
+        assert_eq!(idx.tags[0].count, 2);
+        assert!(tag_names.iter().any(|&t| t == "架构/核心"));
+        assert!(tag_names.iter().any(|&t| t == "性能优化"));
+        assert!(!tag_names.iter().any(|&t| t == "2563eb" || t == "123" || t == "代码块内不算"));
+
+        assert_eq!(idx.backlinks.len(), 2);
+        assert!(idx.backlinks.iter().any(|b| b.name == "roadmap.md"));
+        assert!(idx.backlinks.iter().any(|b| b.name == "daily.md"));
 
         let _ = fs::remove_dir_all(&root);
     }

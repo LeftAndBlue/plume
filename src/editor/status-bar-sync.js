@@ -177,6 +177,8 @@ export function createStatusBarSync({ shell, state, activeDocContext, activeView
       );
     if (sel.empty || !targetView.hasFocus || inCodeBlock || targetView.state.readOnly) {
       pop.hidden = true;
+      pop.querySelectorAll("[data-fmt-drawer]").forEach((d) => { d.hidden = true; });
+      pop.querySelectorAll("[data-fmt-drawer-btn]").forEach((b) => b.classList.remove("is-on"));
       return;
     }
     const a = targetView.coordsAtPos(sel.from);
@@ -266,6 +268,22 @@ export function createStatusBarSync({ shell, state, activeDocContext, activeView
   });
 
   document.getElementById("fmt-pop")?.addEventListener("mousedown", (e) => {
+    const pop = document.getElementById("fmt-pop");
+    const drawerBtn = e.target instanceof Element ? e.target.closest("[data-fmt-drawer-btn]") : null;
+    if (drawerBtn && pop) {
+      e.preventDefault();
+      const targetName = drawerBtn.dataset.fmtDrawerBtn;
+      pop.querySelectorAll("[data-fmt-drawer]").forEach((d) => {
+        const match = d.dataset.fmtDrawer === targetName;
+        d.hidden = match ? !d.hidden : true;
+      });
+      pop.querySelectorAll("[data-fmt-drawer-btn]").forEach((b) => {
+        const drawer = pop.querySelector(`[data-fmt-drawer="${b.dataset.fmtDrawerBtn}"]`);
+        b.classList.toggle("is-on", !!(drawer && !drawer.hidden));
+      });
+      placeFmtPop();
+      return;
+    }
     const btn = e.target instanceof Element ? e.target.closest("[data-fmt]") : null;
     if (!btn) return;
     e.preventDefault();

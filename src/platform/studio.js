@@ -92,7 +92,18 @@ function createStudio() {
     trashFsEntry: (root, source) => invoke('fs_trash', { root, source }),
     moveFsEntry: (root, source, destDir) => invoke('fs_move', { root, source, destDir }),
     showFsEntry: (root, source) => invoke('fs_show', { root, source }),
+    updateMovedLinks: (root, oldPath, newPath) =>
+      invoke('fs_update_links', { root, oldPath, newPath }),
+    scanKnowledgeIndex: (dir, currentPath = null) =>
+      invoke('fs_knowledge_index', { dir, currentPath }),
     watchDocument: (p) => invoke('doc_watch', { p }),
+    watchWorkspace: (dir) => invoke('workspace_watch', { dir }),
+
+    saveSnapshot: (path, content, label = null, force = true) =>
+      invoke('snapshot_save', { path, content, label, force }),
+    listSnapshots: (path) => invoke('snapshot_list', { path }),
+    readSnapshot: (path, id) => invoke('snapshot_read', { path, id }),
+    deleteSnapshot: (path, id) => invoke('snapshot_delete', { path, id }),
 
     saveImage: (buf, ext, docPath, folder) =>
       invoke('image_save', toUint8(buf), {
@@ -111,7 +122,8 @@ function createStudio() {
     pingEasyimage: (base) => invoke('image_easyimage_ping', { base }),
 
     exportHtml: (html, s, docDir) => invoke('export_html', { html, s, docDir }),
-    exportPdf: (html, s, docDir) => invoke('export_pdf', { html, s, docDir }),
+    exportPdf: (html, s, docDir, pageNumbers = false) =>
+      invoke('export_pdf', { html, s, docDir, pageNumbers }),
     exportPng: (html, s, docDir) => invoke('export_png', { html, s, docDir }),
     exportDocx: (bytes, s) =>
       invoke('export_docx', toUint8(bytes), {

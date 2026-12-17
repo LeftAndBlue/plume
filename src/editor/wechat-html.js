@@ -3,6 +3,7 @@
  * - 复用当前主题的 CSS 变量（含 Orange Heart 橙心、Lapis 青金石等全部内置主题）
  * - 把 Markdown 渲染为自带 inline style 的 HTML，粘贴进微信公众号编辑器、飞书文档或邮件时保留排版
  */
+import { preloadCodeLanguages } from './code-highlight-html.js';
 import { renderMarkdown } from './markdown-render.js';
 import { applyHeadingNumbersToHtml } from './outline.js';
 
@@ -123,6 +124,15 @@ export function extractThemeTokens(themeId = 'white', computedStyle = null) {
     fontMono: read('--font-mono', base.fontMono),
     fontSize: read('--editor-font-size', '15px'),
     lineHeight: read('--line-height', '1.75'),
+    synKeyword: read('--syn-keyword', '#a626a4'),
+    synName: read('--syn-name', read('--text', base.text)),
+    synFunc: read('--syn-func', '#4078f2'),
+    synConst: read('--syn-const', '#986801'),
+    synType: read('--syn-type', '#c18401'),
+    synOp: read('--syn-op', '#0184bc'),
+    synComment: read('--syn-comment', '#8c959f'),
+    synString: read('--syn-string', '#50a14f'),
+    synInvalid: read('--syn-invalid', '#e45649'),
   };
 }
 
@@ -210,8 +220,27 @@ export function styleWeChatHtml(rawHtml, { themeId = 'white', tokens = null } = 
   const inlineCodeStyle = `font-family:${tk.fontMono};font-size:0.88em;background:${tk.codeBg};color:${tk.codeText};padding:2px 5px;border-radius:3px;border:1px solid ${tk.codeBorder};`;
   const blockCodeStyle = `font-family:${tk.fontMono};font-size:13px;background:transparent;color:${tk.text};padding:0;border:0;white-space:pre;`;
 
-  // 先处理 <pre ...><code ...> 避免与行内 <code> 混淆
-  let styled = htmlInput.replace(
+  const tokenStyles = {
+    'tok-kw': `color:${tk.synKeyword || '#a626a4'};font-weight:500;`,
+    'tok-name': `color:${tk.synName || tk.text};`,
+    'tok-func': `color:${tk.synFunc || '#4078f2'};`,
+    'tok-const': `color:${tk.synConst || '#986801'};`,
+    'tok-type': `color:${tk.synType || '#c18401'};`,
+    'tok-op': `color:${tk.synOp || '#0184bc'};`,
+    'tok-punct': `color:${tk.muted};`,
+    'tok-cmt': `color:${tk.synComment || '#8c959f'};font-style:italic;`,
+    'tok-str': `color:${tk.synString || '#50a14f'};`,
+    'tok-inv': `color:${tk.synInvalid || '#e45649'};`,
+  };
+
+  // 先把代码块语法高亮 token 的 class 转为微信公众号兼容的内联 style
+  let styled = htmlInput.replace(/<span\s+class="([^"]+)">/gi, (full, cls) => {
+    const parts = String(cls).trim().split(/\s+/).map((c) => tokenStyles[c]).filter(Boolean);
+    return parts.length ? `<span style="${sanitizeStyleAttr(parts.join(''))}">` : full;
+  });
+
+  // 再处理 <pre ...><code ...> 避免与行内 <code> 混淆
+  styled = styled.replace(
     /(<pre\b[^>]*>)\s*(<code\b[^>]*>)/gi,
     (_, preTag, codeTag) =>
       `${appendInlineStyle(preTag, tagStyles.pre)}${appendInlineStyle(codeTag, blockCodeStyle)}`
@@ -253,6 +282,9 @@ export async function renderWeChatHtml(
   markdown,
   { themeId = 'white', tokens = null, imageResolver = null, renderHtml = null, headingNumbering = false } = {}
 ) {
+  if (!renderHtml) {
+    await preloadCodeLanguages(markdown);
+  }
   const render = renderHtml || renderMarkdown;
   let rawHtml = render(String(markdown || ''), null, imageResolver);
   if (headingNumbering) {

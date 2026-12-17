@@ -86,19 +86,46 @@ onMounted(() => {
     </div>
   </div>
 
-  <!-- 选区浮动格式条（运行时定位与绑定） -->
+  <!-- 选区浮动格式条（运行时定位与绑定：支持行内格式、文字/高亮配色与 Callout 类型一键切换） -->
   <div id="fmt-pop" class="fmt-pop" hidden>
-    <button type="button" data-fmt="bold" :title="t('fmt.bold')"><b>B</b></button>
-    <button type="button" data-fmt="italic" :title="t('fmt.italic')"><i>I</i></button>
-    <button type="button" data-fmt="strike" :title="t('fmt.strike')"><s>S</s></button>
-    <button type="button" data-fmt="code" :title="t('fmt.code')" :aria-label="t('fmt.code')">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <polyline points="16 18 22 12 16 6" />
-        <polyline points="8 6 2 12 8 18" />
-      </svg>
-    </button>
-    <button type="button" data-fmt="link" :title="t('fmt.link')">{{ t('fmt.link') }}</button>
-    <button type="button" data-fmt="highlight" :title="t('fmt.highlight')">{{ t('fmt.highlight') }}</button>
+    <div class="fmt-pop-row">
+      <button type="button" data-fmt="bold" :title="t('fmt.bold')"><b>B</b></button>
+      <button type="button" data-fmt="italic" :title="t('fmt.italic')"><i>I</i></button>
+      <button type="button" data-fmt="strike" :title="t('fmt.strike')"><s>S</s></button>
+      <button type="button" data-fmt="code" :title="t('fmt.code')" :aria-label="t('fmt.code')">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="16 18 22 12 16 6" />
+          <polyline points="8 6 2 12 8 18" />
+        </svg>
+      </button>
+      <button type="button" data-fmt="link" :title="t('fmt.link')">{{ t('fmt.link') }}</button>
+      <button type="button" data-fmt="highlight" :title="t('fmt.highlight')">{{ t('fmt.highlight') }}</button>
+      <button type="button" data-fmt-drawer-btn="palette" :title="t('fmt.color')" :aria-label="t('fmt.color')">
+        <span class="fmt-color-glyph">A</span>
+      </button>
+      <button type="button" data-fmt-drawer-btn="callout" :title="t('fmt.callout')" :aria-label="t('fmt.callout')">
+        <span class="fmt-callout-glyph">[!]</span>
+      </button>
+    </div>
+    <div class="fmt-pop-drawer" data-fmt-drawer="palette" hidden>
+      <button type="button" class="fmt-swatch" data-fmt="text-color:#dc2626" :title="t('fmt.colorRed')"><span style="background:#dc2626"></span></button>
+      <button type="button" class="fmt-swatch" data-fmt="text-color:#d97706" :title="t('fmt.colorAmber')"><span style="background:#d97706"></span></button>
+      <button type="button" class="fmt-swatch" data-fmt="text-color:#16a34a" :title="t('fmt.colorGreen')"><span style="background:#16a34a"></span></button>
+      <button type="button" class="fmt-swatch" data-fmt="text-color:#2563eb" :title="t('fmt.colorBlue')"><span style="background:#2563eb"></span></button>
+      <button type="button" class="fmt-swatch" data-fmt="text-color:#9333ea" :title="t('fmt.colorPurple')"><span style="background:#9333ea"></span></button>
+      <span class="fmt-sep"></span>
+      <button type="button" class="fmt-swatch is-bg" data-fmt="bg-color:rgba(250, 204, 21, 0.36)" :title="t('fmt.bgYellow')"><span style="background:rgba(250,204,21,0.75)"></span></button>
+      <button type="button" class="fmt-swatch is-bg" data-fmt="bg-color:rgba(74, 222, 128, 0.28)" :title="t('fmt.bgGreen')"><span style="background:rgba(74,222,128,0.7)"></span></button>
+      <button type="button" class="fmt-swatch is-bg" data-fmt="bg-color:rgba(96, 165, 250, 0.28)" :title="t('fmt.bgBlue')"><span style="background:rgba(96,165,250,0.7)"></span></button>
+      <button type="button" class="fmt-clear-color" data-fmt="clear-color" :title="t('fmt.colorClear')">×</button>
+    </div>
+    <div class="fmt-pop-drawer" data-fmt-drawer="callout" hidden>
+      <button type="button" class="fmt-callout-chip" data-fmt="callout:NOTE">NOTE</button>
+      <button type="button" class="fmt-callout-chip" data-fmt="callout:TIP">TIP</button>
+      <button type="button" class="fmt-callout-chip" data-fmt="callout:IMPORTANT">IMPORTANT</button>
+      <button type="button" class="fmt-callout-chip" data-fmt="callout:WARNING">WARNING</button>
+      <button type="button" class="fmt-callout-chip" data-fmt="callout:CAUTION">CAUTION</button>
+    </div>
   </div>
   <div id="stats-pop" class="stats-pop" hidden></div>
 

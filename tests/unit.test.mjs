@@ -18,7 +18,13 @@ import {
   matchLinkTrigger,
   resolveLocalLinkTarget,
 } from '../src/editor/link-complete.js';
-import { canDropIntoDir, sortTreeEntries } from '../src/components/file-tree-utils.js';
+import {
+  TREE_VIEW_KEY,
+  TREE_VIEW_MODES,
+  canDropIntoDir,
+  fileSnippet,
+  sortTreeEntries,
+} from '../src/components/file-tree-utils.js';
 import {
   extractMarkdownImageRefs,
   findUnusedImageEntries,
@@ -74,6 +80,7 @@ import {
   setAlignCols,
   setTableColumnWidth,
   setTableColumnWidths,
+  tsvToMarkdownTable,
   visualToSourceRow,
 } from '../src/editor/table-model.js';
 import {
@@ -101,12 +108,17 @@ import {
   mapVisibleOffsetToRaw,
   openCellEditor,
   tableCursorAt,
+  toggleCellWrapString,
+  wrapCellLinkString,
 } from '../src/editor/table-edit.js';
 import { TableWidget } from '../src/editor/widgets/table-widget.js';
-import { DetailsWidget, HrWidget, TaskWidget, TocWidget } from '../src/editor/widgets/basic-widgets.js';
+import { DetailsWidget, HrWidget, PageBreakWidget, TaskWidget, TocWidget } from '../src/editor/widgets/basic-widgets.js';
 import { FenceChipWidget, FenceLangWidget } from '../src/editor/widgets/fence-widget.js';
-import { ImageWidget } from '../src/editor/widgets/image-widget.js';
-import { FootnoteDefWidget, FrontMatterWidget, MermaidWidget } from '../src/editor/rich-widgets.js';
+import { ImageWidget, computeImageDoubleClickZoom, openImageLightbox } from '../src/editor/widgets/image-widget.js';
+import { ensureCodeLanguageLoaded, highlightCodeHtml, preloadCodeLanguages } from '../src/editor/code-highlight-html.js';
+import { groupCodeBodyLines, resolveHorizontalWheelDelta } from '../src/editor/code-scroll.js';
+import { FootnoteDefWidget, FrontMatterWidget, MermaidWidget, computeFrontMatterFieldUpdate } from '../src/editor/rich-widgets.js';
+import { extractMarkdownTags, filterTagEntries, isValidTagToken } from '../src/editor/knowledge-graph.js';
 import { createEditorContext } from '../src/editor/editor-context.js';
 import {
   EMOJI_LIST,
@@ -153,10 +165,12 @@ import { createQuickOpen } from '../src/editor/quick-open.js';
 import { createCommandRunner } from '../src/editor/command-runner.js';
 import { renderSelectionForClipboard, resolveImageForClipboard } from '../src/editor/clipboard.js';
 import {
+  computeCodeFenceFoldRange,
   computeHeadingFoldRange,
   foldAllHeadings,
   foldCurrentHeading,
   headingFoldExtension,
+  toggleCodeFenceFold,
   unfoldAllHeadings,
   unfoldCurrentHeading,
 } from '../src/editor/heading-fold.js';
@@ -164,7 +178,13 @@ import { foldedRanges } from '@codemirror/language';
 import { DRAFT_INDEX_KEY, DRAFT_KEY } from '../src/editor/storage-keys.js';
 import { draftBodyKey } from '../src/editor/draft-recovery.js';
 import { parseMarkdownBlocks } from '../src/editor/markdown-blocks.js';
-import { markdownToDocx } from '../src/editor/docx-export.js';
+import {
+  markdownToDocx,
+  markdownToDocxAsync,
+  parseImageDimensions,
+  resolveLocalDocxImagePath,
+} from '../src/editor/docx-export.js';
+import { computeSnapshotDiff, createVersionHistoryUI } from '../src/editor/version-history-ui.js';
 import { declaredShortcuts, normAccel, shortcutGroups } from '../src/editor/shortcuts.js';
 import { applyHeadingNumbersToHtml, buildOutline, computeHeadingNumbers } from '../src/editor/outline.js';
 import { createOutlineSync } from '../src/editor/outline-sync.js';
@@ -178,7 +198,11 @@ import {
 } from '../src/editor/logger.js';
 import { markdownToEpub, markdownToLatex, markdownToRtf } from '../src/editor/text-export.js';
 import { detectCode } from '../src/editor/paste-code.js';
-import { createEditorFormatting } from '../src/editor/editor-formatting.js';
+import {
+  applyCalloutLines,
+  applyInlineColorRange,
+  createEditorFormatting,
+} from '../src/editor/editor-formatting.js';
 import { exitHeadingOnBackspace, fenceDeletionGuard } from '../src/editor/pairing.js';
 import {
   codeBlockEnter,
@@ -189,11 +213,13 @@ import {
   indentCodeBlock,
   indentList,
   isCursorStrictlyInside,
+  moveLinesVertical,
   normalizeEmptyTaskListInput,
   outdentLength,
   outdentSoftTabOnBackspace,
   softNewline,
   tabOutOfPair,
+  toggleTaskCheckbox,
 } from '../src/editor/typing-ergonomics.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -4589,4 +4615,779 @@ test('clipboard 与 heading-fold：本地图片 file:/// 解析、代码块/多�
   assert.equal(foldAllHeadings(foldView), true);
   assert.equal(unfoldAllHeadings(foldView), true);
   assert.equal(foldedRanges(foldState).size, 0);
+});
+
+test('图片灯箱：定点滚轮缩放、双击切换、超长图自适应与放大后自由拖拽查看四角边界', () => {
+  // 1. 纯算法：超大图适应窗口后双击放大到 1:1，再次双击回到适应居中；超长图（1200x10000）完整放入视口
+  const fitTall = computeFitTransform({
+    svgWidth: 1200,
+    svgHeight: 10000,
+    viewWidth: 1200,
+    viewHeight: 800,
+    padX: 48,
+    padY: 72,
+    minFitScale: 0.05,
+    maxFitScale: 1,
+  });
+  assert.ok(fitTall.scale < 0.08 && fitTall.scale >= 0.05, '超长截图应能缩小到完整适应窗口');
+
+  const fitLarge = computeFitTransform({
+    svgWidth: 2400,
+    svgHeight: 1800,
+    viewWidth: 1200,
+    viewHeight: 800,
+    padX: 48,
+    padY: 72,
+    minFitScale: 0.05,
+    maxFitScale: 1,
+  });
+  const zoomedIn = computeImageDoubleClickZoom({
+    scale: fitLarge.scale,
+    fitScale: fitLarge.scale,
+    tx: fitLarge.tx,
+    ty: fitLarge.ty,
+    originX: 200,
+    originY: 150,
+    imgWidth: 2400,
+    imgHeight: 1800,
+    viewWidth: 1200,
+    viewHeight: 800,
+  });
+  assert.equal(zoomedIn.scale, 1);
+  const zoomedBack = computeImageDoubleClickZoom({
+    scale: zoomedIn.scale,
+    fitScale: zoomedIn.fitScale,
+    tx: zoomedIn.tx,
+    ty: zoomedIn.ty,
+    originX: 600,
+    originY: 400,
+    imgWidth: 2400,
+    imgHeight: 1800,
+    viewWidth: 1200,
+    viewHeight: 800,
+  });
+  assert.ok(Math.abs(zoomedBack.scale - fitLarge.scale) < 1e-6);
+
+  // 2. DOM 交互闭环：打开大图 -> 放大到 200% -> 自由拖拽到左上角与右下角均完整可见且不误关灯箱
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevRAF = globalThis.requestAnimationFrame;
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const makeEl = (tag) => {
+    const listeners = new Map();
+    const classes = new Set();
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      children: [],
+      style: {},
+      dataset: {},
+      attributes: {},
+      clientWidth: tag === 'div' ? 1200 : 0,
+      clientHeight: tag === 'div' ? 800 : 0,
+      naturalWidth: tag === 'img' ? 2400 : 0,
+      naturalHeight: tag === 'img' ? 1800 : 0,
+      complete: tag === 'img',
+      parentNode: null,
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c),
+        contains: (c) => classes.has(c),
+        toggle: (c, f) => {
+          const on = f === undefined ? !classes.has(c) : !!f;
+          if (on) classes.add(c); else classes.delete(c);
+          return on;
+        },
+      },
+      setAttribute(k, v) { this.attributes[k] = String(v); },
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 1200, height: 800 }),
+      append(...nodes) {
+        for (const n of nodes) { n.parentNode = this; this.children.push(n); }
+      },
+      appendChild(n) { n.parentNode = this; this.children.push(n); return n; },
+      remove() {
+        if (this.parentNode) {
+          this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
+          this.parentNode = null;
+        }
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, ev = {}) {
+        const list = listeners.get(type) || [];
+        for (const fn of [...list]) {
+          fn({
+            target: this,
+            preventDefault() {},
+            stopPropagation() {},
+            ...ev,
+          });
+        }
+      },
+    };
+    return el;
+  };
+
+  const body = makeEl('body');
+  globalThis.requestAnimationFrame = (cb) => cb();
+  globalThis.window = {
+    innerWidth: 1200,
+    innerHeight: 800,
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      if (!winListeners.has(type)) return;
+      winListeners.set(type, winListeners.get(type).filter((f) => f !== fn));
+    },
+    dispatch(type, ev = {}) {
+      for (const fn of [...(winListeners.get(type) || [])]) fn(ev);
+    },
+  };
+  globalThis.document = {
+    body,
+    createElement: makeEl,
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      if (!docListeners.has(type)) return;
+      docListeners.set(type, docListeners.get(type).filter((f) => f !== fn));
+    },
+  };
+
+  try {
+    openImageLightbox('assets/diagram.png', '架构大图');
+    assert.equal(body.children.length, 1);
+    const overlay = body.children[0];
+    const stage = overlay.children[0];
+    const canvas = stage.children[0];
+
+    const parseTransform = () => {
+      const m = /translate3d\(([-\d.]+)px,\s*([-\d.]+)px,\s*0\)\s*scale\(([-\d.]+)\)/.exec(
+        canvas.style.transform || '',
+      );
+      assert.ok(m, `unexpected transform: ${canvas.style.transform}`);
+      return { tx: Number(m[1]), ty: Number(m[2]), scale: Number(m[3]) };
+    };
+
+    // 滚轮放大到超过 1:1
+    for (let i = 0; i < 6; i++) {
+      stage.dispatch('wheel', { deltaY: -180, clientX: 600, clientY: 400 });
+    }
+    const afterZoom = parseTransform();
+    assert.ok(afterZoom.scale > 1.5, '滚轮应顺利将图片放大到超过 150%');
+
+    // 向右下大幅拖拽以查看图片左上角 (0, 0)：tx >= 0 且 ty >= 0 说明左上角完全进入视口内！
+    stage.dispatch('mousedown', { button: 0, clientX: 100, clientY: 100, target: stage });
+    globalThis.window.dispatch('mousemove', { clientX: 6000, clientY: 5000 });
+    globalThis.window.dispatch('mouseup', {});
+    assert.equal(body.children.length, 1, '在空白处起手拖拽平移不得误触发背景点击关闭');
+    const topLeftView = parseTransform();
+    assert.ok(topLeftView.tx >= 0 && topLeftView.ty >= 0, '拖拽后左上角边角必须完整进入视口可见区域');
+
+    // 向左上大幅拖拽以查看图片右下角 (imgW*scale, imgH*scale)：右缘 <= 1200 且底缘 <= 800
+    stage.dispatch('mousedown', { button: 0, clientX: 1000, clientY: 700 });
+    globalThis.window.dispatch('mousemove', { clientX: -12000, clientY: -10000 });
+    globalThis.window.dispatch('mouseup', {});
+    const bottomRightView = parseTransform();
+    const rightEdge = bottomRightView.tx + 2400 * bottomRightView.scale;
+    const bottomEdge = bottomRightView.ty + 1800 * bottomRightView.scale;
+    assert.ok(rightEdge <= 1200 && bottomEdge <= 800, '拖拽后右下角边角必须完整进入视口可见区域');
+
+    // 不移动原地点击舞台背景才关闭灯箱
+    stage.dispatch('mousedown', { button: 0, clientX: 20, clientY: 20, target: stage });
+    globalThis.window.dispatch('mouseup', {});
+    assert.equal(body.children.length, 0, '未拖拽点击遮罩背景应关闭灯箱');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.requestAnimationFrame = prevRAF;
+  }
+});
+
+test('导出与公众号代码块静态语法高亮：懒加载语言词法着色、未知语言安全回退与内联样式转换', async () => {
+  const md = [
+    '```javascript',
+    'export function greet(name) {',
+    '  const msg = "hi <script>";',
+    '  return msg;',
+    '}',
+    '```',
+    '',
+    '```unknownlang',
+    'plain <tag> & text',
+    '```',
+  ].join('\n');
+
+  await preloadCodeLanguages(md);
+  const lang = await ensureCodeLanguageLoaded('js');
+  assert.ok(lang && lang.parser, 'js 别名应解析并加载 JavaScript Lezer 解析器');
+
+  const html = renderMarkdown(md);
+  assert.ok(html.includes('class="tok-kw"'), '导出 HTML 应包含关键字语法高亮 token');
+  assert.ok(html.includes('class="tok-str"'), '导出 HTML 应包含字符串语法高亮 token');
+  assert.ok(html.includes('&lt;script&gt;'), '高亮 token 内特殊字符必须经过 HTML 转义防 XSS');
+  assert.ok(html.includes('<code class="language-unknownlang">plain &lt;tag&gt; &amp; text</code>'));
+
+  const wechat = await renderWeChatHtml(md, { themeId: 'white' });
+  assert.ok(!wechat.html.includes('class="tok-'), '微信公众号 HTML 应将语法类名全部内联为 style 属性');
+  assert.ok(/<span style="color:#[0-9a-f]{6}[^"]*">export<\/span>/i.test(wechat.html));
+});
+
+test('表格单元格行内格式化快捷键算法与纯文本 TSV 粘贴自动成表', () => {
+  // 1. toggleCellWrapString：加粗、斜体（不误拆粗体）、代码、删除线、高亮与链接包裹
+  let cell = toggleCellWrapString('hello world', 6, 11, '**');
+  assert.equal(cell.text, 'hello **world**');
+  assert.deepEqual([cell.selFrom, cell.selTo], [8, 13]);
+
+  // 对已加粗文字按 Ctrl+I 应叠加斜体为 ***world***，而非拆坏两侧 **
+  const boldItalic = toggleCellWrapString(cell.text, cell.selFrom, cell.selTo, '*');
+  assert.equal(boldItalic.text, 'hello ***world***');
+
+  // 再次对 **world** 按 Ctrl+B 应干净剥除加粗
+  const unbold = toggleCellWrapString(cell.text, cell.selFrom, cell.selTo, '**');
+  assert.equal(unbold.text, 'hello world');
+
+  const linked = wrapCellLinkString('查看文档说明', 2, 4);
+  assert.equal(linked.text, '查看[文档](https://)说明');
+  assert.equal(linked.text.slice(linked.selFrom, linked.selTo), 'https://');
+
+  // 2. tsvToMarkdownTable：多行多列 TSV 转 GFM 表格，并排除缩进代码片段
+  const tsv = '姓名\t部门\t备注\n张三\t研发|平台\t核心\n李四\t设计\tUI';
+  const mdTable = tsvToMarkdownTable(tsv);
+  assert.equal(
+    mdTable,
+    ['| 姓名 | 部门 | 备注 |', '| --- | --- | --- |', '| 张三 | 研发\\|平台 | 核心 |', '| 李四 | 设计 | UI |', ''].join('\n'),
+  );
+  const indentedCode = 'function demo() {\n\tconst a = 1;\n\treturn a;\n}';
+  assert.equal(tsvToMarkdownTable(indentedCode), null, '含前导 Tab 缩进的代码不得误判为 TSV 表格');
+
+  // 3. 粘贴管线集成：空行粘贴 TSV 自动落表，代码块内部保持原样
+  let st = EditorState.create({ doc: '标题\n\n结尾', selection: { anchor: 3 } });
+  const mockView = {
+    get state() { return st; },
+    dispatch(tr) { st = st.update(tr).state; },
+    focus() {},
+  };
+  const fmt = createEditorFormatting({
+    getActiveView: () => mockView,
+    inCodeBlock: () => false,
+  });
+  assert.equal(fmt.handlePastedText(tsv, mockView), true);
+  assert.ok(st.doc.toString().includes('| 姓名 | 部门 | 备注 |'));
+});
+
+test('键盘任务勾选（Ctrl+Enter）、整行/代码块安全上下移动（Alt+↑/↓）与代码块折叠', () => {
+  // 1. toggleTaskCheckbox：普通列表转待办、多选批量勾选与反选、引用内任务切换
+  let st = EditorState.create({
+    doc: '- 普通项\n- [ ] 待办一\n> - [x] 引用待办',
+    selection: { anchor: 2 },
+  });
+  const view = {
+    get state() { return st; },
+    dispatch(spec) { st = st.update(spec).state; },
+  };
+  assert.equal(toggleTaskCheckbox(view), true);
+  assert.ok(st.doc.line(1).text === '- [ ] 普通项', '普通列表项按 Ctrl+Enter 应升级为待办任务');
+
+  // 全选三行任务（存在未勾选项 -> 统一全部勾选；再按一次 -> 统一全部取消）
+  st = st.update({ selection: { anchor: 0, head: st.doc.length } }).state;
+  assert.equal(toggleTaskCheckbox(view), true);
+  assert.equal(st.doc.toString(), '- [x] 普通项\n- [x] 待办一\n> - [x] 引用待办');
+  assert.equal(toggleTaskCheckbox(view), true);
+  assert.equal(st.doc.toString(), '- [ ] 普通项\n- [ ] 待办一\n> - [ ] 引用待办');
+
+  // 2. moveLinesVertical：跨整块闭合代码围栏移动，以及围栏内部行不越界
+  const docWithFence = ['第一行', '```js', 'const a = 1;', 'const b = 2;', '```', '最后一行', ''].join('\n');
+  st = EditorState.create({
+    doc: docWithFence,
+    selection: { anchor: 1 }, // 光标在「第一行」中
+    extensions: [headingFoldExtension()],
+  });
+  assert.equal(moveLinesVertical(view, 1), true, '第一行下移应整体跨过下方闭合代码块');
+  assert.equal(
+    st.doc.toString(),
+    ['```js', 'const a = 1;', 'const b = 2;', '```', '第一行', '最后一行', ''].join('\n'),
+  );
+
+  // 代码块内部行互换且禁止冲破开围栏
+  const posB = st.doc.toString().indexOf('const b');
+  st = st.update({ selection: { anchor: posB + 2 } }).state;
+  assert.equal(moveLinesVertical(view, -1), true);
+  assert.ok(st.doc.line(2).text === 'const b = 2;' && st.doc.line(3).text === 'const a = 1;');
+  assert.equal(moveLinesVertical(view, -1), false, '代码块首行正文不得越过 ```js 开围栏');
+
+  // 3. computeCodeFenceFoldRange + toggleCodeFenceFold：闭合代码块一键折叠与展开
+  const fenceRange = computeCodeFenceFoldRange(st, 1);
+  assert.deepEqual(fenceRange, { from: st.doc.line(1).to, to: st.doc.line(4).to });
+  assert.equal(toggleCodeFenceFold(view, 1), true);
+  assert.ok(foldedRanges(st).size > 0);
+  assert.equal(toggleCodeFenceFold(view, 1), true);
+  assert.equal(foldedRanges(st).size, 0);
+});
+
+test('DOCX 导出：原生 Word Heading1–6 大纲样式、位图尺寸解析与本地/Base64 图片真实内嵌', async () => {
+  // 构造合法的 1x1 透明 PNG 二进制与 320x200 模拟 PNG 头
+  const png1x1B64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const pngBytes = new Uint8Array(Buffer.from(png1x1B64, 'base64'));
+  assert.deepEqual(parseImageDimensions(pngBytes), {
+    width: 1,
+    height: 1,
+    ext: 'png',
+    mime: 'image/png',
+  });
+
+  // GIF89a 400x300 头
+  const gifHeader = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x90, 0x01, 0x2c, 0x01, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(parseImageDimensions(gifHeader), {
+    width: 400,
+    height: 300,
+    ext: 'gif',
+    mime: 'image/gif',
+  });
+
+  assert.equal(
+    resolveLocalDocxImagePath('./assets/chart%201.png "架构图"', 'C:\\notes\\2026'),
+    'C:\\notes\\2026\\assets\\chart 1.png',
+  );
+  assert.equal(resolveLocalDocxImagePath('https://example.com/a.png', 'C:\\notes'), null);
+
+  // 造一张 800x400 的 PNG 供本地异步读取测试
+  const widePng = new Uint8Array(pngBytes);
+  const dv = new DataView(widePng.buffer, widePng.byteOffset, widePng.byteLength);
+  dv.setUint32(16, 800, false);
+  dv.setUint32(20, 400, false);
+
+  const md = [
+    '# 一级章节',
+    '## 二级小节',
+    '',
+    '本地插图：![架构图](assets/arch.png){width=50%}',
+    '',
+    `内联图：![像素点](data:image/png;base64,${png1x1B64})`,
+    '',
+    '外链回退：![外链图](https://example.com/remote.png)',
+  ].join('\n');
+
+  const readPaths = [];
+  const zipBytes = await markdownToDocxAsync(md, {
+    docDir: 'C:\\workspace\\docs',
+    readFileBytes: async (absPath) => {
+      readPaths.push(absPath);
+      return widePng;
+    },
+  });
+  assert.deepEqual(readPaths, ['C:\\workspace\\docs\\assets\\arch.png']);
+
+  const zipText = Buffer.from(zipBytes).toString('latin1');
+  const utf8Text = Buffer.from(zipBytes).toString('utf8');
+  assert.ok(zipText.includes('word/styles.xml'), '应包含原生样式表 word/styles.xml');
+  assert.ok(utf8Text.includes('w:styleId="Heading1"') && utf8Text.includes('<w:outlineLvl w:val="0"/>'));
+  assert.ok(utf8Text.includes('<w:pStyle w:val="Heading1"/>') && utf8Text.includes('<w:pStyle w:val="Heading2"/>'));
+  assert.ok(zipText.includes('word/media/image1.png') && zipText.includes('word/media/image2.png'));
+  assert.ok(utf8Text.includes('Target="media/image1.png"') && utf8Text.includes('r:embed="rIdImg1"'));
+  // {width=50%} => 560 * 0.5 = 280px => 280 * 9525 = 2667000 EMU，高 140px => 1333500 EMU
+  assert.ok(utf8Text.includes('cx="2667000" cy="1333500"'), '应按 {width=50%} 与原始宽高比精确换算 EMU 尺寸');
+  assert.ok(utf8Text.includes('[图片: 外链图]'), '远程未下载图片应平滑回退为文字说明');
+});
+
+test('重命名/移动文档自动同步工作区相对链接，并无损刷新当前已打开的干净文档', async () => {
+  const prevWin = globalThis.window;
+  let primaryState = EditorState.create({ doc: '参考 [旧文档](./old.md#节一)\n', selection: { anchor: 3 } });
+  const primaryView = {
+    get state() { return primaryState; },
+    dispatch(spec) { primaryState = primaryState.update(spec).state; },
+    focus() {},
+  };
+  const docState = { path: 'C:\\ws\\index.md', dir: 'C:\\ws', dirty: false };
+  const toasts = [];
+  let updateLinksArgs = null;
+
+  globalThis.window = {
+    studio: {
+      moveFsEntry: async () => 'C:\\ws\\sub\\renamed.md',
+      updateMovedLinks: async (root, oldP, newP) => {
+        updateLinksArgs = [root, oldP, newP];
+        return {
+          filesChanged: 1,
+          replacements: 1,
+          changedPaths: ['C:\\ws\\index.md'],
+        };
+      },
+      readFile: async () => ({ content: '参考 [旧文档](./sub/renamed.md#节一)\n' }),
+    },
+  };
+
+  try {
+    const ui = createFsOpsUI({
+      state: docState,
+      shell: { dir: 'C:\\ws', bumpFileTree() {}, setSplitDoc() {} },
+      getPrimaryView: () => primaryView,
+      getSplitState: () => ({ path: null, dirty: false }),
+      getSplitView: () => null,
+      setDirty: (d) => { docState.dirty = d; },
+      syncWindowChrome: () => {},
+      settleCurrentDocument: async () => true,
+      settleSplitDocument: async () => true,
+      closeSplit: async () => {},
+      loadDoc: () => {},
+      openDiskDoc: () => {},
+      focusPane: () => {},
+      recordJumpOrigin: () => {},
+      remapDocumentTabs: () => {},
+      removeDocumentTabsUnder: () => {},
+      syncTabs: () => {},
+      openSheet: () => {},
+      closeSettings: () => {},
+      flash: (m) => toasts.push(m),
+    });
+
+    await ui.moveFsEntry('C:\\ws\\old.md', 'C:\\ws\\sub');
+    assert.deepEqual(updateLinksArgs, ['C:\\ws', 'C:\\ws\\old.md', 'C:\\ws\\sub\\renamed.md']);
+    assert.equal(primaryState.doc.toString(), '参考 [旧文档](./sub/renamed.md#节一)\n');
+    assert.equal(docState.dirty, false);
+    assert.ok(toasts.some((msg) => msg.includes('1 篇文档') && msg.includes('1 处引用链接')));
+  } finally {
+    globalThis.window = prevWin;
+  }
+});
+
+test('本地历史版本快照（Time Machine）：LCS 行级差异对比、手动检查点与安全备份恢复闭环', async () => {
+  const same = computeSnapshotDiff('a\nb\nc', 'a\nb\nc');
+  assert.equal(same.identical, true);
+  assert.equal(same.added, 0);
+  assert.equal(same.removed, 0);
+
+  const diff = computeSnapshotDiff('# 标题\n当前误删后的短句\n结尾', '# 标题\n历史完整段落一\n历史完整段落二\n结尾');
+  assert.equal(diff.identical, false);
+  assert.equal(diff.added, 2);
+  assert.equal(diff.removed, 1);
+
+  // 验证恢复前自动创建备份快照且通过可撤销事务恢复编辑器内容
+  let editorSt = EditorState.create({ doc: '# 标题\n误删后的残余内容\n' });
+  const mockView = {
+    get state() { return editorSt; },
+    dispatch(spec) { editorSt = editorSt.update(spec).state; },
+    focus() {},
+  };
+  const savedSnapshots = [];
+  const mockStudio = {
+    listSnapshots: async () => [
+      {
+        id: 'snap-1',
+        createdAt: 1700000000000,
+        bytes: 32,
+        lines: 3,
+        label: '自动快照',
+        preview: '# 标题 历史完整正文',
+      },
+    ],
+    readSnapshot: async () => '# 标题\n历史完整正文\n第二段\n',
+    saveSnapshot: async (p, content, label, force) => {
+      const meta = {
+        id: `snap-${savedSnapshots.length + 2}`,
+        createdAt: 1700000100000,
+        bytes: content.length,
+        lines: 2,
+        label,
+        preview: content.slice(0, 30),
+      };
+      savedSnapshots.push({ p, content, label, force });
+      return meta;
+    },
+    deleteSnapshot: async () => true,
+  };
+
+  // 使用轻量真实可查询节点驱动 openSheet 渲染与点击恢复
+  const prevDoc = globalThis.document;
+  const makeNode = (tag) => {
+    let html = '';
+    const listeners = new Map();
+    const children = [];
+    return {
+      tagName: tag.toUpperCase(),
+      className: '',
+      dataset: {},
+      children,
+      set innerHTML(v) { html = String(v); },
+      get innerHTML() { return html; },
+      append(...ns) { children.push(...ns); },
+      addEventListener(k, fn) { listeners.set(k, fn); },
+      click() { listeners.get('click')?.(); },
+      querySelectorAll() { return []; },
+      querySelector(sel) {
+        if (sel === '#vh-restore-btn' && html.includes('id="vh-restore-btn"')) {
+          return this._restoreBtn || (this._restoreBtn = makeNode('button'));
+        }
+        return null;
+      },
+    };
+  };
+  let renderedBody = null;
+  let closed = false;
+  globalThis.document = { createElement: makeNode };
+  try {
+    const vh = createVersionHistoryUI({
+      getActiveDoc: () => ({ state: { path: 'C:\\ws\\note.md' }, view: mockView }),
+      openSheet: (_title, renderFn) => {
+        renderedBody = makeNode('div');
+        renderFn(renderedBody);
+      },
+      closeSettings: () => { closed = true; },
+      flash: () => {},
+      getStudio: () => mockStudio,
+    });
+    await vh.openVersionHistoryModal();
+    // 等待异步 renderPreview 完成
+    await new Promise((r) => setTimeout(r, 15));
+    const previewCol = renderedBody.children[1].children[1];
+    assert.ok(previewCol.innerHTML.includes('vh-line-add'), '预览区应渲染快照差异高亮行');
+    const restoreBtn = previewCol.querySelector('#vh-restore-btn');
+    await restoreBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(savedSnapshots.length, 1, '恢复历史快照前必须先自动备份当前缓冲区');
+    assert.equal(savedSnapshots[0].content, '# 标题\n误删后的残余内容\n');
+    assert.equal(editorSt.doc.toString(), '# 标题\n历史完整正文\n第二段\n');
+    assert.equal(closed, true);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('Bear 式文件树摘要卡片与 #tag 标签聚合：YAML/正文标签提取、排除十六进制色值与搜索过滤', () => {
+  assert.equal(TREE_VIEW_KEY, 'plume.treeView.v1');
+  assert.deepEqual(TREE_VIEW_MODES, ['compact', 'card']);
+  assert.equal(
+    fileSnippet('```js\nconst x = 1;\n```\n![img](a.png)\n## **核心摘要** 与 `代码`', plainInline),
+    '核心摘要 与 代码',
+  );
+
+  assert.equal(isValidTagToken('2563eb'), false);
+  assert.equal(isValidTagToken('123'), false);
+  assert.equal(isValidTagToken('cafe'), true, '纯字母英文单词不应被误判为十六进制颜色');
+
+  const md = [
+    '---',
+    'title: 设计笔记',
+    'tags: [架构/核心, "#Rust"]',
+    '---',
+    '# 一级标题不算标签',
+    '正文包含 #性能优化、#cafe，颜色 `#ff00aa` 与 #2563eb、[锚点](./a.md#节一) 均不计入标签。',
+    '```python',
+    '# 代码块注释 #不算标签',
+    '```',
+  ].join('\n');
+
+  const tags = extractMarkdownTags(md);
+  assert.deepEqual(
+    tags.map((t) => t.tag),
+    ['架构/核心', 'Rust', '性能优化', 'cafe'],
+  );
+
+  const filtered = filterTagEntries(
+    tags.map((t) => ({ tag: t.tag, count: 1 })),
+    '#架构',
+  );
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].tag, '架构/核心');
+});
+
+test('Details 折叠块内 Markdown 富渲染、FrontMatter 原地属性写回与 /pagebreak 打印分页符', () => {
+  // 1. DetailsWidget 内部完整渲染 Markdown（粗体、行内代码、列表）
+  const prevDoc = globalThis.document;
+  const makeNode = (tag) => ({
+    tag,
+    className: '',
+    dataset: {},
+    children: [],
+    innerHTML: '',
+    append(...ns) { this.children.push(...ns); },
+    appendChild(n) { this.children.push(n); return n; },
+    addEventListener() {},
+    getBoundingClientRect: () => ({ height: 96 }),
+  });
+  globalThis.document = { createElement: makeNode };
+  try {
+    const det = new DetailsWidget('展开查看', '包含 **粗体** 与 `code`\n\n- 列表项 A', true, 0, 40);
+    const dom = det.toDOM({ state: EditorState.create({ doc: '' }) });
+    const bodyEl = dom.children[1];
+    assert.ok(bodyEl.innerHTML.includes('<strong>粗体</strong>'));
+    assert.ok(bodyEl.innerHTML.includes('<code>code</code>'));
+    assert.ok(bodyEl.innerHTML.includes('<li>列表项 A</li>'));
+  } finally {
+    globalThis.document = prevDoc;
+  }
+
+  // 2. computeFrontMatterFieldUpdate：原地修改已有属性值与在结束 --- 前插入新字段
+  let fmState = EditorState.create({
+    doc: '---\ntitle: 旧标题\ntags: [a]\n---\n\n正文段落\n',
+    selection: { anchor: 34 },
+  });
+  const edit1 = computeFrontMatterFieldUpdate(fmState.doc, { fieldIndex: 0, key: 'title', value: '新标题 2026' });
+  assert.ok(edit1);
+  fmState = fmState.update({ changes: edit1 }).state;
+  assert.ok(fmState.doc.toString().startsWith('---\ntitle: 新标题 2026\ntags: [a]\n---'));
+
+  const editAdd = computeFrontMatterFieldUpdate(fmState.doc, { fieldIndex: -1, key: 'author', value: 'Plume' });
+  fmState = fmState.update({ changes: editAdd }).state;
+  assert.ok(fmState.doc.toString().includes('tags: [a]\nauthor: Plume\n---'));
+
+  // 3. /pagebreak 斜杠命令、导出 HTML 与实时预览 PageBreakWidget
+  const pbCmd = SLASH_COMMANDS.find((c) => c.id === 'pagebreak');
+  assert.ok(pbCmd && pbCmd.insert.includes('class="page-break"'));
+  assert.equal(renderMarkdown('<div class="page-break"></div>\n\n<!-- pagebreak -->').trim(), '<div class="page-break"></div>\n<div class="page-break"></div>');
+  const pbA = new PageBreakWidget(10);
+  const pbB = new PageBreakWidget(50);
+  assert.equal(pbA.eq(pbB), true);
+});
+
+test('#fmt-pop 文字/背景配色合并切换与 Callout 类型一键包裹/切换/解包', () => {
+  // 1. applyInlineColorRange：文字色 + 背景色无嵌套合并、同色再次点击取消、一键清空
+  const red = applyInlineColorRange('重点结论', '#dc2626', 'color');
+  assert.equal(red, '<span style="color: #dc2626">重点结论</span>');
+
+  const redWithYellowBg = applyInlineColorRange(red, 'rgba(250, 204, 21, 0.36)', 'background-color');
+  assert.equal(
+    redWithYellowBg,
+    '<span style="color: #dc2626; background-color: rgba(250, 204, 21, 0.36)">重点结论</span>',
+  );
+
+  // 再次点同一红色仅撤掉文字色、保留背景色
+  const onlyBg = applyInlineColorRange(redWithYellowBg, '#dc2626', 'color');
+  assert.equal(onlyBg, '<span style="background-color: rgba(250, 204, 21, 0.36)">重点结论</span>');
+
+  // 一键清除恢复纯文本
+  assert.equal(applyInlineColorRange(redWithYellowBg, '', 'color'), '重点结论');
+
+  // 2. applyCalloutLines：普通段落包裹 -> 切换类型 -> 同类型再次触发解包
+  const wrapped = applyCalloutLines(['第一行说明', '第二行补充'], 'TIP');
+  assert.deepEqual(wrapped, ['> [!TIP]', '> 第一行说明', '> 第二行补充']);
+
+  const switched = applyCalloutLines(wrapped, 'WARNING');
+  assert.deepEqual(switched, ['> [!WARNING]', '> 第一行说明', '> 第二行补充']);
+
+  const unwrapped = applyCalloutLines(switched, 'WARNING');
+  assert.deepEqual(unwrapped, ['第一行说明', '第二行补充']);
+});
+
+test('ImageWidget 与 FrontMatterWidget 失焦提交延迟至微任务：防止 CM6 更新卸载 DOM 时重入 view.dispatch 报错', async () => {
+  const prevDoc = globalThis.document;
+  const prevRAF = globalThis.requestAnimationFrame;
+  const makeNode = (tag) => {
+    const listeners = new Map();
+    return {
+      tagName: tag.toUpperCase(),
+      className: '',
+      style: {},
+      dataset: {},
+      children: [],
+      isConnected: true,
+      parentNode: null,
+      setAttribute() {},
+      addEventListener(k, fn) {
+        if (!listeners.has(k)) listeners.set(k, []);
+        listeners.get(k).push(fn);
+      },
+      dispatch(k, ev = {}) {
+        for (const fn of [...(listeners.get(k) || [])]) {
+          fn({ preventDefault() {}, stopPropagation() {}, ...ev });
+        }
+      },
+      append(...ns) {
+        for (const n of ns) { n.parentNode = this; this.children.push(n); }
+      },
+      appendChild(n) {
+        n.parentNode = this;
+        this.children.push(n);
+        return n;
+      },
+      insertBefore(n, ref) {
+        n.parentNode = this;
+        const idx = this.children.indexOf(ref);
+        if (idx >= 0) this.children.splice(idx, 0, n);
+        else this.children.push(n);
+        return n;
+      },
+      replaceChild(next, old) {
+        const idx = this.children.indexOf(old);
+        if (idx >= 0) {
+          this.children[idx] = next;
+          next.parentNode = this;
+          old.parentNode = null;
+        }
+      },
+      focus() {},
+      select() {},
+    };
+  };
+  globalThis.document = { createElement: makeNode, activeElement: null };
+  globalThis.requestAnimationFrame = () => {};
+
+  try {
+    // 模拟 CM6 EditorView：updating = true 期间调用 dispatch 立即抛出与线上完全一致的错误
+    let updating = false;
+    let st = EditorState.create({ doc: '![alt](assets/a.png)\n' });
+    let dispatches = 0;
+    const mockView = {
+      get state() { return st; },
+      dispatch(spec) {
+        if (updating) {
+          throw new Error('Calls to EditorView.update are not allowed while an update is in progress');
+        }
+        dispatches++;
+        st = st.update(spec).state;
+      },
+      focus() {},
+    };
+
+    const imgWidget = new ImageWidget('assets/a.png', 'alt', '', 0, 20, false, '', true);
+    const wrap = imgWidget.toDOM(mockView);
+    const urlInput = wrap.children.find((c) => c.className === 'cm-image-url');
+    assert.ok(urlInput, '编辑态应渲染图片语法输入框');
+
+    // 1. 模拟 CM6 DocTile.sync 卸载旧 Widget 时在 updating = true 期间同步触发 blur（输入有改动）
+    urlInput.value = '![新描述](assets/b.png)';
+    updating = true;
+    wrap.isConnected = false;
+    assert.doesNotThrow(() => urlInput.dispatch('blur'), '更新中卸载触发 blur 不得同步重入 view.dispatch');
+    assert.equal(dispatches, 0);
+    updating = false;
+
+    // 2. 当前更新栈结束后，微任务正常写回修改后的图片语法
+    await Promise.resolve();
+    assert.equal(dispatches, 1);
+    assert.equal(st.doc.toString(), '![新描述](assets/b.png)\n');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.requestAnimationFrame = prevRAF;
+  }
+});
+
+test('代码块关闭折行时的整块横向滚动分组与 Shift+滚轮/触控板横滑增量计算', () => {
+  const mk = (...classes) => ({ classList: { contains: (c) => classes.includes(c) } });
+  const domLines = [
+    mk('cm-line'),
+    mk('cm-line', 'cm-code-line', 'cm-code-first', 'cm-fence-open'),
+    mk('cm-line', 'cm-code-line', 'cm-code-body-first'),
+    mk('cm-line', 'cm-code-line'),
+    mk('cm-line', 'cm-code-line', 'cm-code-body-last'),
+    mk('cm-line', 'cm-code-line', 'cm-code-last', 'cm-fence-close'),
+    mk('cm-line'),
+    mk('cm-line', 'cm-code-line', 'cm-code-body-first', 'cm-code-body-last'),
+  ];
+  const groups = groupCodeBodyLines(domLines);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].length, 3);
+  assert.equal(groups[1].length, 1);
+
+  assert.equal(resolveHorizontalWheelDelta({ deltaX: 48, deltaY: 0, shiftKey: false }), 48);
+  assert.equal(resolveHorizontalWheelDelta({ deltaX: 0, deltaY: 120, shiftKey: true }), 120);
+  assert.equal(resolveHorizontalWheelDelta({ deltaX: 0, deltaY: 120, shiftKey: false }), 0);
 });

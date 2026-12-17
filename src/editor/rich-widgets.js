@@ -2,6 +2,7 @@ import { EditorView, WidgetType } from '@codemirror/view';
 import { footnoteDef } from './rich-doc.js';
 import { mountInteractiveMermaid } from './widgets/mermaid-viewer.js';
 import { blinkLine } from './widgets/widget-utils.js';
+import { t } from '../i18n.js';
 
 let mermaidPromise = null;
 function loadMermaid() {
@@ -213,6 +214,46 @@ export class MermaidWidget extends WidgetType {
   }
 }
 
+/**
+ * 计算对 YAML Front Matter 中指定字段的原地更新或新增字段变更区间，
+ * 无需将光标移入 Front Matter 区间即可安全写回属性，保持卡片视图不炸回裸 YAML。
+ * @returns {{ from: number, to: number, insert: string } | null}
+ */
+export function computeFrontMatterFieldUpdate(doc, { fieldIndex = -1, key, value }) {
+  if (!doc || doc.lines < 2 || !/^---\s*$/.test(doc.line(1).text.replace(/^\uFEFF/, ''))) return null;
+  let endLine = -1;
+  for (let n = 2; n <= doc.lines; n++) {
+    if (/^(?:---|\.\.\.)\s*$/.test(doc.line(n).text)) {
+      endLine = n;
+      break;
+    }
+  }
+  if (endLine < 2) return null;
+
+  const cleanKey = String(key || '').trim().replace(/[\r\n:]/g, '');
+  const cleanVal = String(value ?? '').replace(/[\r\n]/g, ' ').trim();
+  if (!cleanKey) return null;
+
+  let seenIdx = 0;
+  for (let n = 2; n < endLine; n++) {
+    const line = doc.line(n);
+    const m = /^([^:#\s][^:]*):\s*(.*)$/.exec(line.text);
+    if (!m) continue;
+    const curKey = m[1].trim();
+    if (seenIdx === fieldIndex || (fieldIndex < 0 && curKey === cleanKey)) {
+      const nextLine = cleanVal ? `${cleanKey}: ${cleanVal}` : `${cleanKey}:`;
+      if (nextLine === line.text) return null;
+      return { from: line.from, to: line.to, insert: nextLine };
+    }
+    seenIdx++;
+  }
+
+  // 新增字段：插在结束 --- 行之前
+  const closeLine = doc.line(endLine);
+  const nextLine = cleanVal ? `${cleanKey}: ${cleanVal}\n` : `${cleanKey}:\n`;
+  return { from: closeLine.from, to: closeLine.from, insert: nextLine };
+}
+
 export class FrontMatterWidget extends WidgetType {
   constructor(fields, from) {
     super();
@@ -232,33 +273,151 @@ export class FrontMatterWidget extends WidgetType {
   toDOM(view) {
     const el = document.createElement('div');
     el.className = 'cm-frontmatter';
+
+    const head = document.createElement('div');
+    head.className = 'cm-frontmatter-head';
+
     const title = document.createElement('div');
     title.className = 'cm-frontmatter-title';
-    title.textContent = '文首信息';
-    el.appendChild(title);
+    title.textContent = t('widget.frontMatterTitle');
+
+    const actions = document.createElement('div');
+    actions.className = 'cm-frontmatter-actions';
+
+    const jumpRaw = () => {
+      if (view?.state?.readOnly) return;
+      view.dispatch({ selection: { anchor: this.from }, scrollIntoView: true });
+      view.focus?.();
+    };
+
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'cm-frontmatter-btn';
+    addBtn.textContent = '+ ' + t('widget.frontMatterAdd');
+    addBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    addBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (view?.state?.readOnly) return;
+      const existing = new Set(this.fields.map((f) => f.key));
+      const presets = ['tags', 'date', 'author', 'description', 'category'];
+      let nextKey = presets.find((k) => !existing.has(k));
+      if (!nextKey) {
+        let idx = 1;
+        while (existing.has(`field${idx}`)) idx++;
+        nextKey = `field${idx}`;
+      }
+      const change = computeFrontMatterFieldUpdate(view.state.doc, {
+        fieldIndex: -1,
+        key: nextKey,
+        value: nextKey === 'date' ? new Date().toISOString().slice(0, 10) : '',
+      });
+      if (change) {
+        view.dispatch({ changes: change, userEvent: 'input' });
+      }
+    });
+
+    const rawBtn = document.createElement('button');
+    rawBtn.type = 'button';
+    rawBtn.className = 'cm-frontmatter-btn';
+    rawBtn.textContent = t('widget.sourceCode');
+    rawBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    rawBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      jumpRaw();
+    });
+
+    actions.append(addBtn, rawBtn);
+    head.append(title, actions);
+    el.appendChild(head);
+
     if (!this.fields.length) {
       const empty = document.createElement('div');
       empty.className = 'cm-frontmatter-empty';
-      empty.textContent = '还没有字段';
+      empty.textContent = t('widget.frontMatterEmpty');
+      empty.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        jumpRaw();
+      });
       el.appendChild(empty);
     } else {
-      for (const field of this.fields) {
+      this.fields.forEach((field, idx) => {
         const row = document.createElement('div');
         row.className = 'cm-frontmatter-row';
-        const key = document.createElement('span');
-        key.textContent = field.key;
-        const value = document.createElement('span');
-        value.textContent = field.value || '—';
-        row.append(key, value);
+        const keyEl = document.createElement('span');
+        keyEl.className = 'cm-frontmatter-key';
+        keyEl.textContent = field.key;
+        keyEl.title = t('widget.frontMatterEditKeyTip');
+        keyEl.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          jumpRaw();
+        });
+
+        const valEl = document.createElement('span');
+        valEl.className = 'cm-frontmatter-val';
+        valEl.textContent = field.value || '—';
+        valEl.title = t('widget.frontMatterEditValTip');
+        valEl.addEventListener('mousedown', (e) => {
+          e.stopPropagation();
+          if (view?.state?.readOnly) return;
+          e.preventDefault();
+          const input = document.createElement('input');
+          input.type = 'text';
+          input.className = 'cm-frontmatter-input';
+          input.value = field.value || '';
+          input.placeholder = field.key;
+          let committed = false;
+          const finish = (save) => {
+            if (committed) return;
+            committed = true;
+            if (save && view?.state && !view.state.readOnly) {
+              const change = computeFrontMatterFieldUpdate(view.state.doc, {
+                fieldIndex: idx,
+                key: field.key,
+                value: input.value,
+              });
+              if (change) {
+                view.dispatch({ changes: change, userEvent: 'input' });
+                return;
+              }
+            }
+            if (input.parentNode === row) row.replaceChild(valEl, input);
+          };
+          input.addEventListener('mousedown', (ev) => ev.stopPropagation());
+          input.addEventListener('keydown', (ev) => {
+            ev.stopPropagation();
+            if (ev.key === 'Enter') {
+              ev.preventDefault();
+              finish(true);
+              view.focus?.();
+            } else if (ev.key === 'Escape') {
+              ev.preventDefault();
+              finish(false);
+              view.focus?.();
+            }
+          });
+          // 同 ImageWidget：避免 CM6 更新卸载 widget 时同步触发 blur 导致 dispatch 重入报错
+          input.addEventListener('blur', () => {
+            if (typeof queueMicrotask === 'function') queueMicrotask(() => finish(true));
+            else finish(true);
+          });
+          row.replaceChild(input, valEl);
+          input.focus?.();
+          input.select?.();
+        });
+
+        row.append(keyEl, valEl);
         el.appendChild(row);
-      }
+      });
     }
-    el.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      if (view.state.readOnly) return;
-      view.dispatch({ selection: { anchor: this.from }, scrollIntoView: true });
-      view.focus();
-    });
     return el;
   }
   ignoreEvent() {

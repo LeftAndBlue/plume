@@ -87,6 +87,10 @@ export function buildPaletteCommands() {
     { category: t('palette.cat.export'), label: t('palette.exportLatex'), cmd: 'export-latex', keywords: 'latex tex export' },
     { category: t('palette.cat.export'), label: t('palette.exportPng'), cmd: 'export-png', keywords: 'png image 长图' },
     { category: t('palette.cat.format'), label: t('palette.formatSpacing'), cmd: 'format-spacing', keywords: 'pangu spacing 空格 盘古' },
+    { category: t('palette.cat.format'), label: t('palette.toggleTask'), cmd: 'toggle-task', accel: ACCEL['toggle-task'], keywords: 'task todo check 任务 勾选 待办' },
+    { category: t('palette.cat.theme'), label: t('palette.codeWordWrap'), cmd: 'appearance:code-wrap', keywords: 'code wrap 代码 折行 换行' },
+    { category: t('palette.cat.export'), label: t('palette.pdfPageNumbers'), cmd: 'appearance:pdf-page-num', keywords: 'pdf page number 页码 打印' },
+    { category: t('palette.cat.view'), label: t('palette.viewTags'), cmd: 'view-tags', keywords: 'tags backlinks 标签 反向链接 关联' },
     { category: t('palette.cat.view'), label: t('palette.readMode'), cmd: 'read-mode', keywords: 'read readonly 阅读 只读' },
     { category: t('palette.cat.view'), label: t('palette.focus'), cmd: 'focus', accel: ACCEL.focus, keywords: 'focus 专注' },
     { category: t('palette.cat.view'), label: t('palette.typewriter'), cmd: 'typewriter', accel: ACCEL.typewriter, keywords: 'typewriter 打字机' },
@@ -102,6 +106,7 @@ export function buildPaletteCommands() {
     { category: t('palette.cat.outline'), label: t('palette.unfoldAllHeadings'), cmd: 'unfold-all-headings', keywords: 'unfold all 全部展开' },
     { category: t('palette.cat.file'), label: t('menu.openFolder'), cmd: 'open-folder', keywords: 'folder workspace 打开文件夹 目录' },
     { category: t('palette.cat.file'), label: t('palette.draftRecovery'), cmd: 'draft-recovery', keywords: 'draft recovery 草稿 恢复' },
+    { category: t('palette.cat.file'), label: t('palette.versionHistory'), cmd: 'version-history', accel: ACCEL['version-history'], keywords: 'history version snapshot 历史 版本 快照 备份' },
     { category: t('palette.cat.file'), label: t('palette.cleanUnusedImages'), cmd: 'clean-unused-images', keywords: 'unused orphan image clean 清理 未引用 图片 冗余' },
     { category: t('palette.cat.file'), label: t('palette.searchFiles'), cmd: 'search-files', accel: ACCEL['search-files'], keywords: 'search replace 搜索' },
     { category: t('palette.cat.file'), label: t('settings.export'), cmd: 'export-settings', keywords: 'export backup settings 导出 偏好 设置 备份' },
@@ -397,11 +402,26 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
   const codeLnRow = makeToggleRow(t('settings.codeLineNumbers'), prefs.codeLineNumbers, (checked) =>
     updateAppearance({ codeLineNumbers: checked }),
   );
+  const codeWrapRow = makeToggleRow(t('settings.codeWordWrap'), prefs.codeWordWrap !== false, (checked) =>
+    updateAppearance({ codeWordWrap: checked }),
+  );
   const headingNumRow = makeToggleRow(t('settings.headingNumbering'), prefs.headingNumbering, (checked) =>
     updateAppearance({ headingNumbering: checked }),
   );
+  const pdfPageNumRow = makeToggleRow(t('settings.pdfPageNumbers'), !!prefs.pdfPageNumbers, (checked) =>
+    updateAppearance({ pdfPageNumbers: checked }),
+  );
 
-  spacingGrid.append(lineHeightRow.row, paraEmRow.row, blockPxRow.row, indentRow.row, codeLnRow.row, headingNumRow.row);
+  spacingGrid.append(
+    lineHeightRow.row,
+    paraEmRow.row,
+    blockPxRow.row,
+    indentRow.row,
+    codeLnRow.row,
+    codeWrapRow.row,
+    headingNumRow.row,
+    pdfPageNumRow.row,
+  );
   spacingCard.appendChild(spacingGrid);
   page.appendChild(spacingCard);
 
@@ -622,6 +642,7 @@ export function createMenus({
           { label: t('menu.save'), cmd: 'save', accel: ACCEL.save },
           { label: t('menu.saveAs'), cmd: 'save-as', accel: ACCEL['save-as'] },
           { label: t('menu.draftRecovery'), cmd: 'draft-recovery' },
+          { label: t('menu.versionHistory'), cmd: 'version-history', accel: ACCEL['version-history'] },
           ...(recent.length
             ? [
                 { type: 'group', label: t('menuGroup.recent') },
@@ -691,6 +712,11 @@ export function createMenus({
           cmd: 'view-outline',
           accel: ACCEL['view-outline'],
           checked: () => sidebarVisible() && sideView() === 'outline',
+        },
+        {
+          label: t('menu.viewTags'),
+          cmd: 'view-tags',
+          checked: () => sidebarVisible() && sideView() === 'tags',
         },
         { label: t('menu.searchFiles'), cmd: 'search-files', accel: ACCEL['search-files'] },
         {

@@ -468,3 +468,34 @@ export function pasteTableCells(rows, bounds, clipboardText) {
   }
   return true;
 }
+
+/**
+ * 识别多行制表符分隔文本（TSV，如终端表格、Excel 纯文本或日志表）并转换为标准 GFM Markdown 表格。
+ * 若输入不是规整的多行多列 TSV（例如含制表符缩进的代码片段），返回 null 交给后续粘贴逻辑。
+ */
+export function tsvToMarkdownTable(rawText) {
+  const clean = String(rawText ?? '').replace(/\r\n?/g, '\n').trim();
+  if (!clean || !clean.includes('\t')) return null;
+  const lines = clean.split('\n').filter((l) => l.trim().length > 0);
+  if (lines.length < 2 || lines.length > 200) return null;
+  if (lines.some((l) => /^\s*(?:`{3,}|~{3,})/.test(l))) return null;
+
+  const grid = [];
+  for (const line of lines) {
+    if (!line.replace(/^[ \t]+/, '').includes('\t')) return null;
+    const cols = line.split('\t').map((c) => c.trim().replace(/\|/g, '\\|'));
+    if (cols.length < 2 || cols.length > 20) return null;
+    grid.push(cols);
+  }
+
+  const headerCols = grid[0].length;
+  if (!grid.every((r) => Math.abs(r.length - headerCols) <= 1)) return null;
+  const maxCols = Math.max(...grid.map((r) => r.length));
+  const padRow = (r) => {
+    const row = r.slice();
+    while (row.length < maxCols) row.push('');
+    return '| ' + row.join(' | ') + ' |';
+  };
+  const sep = '| ' + Array.from({ length: maxCols }, () => '---').join(' | ') + ' |';
+  return [padRow(grid[0]), sep, ...grid.slice(1).map(padRow)].join('\n') + '\n';
+}

@@ -6,13 +6,75 @@ import { syntaxTree } from '@codemirror/language';
 import { sourceModeField } from './live-preview.js';
 import { pasteAsCodeBlock } from './paste-code.js';
 import { htmlToMarkdown } from './html-to-markdown.js';
-import { buildTableMarkdown } from './table-model.js';
+import { buildTableMarkdown, tsvToMarkdownTable } from './table-model.js';
 import { openTablePicker } from './table-picker.js';
 
 // 从序号或圆点开始拖选时，CM 的选区会包含 Markdown 列表前缀。
 // 行内格式只能包正文：`**1. 文本**` 会把整项变成普通段落，列表也就消失了。
 const LIST_PREFIX = /^\s*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/;
 const ANY_LIST_PREFIX = /^(\s*)(?:[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+[.)]\s+)/;
+const CALLOUT_TYPES = new Set(['NOTE', 'TIP', 'IMPORTANT', 'WARNING', 'CAUTION']);
+
+/**
+ * 为选区文本套用或清除内联 `<span style="color:...">` / `<span style="background-color:...">`。
+ * 若已存在外层 `<span style="...">` 则智能合并或剥离，避免嵌套多层 `<span>`。
+ */
+export function applyInlineColorRange(rawText, color, prop = 'color') {
+  const s = String(rawText ?? '');
+  const safeProp = prop === 'background-color' ? 'background-color' : 'color';
+  const spanMatch = /^<span\s+style\s*=\s*"([^"\n]*)"\s*>([\s\S]*?)<\/span>$/i.exec(s);
+  let inner = s;
+  const decls = new Map();
+  if (spanMatch) {
+    inner = spanMatch[2];
+    for (const part of spanMatch[1].split(';')) {
+      const idx = part.indexOf(':');
+      if (idx > 0) {
+        const k = part.slice(0, idx).trim().toLowerCase();
+        const v = part.slice(idx + 1).trim();
+        if ((k === 'color' || k === 'background-color') && v) decls.set(k, v);
+      }
+    }
+  } else {
+    inner = inner.replace(/<\/?span\b[^>]*>/gi, '');
+  }
+
+  const cleanColor = String(color || '').trim();
+  if (!cleanColor) {
+    decls.clear();
+  } else if (/^[#(),.%\w\s+-]+$/i.test(cleanColor) && !/url\s*\(|javascript:|expression\s*\(/i.test(cleanColor)) {
+    if (decls.get(safeProp) === cleanColor) decls.delete(safeProp);
+    else decls.set(safeProp, cleanColor);
+  }
+
+  if (!decls.size) return inner;
+  const styleStr = [...decls.entries()].map(([k, v]) => `${k}: ${v}`).join('; ');
+  return `<span style="${styleStr}">${inner}</span>`;
+}
+
+/**
+ * 将选中的一组行转换为指定类型的 GFM Callout（`> [!NOTE]` 等），或原地切换已有 Callout 类型；
+ * 若当前已经是同一类型的 Callout，则解包还原为普通段落。
+ */
+export function applyCalloutLines(lines, calloutType) {
+  const type = String(calloutType || 'NOTE').trim().toUpperCase();
+  if (!CALLOUT_TYPES.has(type) || !Array.isArray(lines) || !lines.length) return lines;
+
+  const firstMatch = /^>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](.*)$/i.exec(lines[0]);
+  if (firstMatch) {
+    const curType = firstMatch[1].toUpperCase();
+    if (curType === type) {
+      const body = lines.slice(1).map((l) => l.replace(/^>\s?/, ''));
+      return body.length ? body : [''];
+    }
+    const updated = lines.slice();
+    updated[0] = `> [!${type}]${firstMatch[2] || ''}`;
+    return updated;
+  }
+
+  const quoted = lines.map((l) => (/^>(\s|$)/.test(l) ? l : l.trim() ? `> ${l}` : '>'));
+  return [`> [!${type}]`, ...quoted];
+}
 
 export const quotePrefix = {
   insert: '> ',
@@ -352,11 +414,24 @@ export function createEditorFormatting({ getActiveView }) {
     const sourceMode = !!targetView.state.field(sourceModeField, false);
     if (text && pasteRemoteImage(text, { sourceMode }, targetView)) return true;
     // 富文本粘贴转 Markdown：仅在所见即所得正文区生效，源码模式与代码块内部保留纯文本粘贴
-    if (html && !sourceMode && !inCodeBlock(targetView.state, targetView.state.selection.main.from)) {
+    const sel = targetView.state.selection.main;
+    const insideCode = inCodeBlock(targetView.state, sel.from);
+    if (html && !sourceMode && !insideCode) {
       const converted = htmlToMarkdown(html);
       if (converted && converted !== String(text || '').trim()) {
         insertAtCursor(converted, undefined, targetView);
         return true;
+      }
+    }
+    // 纯文本多行 TSV 粘贴到空行时自动转为 Markdown 表格（对标 Typora）
+    if (text && !sourceMode && !insideCode && sel.empty) {
+      const curLine = targetView.state.doc.lineAt(sel.head);
+      if (!curLine.text.trim()) {
+        const mdTable = tsvToMarkdownTable(text);
+        if (mdTable) {
+          insertAtCursor(mdTable, undefined, targetView);
+          return true;
+        }
       }
     }
     return text ? pasteAsCodeBlock(targetView, text, { sourceMode }) : false;
@@ -489,13 +564,57 @@ export function createEditorFormatting({ getActiveView }) {
           .replace(/~~(.+?)~~/g, '$1')
           .replace(/(^|[^*])\*([^*]+)\*/g, '$1$2')
           .replace(/`([^`]+)`/g, '$1')
-          .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+          .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+          .replace(/<\/?span\b[^>]*>/gi, '');
         return {
           changes: { from: range.from, to: range.to, insert: plain },
           range: EditorSelection.range(range.from, range.from + plain.length),
         };
       }),
     );
+    targetView.focus();
+  }
+
+  function setInlineColor(color, prop = 'color', targetView = getActiveView()) {
+    if (targetView?.state?.readOnly) return;
+    const { state: s } = targetView;
+    targetView.dispatch(
+      s.changeByRange((range) => {
+        if (range.empty) return { range };
+        const raw = s.sliceDoc(range.from, range.to);
+        if (raw.includes('\n')) return { range };
+        const replaced = applyInlineColorRange(raw, color, prop);
+        return {
+          changes: { from: range.from, to: range.to, insert: replaced },
+          range: EditorSelection.range(range.from, range.from + replaced.length),
+        };
+      }),
+    );
+    targetView.focus();
+  }
+
+  function setCallout(calloutType, targetView = getActiveView()) {
+    if (targetView?.state?.readOnly) return;
+    const { state: s } = targetView;
+    const sel = s.selection.main;
+    let startNo = s.doc.lineAt(sel.from).number;
+    const endPos = sel.to > sel.from && sel.to === s.doc.lineAt(sel.to).from ? sel.to - 1 : sel.to;
+    const endNo = s.doc.lineAt(endPos).number;
+    // 若光标/选区位于 Callout 内容行（上一行就是 > [!TYPE]），自动把头行纳入切换范围
+    if (startNo > 1 && /^>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i.test(s.doc.line(startNo - 1).text)) {
+      startNo -= 1;
+    }
+    const rawLines = [];
+    for (let n = startNo; n <= endNo; n++) rawLines.push(s.doc.line(n).text);
+    const nextLines = applyCalloutLines(rawLines, calloutType);
+    const from = s.doc.line(startNo).from;
+    const to = s.doc.line(endNo).to;
+    const insert = nextLines.join('\n');
+    targetView.dispatch({
+      changes: { from, to, insert },
+      selection: { anchor: from + insert.length },
+      scrollIntoView: true,
+    });
     targetView.focus();
   }
 
@@ -514,5 +633,7 @@ export function createEditorFormatting({ getActiveView }) {
     insertToc,
     toggleLinePrefix,
     clearFormat,
+    setInlineColor,
+    setCallout,
   };
 }

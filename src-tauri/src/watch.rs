@@ -6,6 +6,7 @@
 
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::hash_map::DefaultHasher;
+use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, RecvTimeoutError};
@@ -19,6 +20,8 @@ pub struct WatchState {
     last_mtime: Arc<Mutex<u64>>,
     /// 我们最后一次见到/写入的文档内容指纹；与磁盘一致的事件视为自写，不上报。
     last_hash: Arc<Mutex<Option<u64>>>,
+    workspace_watcher: Mutex<Option<RecommendedWatcher>>,
+    watched_workspace: Arc<Mutex<Option<PathBuf>>>,
 }
 
 impl Default for WatchState {
@@ -28,8 +31,33 @@ impl Default for WatchState {
             watched_doc: Arc::new(Mutex::new(None)),
             last_mtime: Arc::new(Mutex::new(0)),
             last_hash: Arc::new(Mutex::new(None)),
+            workspace_watcher: Mutex::new(None),
+            watched_workspace: Arc::new(Mutex::new(None)),
         }
     }
+}
+
+fn is_ignored_watch_path(root: &Path, changed: &Path) -> bool {
+    // 忽略原子保存临时文件（.foo.md.pid.nanos.tmp）
+    if let Some(name) = changed.file_name().and_then(|n| n.to_str()) {
+        if name.starts_with('.') && name.ends_with(".tmp") {
+            return true;
+        }
+    }
+    let rel = changed.strip_prefix(root).unwrap_or(changed);
+    for comp in rel.components() {
+        let s = comp.as_os_str().to_string_lossy();
+        let lower = s.to_ascii_lowercase();
+        if s.starts_with('.')
+            || matches!(
+                lower.as_str(),
+                "node_modules" | "target" | "dist" | "build" | "__pycache__"
+            )
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// 纳秒精度：秒级粒度会把同一秒内的外部修改误判成自写。
@@ -191,6 +219,92 @@ pub fn watch_document(app: &AppHandle, p: Option<String>) -> Result<(), String> 
             }
         }
     });
+    *state.watcher.lock().map_err(|e| e.to_string())? = Some(watcher);
+    Ok(())
+}
+
+/// 递归监听工作区根目录：过滤 `.git` / `node_modules` / `target` 与原子写 `.tmp`，
+/// 按发生变更的父目录去抖派发 `fs-changed`，驱动侧栏所有已展开子目录实时增量刷新。
+pub fn watch_workspace(app: &AppHandle, dir: Option<String>) -> Result<(), String> {
+    let state = app.state::<WatchState>();
+    let next_root = dir.filter(|s| !s.trim().is_empty()).map(PathBuf::from);
+    if let Ok(cur) = state.watched_workspace.lock() {
+        if let (Some(a), Some(b)) = (cur.as_deref(), next_root.as_deref()) {
+            if same_path(a, b) {
+                return Ok(());
+            }
+        }
+    }
+    *state.workspace_watcher.lock().map_err(|e| e.to_string())? = None;
+    *state.watched_workspace.lock().map_err(|e| e.to_string())? = None;
+    let Some(root) = next_root else {
+        return Ok(());
+    };
+    if !root.is_dir() {
+        return Ok(());
+    }
+
+    let (tx, rx) = channel::<notify::Result<Event>>();
+    let mut watcher = notify::recommended_watcher(move |res| {
+        let _ = tx.send(res);
+    })
+    .map_err(|e| e.to_string())?;
+    watcher
+        .watch(&root, RecursiveMode::Recursive)
+        .map_err(|e| e.to_string())?;
+
+    *state.watched_workspace.lock().map_err(|e| e.to_string())? = Some(root.clone());
+    *state.workspace_watcher.lock().map_err(|e| e.to_string())? = Some(watcher);
+
+    let watched_ws = Arc::clone(&state.watched_workspace);
+    let app_handle = app.clone();
+    std::thread::spawn(move || {
+        let mut dirty_dirs: HashSet<PathBuf> = HashSet::new();
+        let mut dirty_at: Option<Instant> = None;
+        loop {
+            match rx.recv_timeout(Duration::from_millis(160)) {
+                Ok(Ok(event)) => {
+                    let interesting = matches!(
+                        event.kind,
+                        EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
+                    );
+                    if !interesting {
+                        continue;
+                    }
+                    for changed in &event.paths {
+                        if is_ignored_watch_path(&root, changed) {
+                            continue;
+                        }
+                        let parent = if changed.is_dir() {
+                            changed.clone()
+                        } else {
+                            changed.parent().unwrap_or(&root).to_path_buf()
+                        };
+                        dirty_dirs.insert(parent);
+                        dirty_at = Some(Instant::now());
+                    }
+                }
+                Ok(Err(_)) => continue,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+            if let Some(at) = dirty_at {
+                if at.elapsed() >= Duration::from_millis(450) {
+                    dirty_at = None;
+                    for d in dirty_dirs.drain() {
+                        let _ = app_handle.emit("fs-changed", d.to_string_lossy());
+                    }
+                }
+            }
+            let still_same = watched_ws
+                .lock()
+                .map(|g| g.as_deref().is_some_and(|cur| same_path(cur, &root)))
+                .unwrap_or(false);
+            if !still_same {
+                break;
+            }
+        }
+    });
     Ok(())
 }
 
@@ -212,5 +326,14 @@ mod tests {
     fn hash_bytes_detects_content_difference() {
         assert_eq!(hash_bytes(b"hello"), hash_bytes(b"hello"));
         assert_ne!(hash_bytes(b"hello"), hash_bytes(b"world"));
+    }
+
+    #[test]
+    fn ignored_watch_path_skips_git_node_modules_and_atomic_tmp() {
+        let root = Path::new(r"C:\workspace");
+        assert!(is_ignored_watch_path(root, Path::new(r"C:\workspace\.git\HEAD")));
+        assert!(is_ignored_watch_path(root, Path::new(r"C:\workspace\node_modules\pkg\a.md")));
+        assert!(is_ignored_watch_path(root, Path::new(r"C:\workspace\sub\.note.md.123.456.tmp")));
+        assert!(!is_ignored_watch_path(root, Path::new(r"C:\workspace\sub\chapter1.md")));
     }
 }

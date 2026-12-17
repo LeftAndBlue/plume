@@ -1,4 +1,5 @@
 import { getKatex } from './inline-text.js';
+import { highlightCodeHtml } from './code-highlight-html.js';
 import { sanitizeInlineStyle } from './extrasText.js';
 import {
   isTableDelimiterRow,
@@ -371,6 +372,12 @@ export function renderMarkdown(md, inheritedRefs, resolveImageSrc = null) {
       continue;
     }
 
+    if (/^\s*(?:<div\s+class=["']page-break["']\s*>\s*<\/div>|<!--\s*pagebreak\s*-->)\s*$/i.test(line)) {
+      out.push('<div class="page-break"></div>');
+      i++;
+      continue;
+    }
+
     const fence = /^\s{0,3}(`{3,}|~{3,})\s*([^`~]*)$/.exec(line);
     if (fence) {
       const ch = fence[1][0];
@@ -385,7 +392,7 @@ export function renderMarkdown(md, inheritedRefs, resolveImageSrc = null) {
         out.push(`<pre class="mermaid">${esc(buf.join('\n'))}</pre>`);
       } else {
         out.push(
-          `<pre class="code"><code${lang ? ` class="language-${esc(lang)}"` : ''}>${esc(buf.join('\n'))}</code></pre>`
+          `<pre class="code"><code${lang ? ` class="language-${esc(lang)}"` : ''}>${highlightCodeHtml(buf.join('\n'), lang)}</code></pre>`
         );
       }
       continue;

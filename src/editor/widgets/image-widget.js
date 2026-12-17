@@ -1,7 +1,9 @@
 import { WidgetType } from '@codemirror/view';
 import { StateEffect, StateField } from '@codemirror/state';
 import { updateImageAttrs, updateImageWidthAttr } from '../extrasText.js';
+import { clampPan, computeFitTransform, zoomAroundPoint } from './mermaid-viewer.js';
 import { currentDocBase, docBaseField, resolveSrc } from './widget-utils.js';
+import { t } from '../../i18n.js';
 
 /* ---------------- 图片 ---------------- */
 
@@ -48,60 +50,435 @@ export const editingImageField = StateField.define({
   },
 });
 
-/** 双击图片弹出灯箱大图预览（支持点击遮罩、按 Esc 关闭，以及点击切换原尺寸/适配）。 */
+const IMG_LB_MIN_SCALE = 0.05;
+const IMG_LB_MAX_SCALE = 8;
+const IMG_LB_ZOOM_STEP = 1.25;
+const IMG_LB_DRAG_THRESHOLD = 4;
+
+/**
+ * 计算图片灯箱双击缩放变换：
+ * - 当前处于适应窗口比例时：超大图放大至 1:1（100%），小图放大至 200%，均以双击坐标为锚点；
+ * - 当前已处于放大/缩小态时：一键回到适应窗口居中视图。
+ */
+export function computeImageDoubleClickZoom({
+  scale,
+  fitScale,
+  tx,
+  ty,
+  originX,
+  originY,
+  imgWidth,
+  imgHeight,
+  viewWidth,
+  viewHeight,
+}) {
+  const fit = computeFitTransform({
+    svgWidth: imgWidth,
+    svgHeight: imgHeight,
+    viewWidth,
+    viewHeight,
+    padX: 48,
+    padY: 72,
+    minFitScale: IMG_LB_MIN_SCALE,
+    maxFitScale: 1,
+  });
+  if (Math.abs(scale - fitScale) < 0.04) {
+    const targetScale = fit.scale < 0.96 ? 1 : 2;
+    const zoomed = zoomAroundPoint({
+      scale,
+      tx,
+      ty,
+      nextScale: targetScale,
+      originX,
+      originY,
+      minScale: IMG_LB_MIN_SCALE,
+      maxScale: IMG_LB_MAX_SCALE,
+    });
+    const clamped = clampPan({
+      tx: zoomed.tx,
+      ty: zoomed.ty,
+      scale: zoomed.scale,
+      svgWidth: imgWidth,
+      svgHeight: imgHeight,
+      viewWidth,
+      viewHeight,
+    });
+    return { scale: zoomed.scale, tx: clamped.tx, ty: clamped.ty, fitScale: fit.scale };
+  }
+  return { scale: fit.scale, tx: fit.tx, ty: fit.ty, fitScale: fit.scale };
+}
+
+/** 双击图片弹出交互式大图灯箱（支持滚轮定点缩放、任意放大倍率自由拖拽查看边角、1:1 / 适应切换与键盘平移）。 */
 let activeLightbox = null;
 export function openImageLightbox(src, caption = '') {
   if (!src || typeof document === 'undefined') return;
   if (activeLightbox) activeLightbox();
+
   const overlay = document.createElement('div');
   overlay.className = 'cm-image-lightbox';
   overlay.setAttribute('role', 'dialog');
   overlay.setAttribute('aria-modal', 'true');
   overlay.setAttribute('aria-label', caption || '图片预览');
 
-  const closeBtn = document.createElement('button');
-  closeBtn.type = 'button';
-  closeBtn.className = 'cm-image-lightbox-close';
-  closeBtn.setAttribute('aria-label', '关闭预览');
-  closeBtn.textContent = '×';
+  const stage = document.createElement('div');
+  stage.className = 'cm-image-lightbox-stage';
+
+  const canvas = document.createElement('div');
+  canvas.className = 'cm-image-lightbox-canvas';
 
   const bigImg = document.createElement('img');
   bigImg.className = 'cm-image-lightbox-img';
   bigImg.src = src;
   bigImg.alt = caption || '';
+  bigImg.draggable = false;
+  canvas.appendChild(bigImg);
+  stage.appendChild(canvas);
 
+  const state = {
+    imgW: 800,
+    imgH: 600,
+    scale: 1,
+    fitScale: 1,
+    tx: 0,
+    ty: 0,
+    ready: false,
+  };
+
+  const makeBtn = (label, title, cls, onClick, isHtml = false) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `cm-image-lightbox-btn${cls ? ' ' + cls : ''}`;
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    if (isHtml) b.innerHTML = label;
+    else b.textContent = label;
+    b.addEventListener('mousedown', (e) => e.stopPropagation());
+    b.addEventListener('dblclick', (e) => e.stopPropagation());
+    b.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      onClick();
+    });
+    return b;
+  };
+
+  const getStageSize = () => ({
+    w: stage.clientWidth || window.innerWidth || 1200,
+    h: stage.clientHeight || window.innerHeight || 800,
+  });
+
+  const pctBtn = makeBtn('100%', '点击适应窗口 (0)', 'is-pct', () => applyFit());
+
+  const applyTransform = () => {
+    canvas.style.transform = `translate3d(${state.tx.toFixed(2)}px, ${state.ty.toFixed(2)}px, 0) scale(${state.scale.toFixed(4)})`;
+    pctBtn.textContent = `${Math.round(state.scale * 100)}%`;
+  };
+
+  const applyFit = () => {
+    const { w, h } = getStageSize();
+    const fit = computeFitTransform({
+      svgWidth: state.imgW,
+      svgHeight: state.imgH,
+      viewWidth: w,
+      viewHeight: h,
+      padX: 48,
+      padY: 72,
+      minFitScale: IMG_LB_MIN_SCALE,
+      maxFitScale: 1,
+    });
+    state.scale = fit.scale;
+    state.fitScale = fit.scale;
+    state.tx = fit.tx;
+    state.ty = fit.ty;
+    applyTransform();
+  };
+
+  const applyActual = () => {
+    const { w, h } = getStageSize();
+    state.scale = 1;
+    const centeredTx = (w - state.imgW) / 2;
+    const centeredTy = (h - state.imgH) / 2;
+    const clamped = clampPan({
+      tx: centeredTx,
+      ty: centeredTy,
+      scale: 1,
+      svgWidth: state.imgW,
+      svgHeight: state.imgH,
+      viewWidth: w,
+      viewHeight: h,
+    });
+    state.tx = clamped.tx;
+    state.ty = clamped.ty;
+    applyTransform();
+  };
+
+  const zoomAt = (factor, originX, originY) => {
+    const { w, h } = getStageSize();
+    const cx = originX ?? w / 2;
+    const cy = originY ?? h / 2;
+    const zoomed = zoomAroundPoint({
+      scale: state.scale,
+      tx: state.tx,
+      ty: state.ty,
+      nextScale: state.scale * factor,
+      originX: cx,
+      originY: cy,
+      minScale: IMG_LB_MIN_SCALE,
+      maxScale: IMG_LB_MAX_SCALE,
+    });
+    const clamped = clampPan({
+      tx: zoomed.tx,
+      ty: zoomed.ty,
+      scale: zoomed.scale,
+      svgWidth: state.imgW,
+      svgHeight: state.imgH,
+      viewWidth: w,
+      viewHeight: h,
+    });
+    state.scale = zoomed.scale;
+    state.tx = clamped.tx;
+    state.ty = clamped.ty;
+    applyTransform();
+  };
+
+  const panBy = (dx, dy) => {
+    const { w, h } = getStageSize();
+    const clamped = clampPan({
+      tx: state.tx + dx,
+      ty: state.ty + dy,
+      scale: state.scale,
+      svgWidth: state.imgW,
+      svgHeight: state.imgH,
+      viewWidth: w,
+      viewHeight: h,
+    });
+    state.tx = clamped.tx;
+    state.ty = clamped.ty;
+    applyTransform();
+  };
+
+  const initImageLayout = () => {
+    const nw = bigImg.naturalWidth || bigImg.width || 800;
+    const nh = bigImg.naturalHeight || bigImg.height || 600;
+    state.imgW = Math.max(1, nw);
+    state.imgH = Math.max(1, nh);
+    bigImg.style.width = `${state.imgW}px`;
+    bigImg.style.height = `${state.imgH}px`;
+    state.ready = true;
+    applyFit();
+  };
+
+  if (bigImg.complete && bigImg.naturalWidth > 0) {
+    requestAnimationFrame(initImageLayout);
+  } else {
+    bigImg.addEventListener('load', initImageLayout, { once: true });
+  }
+
+  const toolbar = document.createElement('div');
+  toolbar.className = 'cm-image-lightbox-toolbar';
+  toolbar.append(
+    makeBtn(
+      '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3.5 8h9"/></svg>',
+      t('lightbox.zoomOut'),
+      '',
+      () => zoomAt(1 / IMG_LB_ZOOM_STEP),
+      true,
+    ),
+    pctBtn,
+    makeBtn(
+      '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>',
+      t('lightbox.zoomIn'),
+      '',
+      () => zoomAt(IMG_LB_ZOOM_STEP),
+      true,
+    ),
+    makeBtn(t('lightbox.fit'), t('lightbox.fitTip'), 'is-text', applyFit),
+    makeBtn('1:1', t('lightbox.actualTip'), 'is-text', applyActual),
+  );
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'cm-image-lightbox-close';
+  closeBtn.setAttribute('aria-label', t('lightbox.close'));
+  closeBtn.title = t('lightbox.close');
+  closeBtn.textContent = '×';
+
+  const footer = document.createElement('div');
+  footer.className = 'cm-image-lightbox-footer';
   const bar = document.createElement('div');
   bar.className = 'cm-image-lightbox-caption';
   bar.textContent = caption || src.split(/[\\/]/).pop() || '';
   bar.hidden = !bar.textContent;
+  const hint = document.createElement('div');
+  hint.className = 'cm-image-lightbox-hint';
+  hint.textContent = t('lightbox.hint');
+  footer.append(bar, hint);
+
+  let dragging = false;
+  let dragMoved = false;
+  let downOnBackdrop = false;
+  let activeMove = null;
+  let activeUp = null;
+
+  const stopDrag = () => {
+    dragging = false;
+    stage.classList.remove('is-dragging');
+    if (activeMove) window.removeEventListener('mousemove', activeMove);
+    if (activeUp) {
+      window.removeEventListener('mouseup', activeUp);
+      window.removeEventListener('blur', activeUp);
+    }
+    activeMove = null;
+    activeUp = null;
+  };
 
   const close = () => {
+    stopDrag();
     overlay.remove();
     document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('resize', onResize);
     if (activeLightbox === close) activeLightbox = null;
   };
+
+  const onResize = () => {
+    if (!state.ready) return;
+    panBy(0, 0);
+  };
+
   const onKey = (ev) => {
     if (ev.key === 'Escape') {
       ev.preventDefault();
       ev.stopPropagation();
       close();
+    } else if (ev.key === '+' || ev.key === '=') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      zoomAt(IMG_LB_ZOOM_STEP);
+    } else if (ev.key === '-') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      zoomAt(1 / IMG_LB_ZOOM_STEP);
+    } else if (ev.key === '0') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      applyFit();
+    } else if (ev.key === '1') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      applyActual();
+    } else if (ev.key === 'ArrowLeft') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      panBy(64, 0);
+    } else if (ev.key === 'ArrowRight') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      panBy(-64, 0);
+    } else if (ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      panBy(0, 64);
+    } else if (ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      panBy(0, -64);
     }
   };
 
-  bigImg.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    overlay.classList.toggle('is-actual');
+  stage.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = stage.getBoundingClientRect();
+      const ox = e.clientX - rect.left;
+      const oy = e.clientY - rect.top;
+      const factor = Math.exp(-Math.max(-180, Math.min(180, e.deltaY)) * 0.0022);
+      zoomAt(factor, ox, oy);
+    },
+    { passive: false },
+  );
+
+  stage.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragging = true;
+    dragMoved = false;
+    downOnBackdrop = e.target === stage;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startTx = state.tx;
+    const startTy = state.ty;
+    stage.classList.add('is-dragging');
+
+    activeMove = (ev) => {
+      if (!dragging) return;
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (Math.hypot(dx, dy) > IMG_LB_DRAG_THRESHOLD) dragMoved = true;
+      const { w, h } = getStageSize();
+      const clamped = clampPan({
+        tx: startTx + dx,
+        ty: startTy + dy,
+        scale: state.scale,
+        svgWidth: state.imgW,
+        svgHeight: state.imgH,
+        viewWidth: w,
+        viewHeight: h,
+      });
+      state.tx = clamped.tx;
+      state.ty = clamped.ty;
+      applyTransform();
+    };
+    activeUp = () => {
+      const wasDrag = dragMoved;
+      const wasBackdrop = downOnBackdrop;
+      stopDrag();
+      if (!wasDrag && wasBackdrop) close();
+    };
+    window.addEventListener('mousemove', activeMove);
+    window.addEventListener('mouseup', activeUp);
+    window.addEventListener('blur', activeUp);
   });
+
+  stage.addEventListener('dblclick', (e) => {
+    if (e.target === stage) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (dragMoved) return;
+    const rect = stage.getBoundingClientRect();
+    const { w, h } = getStageSize();
+    const next = computeImageDoubleClickZoom({
+      scale: state.scale,
+      fitScale: state.fitScale,
+      tx: state.tx,
+      ty: state.ty,
+      originX: e.clientX - rect.left,
+      originY: e.clientY - rect.top,
+      imgWidth: state.imgW,
+      imgHeight: state.imgH,
+      viewWidth: w,
+      viewHeight: h,
+    });
+    state.scale = next.scale;
+    state.tx = next.tx;
+    state.ty = next.ty;
+    state.fitScale = next.fitScale;
+    applyTransform();
+  });
+
   closeBtn.addEventListener('click', (ev) => {
     ev.stopPropagation();
     close();
   });
-  overlay.addEventListener('click', close);
-  document.addEventListener('keydown', onKey, true);
 
-  overlay.append(closeBtn, bigImg, bar);
+  overlay.append(stage, toolbar, closeBtn, footer);
   document.body.appendChild(overlay);
+  document.addEventListener('keydown', onKey, true);
+  window.addEventListener('resize', onResize);
   activeLightbox = close;
+  return close;
 }
 
 const imageHeightCache = new Map();
@@ -466,25 +843,33 @@ export class ImageWidget extends WidgetType {
         if (busy) return;
         const raw = input.value.trim();
         const r = curRange();
+        const doc = view.state.doc;
+        const rangeValid = r.from >= 0 && r.to >= r.from && r.to <= doc.length;
         if (raw === original) {
-          if (!keepEditing) apply({ effects: setEditingImage.of(null) });
+          if (!keepEditing && view.state.field(editingImageField, false)) {
+            apply({ effects: setEditingImage.of(null) });
+          }
           return;
         }
         if (!raw) {
           // 仅明确清空整框并确认（回车/失焦）才删图，避免编辑 URL 中途误删
           if (keepEditing) removeImage();
-          else apply({ effects: setEditingImage.of(null) });
+          else if (view.state.field(editingImageField, false)) apply({ effects: setEditingImage.of(null) });
           return;
         }
         const parsed = parseImageMd(raw);
         if (!parsed) {
           // 语法暂不完整（如漏右括号）时保留原图退出编辑，绝不静默删图
-          if (!keepEditing) apply({ effects: setEditingImage.of(null) });
+          if (!keepEditing && view.state.field(editingImageField, false)) apply({ effects: setEditingImage.of(null) });
           return;
         }
         const insert = formatImageMd(parsed.alt, parsed.src, parsed.title, parsed.attrs);
         if (insert === original) {
-          if (!keepEditing) apply({ effects: setEditingImage.of(null) });
+          if (!keepEditing && view.state.field(editingImageField, false)) apply({ effects: setEditingImage.of(null) });
+          return;
+        }
+        if (!rangeValid || !doc.sliceString(r.from, r.to).includes('![')) {
+          if (!keepEditing && view.state.field(editingImageField, false)) apply({ effects: setEditingImage.of(null) });
           return;
         }
         apply({
@@ -509,7 +894,19 @@ export class ImageWidget extends WidgetType {
           view.focus();
         }
       });
-      input.addEventListener('blur', () => commit(false));
+      // CM6 在 DocTile.sync 销毁旧 Widget 时会同步触发焦点输入框的 blur；
+      // 必须延迟到微任务再 dispatch，避免在 EditorView.update 进行中重入报错。
+      input.addEventListener('blur', () => {
+        const runBlurCommit = () => {
+          if (busy) return;
+          if (!wrap.isConnected && input.value.trim() === original && !view.state.field(editingImageField, false)) {
+            return;
+          }
+          commit(false);
+        };
+        if (typeof queueMicrotask === 'function') queueMicrotask(runBlurCommit);
+        else runBlurCommit();
+      });
       wrap.insertBefore(input, img);
       requestAnimationFrame(() => {
         if (wrap.isConnected && document.activeElement !== input) input.focus();

@@ -3,7 +3,7 @@
  * 从 runtime.js 抽离；依赖通过工厂注入，行为与抽离前一致。
  */
 import { exportHtmlReady } from "./markdown-export.js";
-import { markdownToDocx } from "./docx-export.js";
+import { markdownToDocxAsync } from "./docx-export.js";
 import { computeExportBaseName } from "./markdown-source.js";
 import { markdownToEpub, markdownToLatex, markdownToRtf } from "./text-export.js";
 import { currentThemeId, getAppearance } from "./theme.js";
@@ -86,7 +86,10 @@ export function createExportCommands({ state, view, getActiveDoc, flash, browser
 
   async function doExportDocx() {
     const name = exportBaseName() + ".docx";
-    const bytes = markdownToDocx(docText());
+    const bytes = await markdownToDocxAsync(docText(), {
+      docDir: docState().dir,
+      readFileBytes: window.studio?.readFileBytes,
+    });
     if (window.studio?.exportDocx) {
       try {
         const p = await window.studio.exportDocx(bytes, name);
@@ -158,7 +161,12 @@ export function createExportCommands({ state, view, getActiveDoc, flash, browser
       exportOptions("print", { title: name, readyScript: true }),
     );
     try {
-      const p = await window.studio.exportPdf(html, name, docState().dir);
+      const p = await window.studio.exportPdf(
+        html,
+        name,
+        docState().dir,
+        !!getAppearance().pdfPageNumbers,
+      );
       if (p) flash("已导出 " + p.split(/[\\/]/).pop());
     } catch (err) {
       if (!isCancelled(err)) flash("导出 PDF 失败：" + (err && err.message ? err.message : err));

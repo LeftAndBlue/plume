@@ -341,6 +341,7 @@ export const SLASH_COMMANDS = [
     offset: 19,
   },
   { id: 'hr', label: '水平分割线', keywords: 'hr divider line 分割线', insert: '---\n', offset: 4 },
+  { id: 'pagebreak', label: '分页符 (PDF 换页)', keywords: 'pagebreak break print 分页 换页 打印', insert: '<div class="page-break"></div>\n', offset: 31 },
   { id: 'toc', label: '内容目录', keywords: 'toc outline 目录', insert: '[toc]\n', offset: 6 },
 ];
 

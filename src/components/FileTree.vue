@@ -1,12 +1,22 @@
 <script setup>
 import { computed, reactive, ref, watch, provide, onUnmounted } from 'vue';
-import { ArrowDownAZ, ArrowDownWideNarrow, ArrowUpAZ, ArrowUpNarrowWide, FileText } from 'lucide-vue-next';
+import {
+  ArrowDownAZ,
+  ArrowDownWideNarrow,
+  ArrowUpAZ,
+  ArrowUpNarrowWide,
+  FileText,
+  LayoutList,
+  Rows3,
+} from 'lucide-vue-next';
 import { useShellStore } from '../stores/shell.js';
 import FileTreeEntry from './FileTreeEntry.vue';
 import { t } from '../i18n.js';
 import {
   TREE_SORT_KEY,
   TREE_SORT_MODES,
+  TREE_VIEW_KEY,
+  TREE_VIEW_MODES,
   canDropIntoDir,
   sortTreeEntries,
   stripMdExt,
@@ -31,6 +41,25 @@ function loadSortMode() {
   return 'name-asc';
 }
 const sortMode = ref(loadSortMode());
+function loadViewMode() {
+  try {
+    const saved = localStorage.getItem(TREE_VIEW_KEY);
+    if (TREE_VIEW_MODES.includes(saved)) return saved;
+  } catch {
+    /* ignore */
+  }
+  return 'compact';
+}
+const viewMode = ref(loadViewMode());
+function toggleViewMode() {
+  const next = viewMode.value === 'card' ? 'compact' : 'card';
+  viewMode.value = next;
+  try {
+    localStorage.setItem(TREE_VIEW_KEY, next);
+  } catch {
+    /* ignore */
+  }
+}
 function setSortMode(mode) {
   if (!TREE_SORT_MODES.includes(mode)) return;
   sortMode.value = mode;
@@ -124,6 +153,15 @@ watch(
   { immediate: true },
 );
 
+// 递归监听整个工作区目录树（含嵌套子目录），外部创建/删除/修改文件时实时驱动侧栏增量刷新
+watch(
+  () => shell.dir,
+  (dir) => {
+    window.studio?.watchWorkspace?.(dir || null)?.catch?.(() => {});
+  },
+  { immediate: true },
+);
+
 async function refreshSingleDir(targetDir) {
   if (!shell.dir || !window.studio?.listDir) return;
   const startDir = shell.dir;
@@ -147,6 +185,17 @@ async function refreshSingleDir(targetDir) {
       openDirs.delete(matchedOpen);
       delete children[matchedOpen];
     }
+    return;
+  }
+  // 若变更目录的父级本身处于已展开状态（如新建/删除子文件夹），一并刷新其已展开父目录
+  const parentDir = String(targetDir || '').replace(/[\\/][^\\/]+$/, '');
+  if (parentDir && parentDir !== targetDir) {
+    if (samePath(parentDir, shell.dir)) {
+      await refreshSingleDir(shell.dir);
+    } else {
+      const parentOpen = [...openDirs].find((p) => samePath(p, parentDir));
+      if (parentOpen) await refreshSingleDir(parentOpen);
+    }
   }
 }
 
@@ -159,6 +208,7 @@ const stopFsWatch = window.studio?.onFsChanged?.((changedDir) => {
 onUnmounted(() => {
   clearTimeout(hoverExpandTimer);
   stopFsWatch?.();
+  window.studio?.watchWorkspace?.(null)?.catch?.(() => {});
 });
 
 async function toggle(path) {
@@ -218,6 +268,7 @@ function showContext(event, entry) {
 
 provide('fileTree', {
   openDirs,
+  viewMode,
   toggle,
   childrenOf,
   samePath,
@@ -319,6 +370,17 @@ function onRootDrop(event) {
           @drop="onRootDrop"
         >
           <span class="ft-root-name">{{ shell.dir.split(/[\\/]/).pop() || shell.dir }}</span>
+          <button
+            type="button"
+            class="ft-sort-btn"
+            :class="{ 'is-on': viewMode === 'card' }"
+            :title="viewMode === 'card' ? t('tree.viewCompactTip') : t('tree.viewCardTip')"
+            :aria-label="viewMode === 'card' ? t('tree.viewCompactTip') : t('tree.viewCardTip')"
+            @click.stop="toggleViewMode()"
+          >
+            <LayoutList v-if="viewMode === 'card'" :size="13" :stroke-width="1.8" />
+            <Rows3 v-else :size="13" :stroke-width="1.8" />
+          </button>
           <button
             type="button"
             class="ft-sort-btn"
