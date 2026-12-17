@@ -8,6 +8,7 @@
  *   3. 光标右移或输入超出右边界 -> 自动反向同步整块与底部滚动条位置。
  */
 import { ViewPlugin } from '@codemirror/view';
+import { syntaxTree } from '@codemirror/language';
 
 const BODY_SELECTOR = '.cm-line.cm-code-line:not(.cm-fence-open):not(.cm-fence-close)';
 
@@ -57,10 +58,13 @@ export const codeHorizontalScroll = ViewPlugin.fromClass(
     constructor(view) {
       this.view = view;
       this.rafId = 0;
+      this.restoreQueued = false;
       this.syncing = false;
-      this.blocks = []; // Array<{ lines, bar, maxOverflow, scrollLeft }>
+      this.blocks = []; // Array<{ lines, padRs, bar, maxOverflow, scrollLeft }>
       this.lineToBlock = new WeakMap();
       this.savedScrollByLine = new WeakMap();
+      this.expectedLineScroll = new WeakMap();
+      this.expectedBarScroll = new WeakMap();
 
       this.layer = document.createElement('div');
       this.layer.className = 'cm-code-hscroll-layer';
@@ -71,8 +75,15 @@ export const codeHorizontalScroll = ViewPlugin.fromClass(
         if (this.syncing) return;
         const target = e.target;
         if (!(target instanceof Element) || !target.classList.contains('cm-code-line')) return;
+        if (this.expectedLineScroll.has(target)) {
+          const exp = this.expectedLineScroll.get(target);
+          this.expectedLineScroll.delete(target);
+          if (Math.abs(target.scrollLeft - exp) <= 1) return;
+        }
+        if (target.scrollWidth <= target.clientWidth + 1) return;
         const block = this.lineToBlock.get(target);
         if (!block) return;
+        if (Math.abs(target.scrollLeft - block.scrollLeft) <= 0.5) return;
         this.applyBlockScroll(block, target.scrollLeft, target);
       };
 
@@ -125,6 +136,11 @@ export const codeHorizontalScroll = ViewPlugin.fromClass(
     }
 
     applyBlockScroll(block, rawLeft, sourceEl) {
+      // CM6 重建行节点时原 block.lines 可能脱链，先重建分组再同步
+      if (block.lines.some((line) => !line.isConnected)) {
+        this.sync();
+        return;
+      }
       const next = Math.max(0, Math.min(block.maxOverflow, Math.round(rawLeft)));
       block.scrollLeft = next;
       if (!this.savedScrollByLine) this.savedScrollByLine = new WeakMap();
@@ -132,11 +148,22 @@ export const codeHorizontalScroll = ViewPlugin.fromClass(
       try {
         if (block.bar && block.bar !== sourceEl && Math.abs(block.bar.scrollLeft - next) > 0.5) {
           block.bar.scrollLeft = next;
+          this.expectedBarScroll.set(block.bar, Math.round(block.bar.scrollLeft));
         }
-        for (const line of block.lines) {
+        for (let i = 0; i < block.lines.length; i++) {
+          const line = block.lines[i];
           this.savedScrollByLine.set(line, next);
+          // CM6 的 setAttrs() 在选区/高亮变化时会清空 .cm-line 的内联 style，滚动前必须补回 --code-pad-r
+          const padR = block.padRs?.[i] || 0;
+          if (padR > 0 && line.style.getPropertyValue('--code-pad-r') !== `${padR}px`) {
+            line.style.setProperty('--code-pad-r', `${padR}px`);
+          }
           if (line !== sourceEl && Math.abs(line.scrollLeft - next) > 0.5) {
             line.scrollLeft = next;
+            this.expectedLineScroll.set(line, Math.round(line.scrollLeft));
+          } else if (line === sourceEl && line.scrollLeft > block.maxOverflow + 0.5) {
+            line.scrollLeft = next;
+            this.expectedLineScroll.set(line, Math.round(line.scrollLeft));
           }
           // 必须使用每行真实生效后的 scrollLeft 补偿 ::before，确保序号列永远钉死在左缘 x=0
           const actual = Math.round(line.scrollLeft);
@@ -144,6 +171,49 @@ export const codeHorizontalScroll = ViewPlugin.fromClass(
         }
       } finally {
         this.syncing = false;
+      }
+    }
+
+    scheduleRestore() {
+      if (this.restoreQueued) return;
+      this.restoreQueued = true;
+      queueMicrotask(() => {
+        this.restoreQueued = false;
+        this.restoreLineStyles();
+      });
+    }
+
+    /**
+     * CM6 在 docView.update()（位于 ViewPlugin.update() 之后）会对重建的 LineTile 调用 setAttrs()，
+     * 清除 .cm-line 上未声明在 LineDecoration 中的内联 style（包括 --code-pad-r / --code-scroll-x）。
+     * 在微任务阶段（浏览器绘制之前）轻量恢复内联变量与 scrollLeft，避免短行失去可滚宽度。
+     */
+    restoreLineStyles() {
+      if (!this.view.contentDOM.isConnected || !this.isWrapOff()) return;
+      if (!this.blocks.length) return;
+      for (const block of this.blocks) {
+        for (let i = 0; i < block.lines.length; i++) {
+          const line = block.lines[i];
+          if (!line.isConnected) {
+            this.scheduleSync();
+            return;
+          }
+          const padR = block.padRs?.[i] || 0;
+          const padVal = `${padR}px`;
+          if (padR > 0 && line.style.getPropertyValue('--code-pad-r') !== padVal) {
+            line.style.setProperty('--code-pad-r', padVal);
+          }
+          const target = block.scrollLeft;
+          if (target > 0 && Math.abs(line.scrollLeft - target) > 0.5) {
+            line.scrollLeft = target;
+            this.expectedLineScroll.set(line, Math.round(line.scrollLeft));
+          }
+          const actual = Math.round(line.scrollLeft);
+          const xVal = `${actual}px`;
+          if (line.style.getPropertyValue('--code-scroll-x') !== xVal) {
+            line.style.setProperty('--code-scroll-x', xVal);
+          }
+        }
       }
     }
 
@@ -186,6 +256,19 @@ export const codeHorizontalScroll = ViewPlugin.fromClass(
       const scrollTop = scrollDOM.scrollTop;
       const scrollLeftBase = scrollDOM.scrollLeft;
 
+      if (!this.savedScrollByLine) this.savedScrollByLine = new WeakMap();
+      // 先在清零 --code-pad-r 前记录每组当前已滚距离，避免清零触发浏览器把短行 scrollLeft 夹回 0
+      const preScrolls = groups.map((lines) => {
+        let current = 0;
+        let saved = 0;
+        for (const l of lines) {
+          if (l.scrollLeft > current) current = l.scrollLeft;
+          const prev = this.savedScrollByLine.get(l) || 0;
+          if (prev > saved) saved = prev;
+        }
+        return current || saved;
+      });
+
       // 第一步：统一清零合成宽度，再批量测量每组真实内容宽度，避免读写交错导致多次重排
       for (const lines of groups) {
         for (const l of lines) {
@@ -193,12 +276,9 @@ export const codeHorizontalScroll = ViewPlugin.fromClass(
         }
       }
 
-      if (!this.savedScrollByLine) this.savedScrollByLine = new WeakMap();
-      const measured = groups.map((lines) => {
+      const measured = groups.map((lines, gIdx) => {
         let clientWidth = 0;
         let maxScrollWidth = 0;
-        let currentScroll = 0;
-        let saved = 0;
         const lineScrollWidths = [];
         for (const l of lines) {
           const cw = l.clientWidth;
@@ -206,9 +286,6 @@ export const codeHorizontalScroll = ViewPlugin.fromClass(
           lineScrollWidths.push(sw);
           if (cw > clientWidth) clientWidth = cw;
           if (sw > maxScrollWidth) maxScrollWidth = sw;
-          if (l.scrollLeft > currentScroll) currentScroll = l.scrollLeft;
-          const prev = this.savedScrollByLine.get(l) || 0;
-          if (prev > saved) saved = prev;
         }
         const lastRect = lines[lines.length - 1].getBoundingClientRect();
         return {
@@ -217,7 +294,7 @@ export const codeHorizontalScroll = ViewPlugin.fromClass(
           clientWidth,
           maxScrollWidth,
           maxOverflow: Math.max(0, maxScrollWidth - clientWidth),
-          initialScroll: currentScroll || saved,
+          initialScroll: preScrolls[gIdx] || 0,
           lastRect,
         };
       });
@@ -247,8 +324,10 @@ export const codeHorizontalScroll = ViewPlugin.fromClass(
         spacer.style.width = `${spacerWidth}px`;
         bar.appendChild(spacer);
 
+        const padRs = [];
         const block = {
           lines: info.lines,
+          padRs,
           bar,
           maxOverflow: info.maxOverflow,
           scrollLeft: Math.min(info.initialScroll, info.maxOverflow),
@@ -257,6 +336,11 @@ export const codeHorizontalScroll = ViewPlugin.fromClass(
         bar.addEventListener('mousedown', (e) => e.stopPropagation());
         bar.addEventListener('scroll', () => {
           if (this.syncing) return;
+          if (this.expectedBarScroll.has(bar)) {
+            const exp = this.expectedBarScroll.get(bar);
+            this.expectedBarScroll.delete(bar);
+            if (Math.abs(bar.scrollLeft - exp) <= 1) return;
+          }
           this.applyBlockScroll(block, bar.scrollLeft, bar);
         });
 
@@ -264,6 +348,7 @@ export const codeHorizontalScroll = ViewPlugin.fromClass(
           const l = info.lines[i];
           // 短行通过行内 ::after 补齐右侧可滚宽度，确保整块所有行都能滚动到 maxOverflow 并保持列对齐
           const padR = info.lineScrollWidths[i] < info.maxScrollWidth ? info.maxScrollWidth : 0;
+          padRs.push(padR);
           l.style.setProperty('--code-pad-r', `${padR}px`);
           this.lineToBlock.set(l, block);
         }
@@ -279,8 +364,21 @@ export const codeHorizontalScroll = ViewPlugin.fromClass(
     }
 
     update(vu) {
-      if (vu.docChanged || vu.viewportChanged || vu.geometryChanged) {
+      if (!this.isWrapOff()) {
+        if (this.layer.childNodes.length || this.blocks.length) {
+          this.scheduleSync();
+        }
+        return;
+      }
+      const treeChanged = syntaxTree(vu.startState) !== syntaxTree(vu.state);
+      if (vu.docChanged || vu.viewportChanged || vu.geometryChanged || treeChanged) {
         this.scheduleSync();
+      }
+      if (
+        this.blocks.length &&
+        (vu.selectionSet || vu.focusChanged || treeChanged || vu.docChanged || vu.transactions.length > 0)
+      ) {
+        this.scheduleRestore();
       }
     }
 

@@ -645,6 +645,11 @@ export function buildInline(view, screenWindow = null) {
         }
 
         if (name === 'Blockquote') {
+          // 只标最外层引用；嵌套引用属于同一引用块内部，不再重复挂 cm-quote-first/last，
+          // 否则首尾的 var(--bg) 边框会把外层引用竖线和底色从中截断。
+          for (let p = node.parent; p; p = p.parent) {
+            if (p.name === 'Blockquote') return;
+          }
           const a = doc.lineAt(from).number;
           const b = doc.lineAt(Math.max(from, to - 1)).number;
           // 没有 > 的懒续行虽然还在引用节点里，视觉上不当成引用，否则下一行会跟着带背景。

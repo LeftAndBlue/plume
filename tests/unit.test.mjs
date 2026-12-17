@@ -116,7 +116,7 @@ import { DetailsWidget, HrWidget, PageBreakWidget, TaskWidget, TocWidget } from 
 import { FenceChipWidget, FenceLangWidget } from '../src/editor/widgets/fence-widget.js';
 import { ImageWidget, computeImageDoubleClickZoom, openImageLightbox } from '../src/editor/widgets/image-widget.js';
 import { ensureCodeLanguageLoaded, highlightCodeHtml, preloadCodeLanguages } from '../src/editor/code-highlight-html.js';
-import { groupCodeBodyLines, resolveHorizontalWheelDelta } from '../src/editor/code-scroll.js';
+import { codeHorizontalScroll, groupCodeBodyLines, resolveHorizontalWheelDelta } from '../src/editor/code-scroll.js';
 import { FootnoteDefWidget, FrontMatterWidget, MermaidWidget, computeFrontMatterFieldUpdate } from '../src/editor/rich-widgets.js';
 import { extractMarkdownTags, filterTagEntries, isValidTagToken } from '../src/editor/knowledge-graph.js';
 import { createEditorContext } from '../src/editor/editor-context.js';
@@ -5248,6 +5248,59 @@ test('Details 折叠块内 Markdown 富渲染、FrontMatter 原地属性写回�
   assert.equal(pbA.eq(pbB), true);
 });
 
+test('嵌套引用仅最外层 Blockquote 挂 cm-quote-first/last，内部竖线与底色保持连贯不截断', () => {
+  const md = [
+    '> 普通引用',
+    '> 1',
+    '> > 嵌套引用',
+    '',
+    '> 外层上文',
+    '> > 嵌套引用',
+    '> > > 三层嵌套',
+    '>',
+    '> 外层下文',
+  ].join('\n');
+  const st = EditorState.create({
+    doc: md,
+    selection: { anchor: 0 },
+    extensions: [markdown({ base: markdownLanguage })],
+  });
+  const r = buildInline({ state: st, visibleRanges: [{ from: 0, to: st.doc.length }] });
+  const classesByLine = new Map();
+  const it = r.deco.iter();
+  while (it.value) {
+    if (it.value.spec.class && it.from === it.to) {
+      const ln = st.doc.lineAt(it.from).number;
+      const set = classesByLine.get(ln) || new Set();
+      for (const cls of it.value.spec.class.split(/\s+/)) if (cls) set.add(cls);
+      classesByLine.set(ln, set);
+    }
+    it.next();
+  }
+  const has = (ln, cls) => !!classesByLine.get(ln)?.has(cls);
+
+  // 第一组：> 普通引用 / > 1 / > > 嵌套引用
+  assert.equal(has(1, 'cm-quote-first'), true);
+  assert.equal(has(1, 'cm-quote-last'), false);
+  assert.equal(has(2, 'cm-quote-first'), false);
+  assert.equal(has(2, 'cm-quote-last'), false);
+  assert.equal(has(3, 'cm-quote'), true);
+  assert.equal(has(3, 'cm-qd-2'), true);
+  assert.equal(has(3, 'cm-quote-first'), false, '嵌套引用首行不得额外挂 cm-quote-first 截断外层竖线');
+  assert.equal(has(3, 'cm-quote-last'), true);
+
+  // 第二组：中间含二层与三层嵌套引用
+  assert.equal(has(5, 'cm-quote-first'), true);
+  assert.equal(has(6, 'cm-qd-2'), true);
+  assert.equal(has(6, 'cm-quote-first'), false);
+  assert.equal(has(6, 'cm-quote-last'), false);
+  assert.equal(has(7, 'cm-qd-3'), true);
+  assert.equal(has(7, 'cm-quote-first'), false);
+  assert.equal(has(7, 'cm-quote-last'), false);
+  assert.equal(has(9, 'cm-quote-first'), false);
+  assert.equal(has(9, 'cm-quote-last'), true);
+});
+
 test('#fmt-pop 文字/背景配色合并切换与 Callout 类型一键包裹/切换/解包', () => {
   // 1. applyInlineColorRange：文字色 + 背景色无嵌套合并、同色再次点击取消、一键清空
   const red = applyInlineColorRange('重点结论', '#dc2626', 'color');
@@ -5390,4 +5443,161 @@ test('代码块关闭折行时的整块横向滚动分组与 Shift+滚轮/触控
   assert.equal(resolveHorizontalWheelDelta({ deltaX: 48, deltaY: 0, shiftKey: false }), 48);
   assert.equal(resolveHorizontalWheelDelta({ deltaX: 0, deltaY: 120, shiftKey: true }), 120);
   assert.equal(resolveHorizontalWheelDelta({ deltaX: 0, deltaY: 120, shiftKey: false }), 0);
+});
+
+test('codeHorizontalScroll 在 CM6 选区重绘清空内联 style 后自动恢复整块同步宽度，且异步 scroll 回声不倒拉滚动条', async () => {
+  const prevDoc = globalThis.document;
+  const prevEl = globalThis.Element;
+  const prevRAF = globalThis.requestAnimationFrame;
+  const prevCancelRAF = globalThis.cancelAnimationFrame;
+
+  class MockElement {
+    constructor(classes = [], baseSw = 660) {
+      this._classes = new Set(classes);
+      this.classList = {
+        contains: (c) => this._classes.has(c),
+        add: (c) => this._classes.add(c),
+        remove: (c) => this._classes.delete(c),
+      };
+      this.isConnected = true;
+      this.clientWidth = 660;
+      this._baseSw = baseSw;
+      this._scrollLeft = 0;
+      this._props = new Map();
+      this._listeners = new Map();
+      this.children = [];
+      this.childNodes = this.children;
+      this.style = {
+        setProperty: (k, v) => {
+          this._props.set(k, String(v));
+          // 模拟浏览器：若短行被清空 --code-pad-r，其 scrollLeft 会被夹回 0
+          if (k === '--code-pad-r' && v === '0px' && this._baseSw <= this.clientWidth) {
+            this._scrollLeft = 0;
+          }
+        },
+        getPropertyValue: (k) => this._props.get(k) || '',
+        removeProperty: (k) => {
+          this._props.delete(k);
+          if (k === '--code-pad-r' && this._baseSw <= this.clientWidth) {
+            this._scrollLeft = 0;
+          }
+        },
+      };
+    }
+    get scrollWidth() {
+      const pad = parseFloat(this._props.get('--code-pad-r')) || 0;
+      return pad > 0 ? this._baseSw + pad : this._baseSw;
+    }
+    get scrollLeft() {
+      return this._scrollLeft;
+    }
+    set scrollLeft(v) {
+      const max = Math.max(0, this.scrollWidth - this.clientWidth);
+      this._scrollLeft = Math.max(0, Math.min(max, v));
+    }
+    set textContent(v) {
+      if (v === '') this.children.length = 0;
+    }
+    setAttribute() {}
+    appendChild(child) {
+      if (child?._isFrag) {
+        for (const c of child.children) this.children.push(c);
+      } else {
+        this.children.push(child);
+      }
+      return child;
+    }
+    remove() {}
+    getBoundingClientRect() {
+      return { left: 100, top: 100, bottom: 260, right: 760, width: 660, height: 160 };
+    }
+    querySelectorAll() { return []; }
+    addEventListener(type, fn) {
+      if (!this._listeners.has(type)) this._listeners.set(type, []);
+      this._listeners.get(type).push(fn);
+    }
+    removeEventListener(type, fn) {
+      const list = this._listeners.get(type);
+      if (list) this._listeners.set(type, list.filter((f) => f !== fn));
+    }
+    dispatch(type, ev = {}) {
+      for (const fn of this._listeners.get(type) || []) fn({ target: this, preventDefault() {}, stopPropagation() {}, ...ev });
+    }
+  }
+
+  const line1 = new MockElement(['cm-line', 'cm-code-line', 'cm-code-body-first'], 660);
+  const line2 = new MockElement(['cm-line', 'cm-code-line'], 960); // 超长行 maxOverflow = 300
+  const line3 = new MockElement(['cm-line', 'cm-code-line', 'cm-code-body-last'], 660);
+  const contentDOM = new MockElement();
+  contentDOM.children = [line1, line2, line3];
+  const scrollDOM = new MockElement();
+  scrollDOM.scrollTop = 0;
+  const dom = new MockElement();
+
+  globalThis.Element = MockElement;
+  globalThis.requestAnimationFrame = (cb) => { cb(); return 1; };
+  globalThis.cancelAnimationFrame = () => {};
+  globalThis.document = {
+    documentElement: { dataset: { codeWrap: '0', codeLn: '1' } },
+    createElement: () => new MockElement(),
+    createDocumentFragment: () => ({ _isFrag: true, children: [], appendChild(c) { this.children.push(c); } }),
+  };
+
+  try {
+    const view = { contentDOM, scrollDOM, dom };
+    const plugin = codeHorizontalScroll.create(view);
+    assert.equal(plugin.blocks.length, 1);
+    const block = plugin.blocks[0];
+    // bar 是真实 MockElement，手动把其 scrollWidth 设为可滚
+    block.bar._baseSw = 1000;
+
+    // 1. 拖拽底部滚动条到 120px：短行与长行全部同步到 120px
+    block.bar.scrollLeft = 120;
+    block.bar.dispatch('scroll');
+    assert.equal(line1.scrollLeft, 120);
+    assert.equal(line2.scrollLeft, 120);
+    assert.equal(line3.scrollLeft, 120);
+
+    // 2. 模拟 CM6 在 selectionSet 后调用 setAttrs() 清空所有代码行内联 style
+    const st = EditorState.create({ doc: 'a' });
+    plugin.update({
+      startState: st,
+      state: st,
+      docChanged: false,
+      viewportChanged: false,
+      geometryChanged: false,
+      selectionSet: true,
+      focusChanged: false,
+      transactions: [{}],
+    });
+    // docView.update() 在 ViewPlugin.update() 之后执行 setAttrs()，清空 style
+    for (const l of [line1, line2, line3]) {
+      l._props.clear();
+      if (l._baseSw <= l.clientWidth) l._scrollLeft = 0;
+    }
+
+    // 微任务立即恢复 --code-pad-r 与 scrollLeft，阻止短行失去横向滚动能力
+    await Promise.resolve();
+    assert.equal(line1.style.getPropertyValue('--code-pad-r'), '960px');
+    assert.equal(line3.style.getPropertyValue('--code-pad-r'), '960px');
+    assert.equal(line1.scrollLeft, 120);
+    assert.equal(line3.scrollLeft, 120);
+
+    // 3. 继续拖拽底部滚动条到 220px：所有行同步跟进，且异步回声不倒拉
+    block.bar.scrollLeft = 220;
+    block.bar.dispatch('scroll');
+    assert.equal(line1.scrollLeft, 220);
+    assert.equal(line2.scrollLeft, 220);
+    assert.equal(line3.scrollLeft, 220);
+    // 模拟 line1 异步派发 scroll 回声
+    contentDOM.dispatch('scroll', { target: line1 });
+    assert.equal(block.bar.scrollLeft, 220);
+
+    plugin.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.Element = prevEl;
+    globalThis.requestAnimationFrame = prevRAF;
+    globalThis.cancelAnimationFrame = prevCancelRAF;
+  }
 });

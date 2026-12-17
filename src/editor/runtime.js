@@ -267,55 +267,6 @@ function bindViewScrollSync(targetView) {
   targetView.dom.addEventListener("mouseup", () =>
     requestAnimationFrame(() => placeFmtPop(targetView)),
   );
-
-  // 代码块不跟着整页折行。滚动其中一行时，同一块里的其它行跟着走，只在最后一行露出滚动条。
-  // 加重入锁与 rAF 合并，防止给兄弟行赋 scrollLeft 触发 O(L²) 级联 scroll 事件。
-  let syncingCodeScroll = false;
-  let pendingCodeLine = null;
-  targetView.dom.addEventListener(
-    "scroll",
-    (event) => {
-      if (syncingCodeScroll) return;
-      const line = event.target;
-      if (!(line instanceof Element) || !line.classList.contains("cm-code-line")) return;
-      if (line.classList.contains("cm-fence-open") || line.classList.contains("cm-fence-close")) return;
-      pendingCodeLine = line;
-      requestAnimationFrame(() => {
-        const src = pendingCodeLine;
-        pendingCodeLine = null;
-        if (!src || !src.isConnected) return;
-        const left = src.scrollLeft;
-        const group = [];
-        let node = src;
-        while (
-          (node = node.previousElementSibling) &&
-          node.classList.contains("cm-code-line") &&
-          !node.classList.contains("cm-fence-open")
-        ) {
-          group.push(node);
-        }
-        node = src;
-        while (
-          (node = node.nextElementSibling) &&
-          node.classList.contains("cm-code-line") &&
-          !node.classList.contains("cm-fence-close")
-        ) {
-          group.push(node);
-        }
-        syncingCodeScroll = true;
-        try {
-          for (const other of group) {
-            if (other.scrollLeft !== left) other.scrollLeft = left;
-          }
-        } finally {
-          requestAnimationFrame(() => {
-            syncingCodeScroll = false;
-          });
-        }
-      });
-    },
-    true,
-  );
 }
 bindViewScrollSync(view);
 
