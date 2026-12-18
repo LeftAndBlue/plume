@@ -47,7 +47,7 @@ function extractWebViewVersion(userAgent) {
 
 /** 格式化将要预填进 GitHub Issue「运行环境」字段的文本。 */
 export function formatEnvironmentBlock({
-  version = '0.5.0',
+  version = '0.5.1',
   platform = 'windows',
   arch = '',
   tauri = '2',
@@ -182,7 +182,7 @@ function formatMemoryLogsFallback() {
 export async function openFeedbackModal({ openSheet, flash, openLogs }) {
   const info = (await window.studio?.info?.().catch(() => null)) || {};
   const environment = formatEnvironmentBlock({
-    version: info.version || '0.5.0',
+    version: info.version || '0.5.1',
     platform: info.platform || 'windows',
     arch: info.arch || '',
     tauri: info.tauri || '2',
