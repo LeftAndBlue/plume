@@ -2,7 +2,7 @@
  * 通用弹层底座（openSheet / closeSettings）、主题商店与许可弹窗（从 runtime.js 抽离）。
  * 原独立「设置」页与「图床设置」弹窗已拆分整合进功能菜单（文件 / 视图 / 图片 / 主题）。
  */
-import { THEMES, applyTheme, currentThemeId } from './theme.js';
+import { applyTheme, currentThemeId, getAllThemes, reloadCustomThemes } from './theme.js';
 import { t } from '../i18n.js';
 
 const LICENSE_TEXT = [
@@ -31,7 +31,7 @@ Copyright (c) 2026 LeftAndBlue. All rights reserved.
   "Tauri、CodeMirror、Lezer、KaTeX、Mermaid、Vue、Lucide。",
 ].join("\n");
 
-export function createSettingsModal() {
+export function createSettingsModal({ onCustomizeTheme = null, onImportTheme = null } = {}) {
   let sheetOnClose = null;
   let sheetClosable = true;
   let lastFocusedEl = null;
@@ -118,29 +118,97 @@ export function createSettingsModal() {
   }
 
   function openThemeStore() {
-    const current = currentThemeId();
-    const cards = THEMES.map((th) => {
-      const [paper, accent, ink] = th.swatch;
-      return `<button type="button" class="theme-card${th.id === current ? " is-on" : ""}" data-theme="${th.id}">
-      <span class="theme-swatch" style="background:${paper};color:${ink}"><i style="background:${accent}"></i>Aa</span>
-      <span>${th.label}</span>
-    </button>`;
-    }).join("");
-    openSheet(
-      t("themeStore.title"),
-      `<div class="theme-grid">${cards}</div>
-     <div class="settings-actions"><button type="button" id="theme-folder" class="settings-btn">${t("themeStore.openFolder")}</button></div>
-     <p class="settings-note">${t("themeStore.note")}</p>`,
-    );
-    document.getElementById("settings-body")?.querySelectorAll("[data-theme]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        applyTheme(btn.dataset.theme);
-        document.querySelectorAll(".theme-card").forEach((card) => {
-          card.classList.toggle("is-on", card.dataset.theme === btn.dataset.theme);
+    const renderBody = (body) => {
+      const current = currentThemeId();
+      const themes = getAllThemes();
+      const grid = document.createElement("div");
+      grid.className = "theme-grid";
+
+      for (const th of themes) {
+        const [paper, accent, ink] = th.swatch;
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = `theme-card${th.id === current ? " is-on" : ""}`;
+        card.dataset.theme = th.id;
+
+        const sw = document.createElement("span");
+        sw.className = "theme-swatch";
+        sw.style.background = paper;
+        sw.style.color = ink;
+        const dot = document.createElement("i");
+        dot.style.background = accent;
+        sw.append(dot, document.createTextNode("Aa"));
+
+        const titleWrap = document.createElement("span");
+        titleWrap.className = "theme-card-label";
+        titleWrap.textContent = th.label;
+
+        card.append(sw, titleWrap);
+        if (th.custom) {
+          const badge = document.createElement("span");
+          badge.className = "theme-card-badge";
+          badge.textContent = t("themeStore.customBadge");
+          card.appendChild(badge);
+        }
+
+        card.addEventListener("click", () => {
+          applyTheme(th.id);
+          grid.querySelectorAll(".theme-card").forEach((c) => {
+            c.classList.toggle("is-on", c.dataset.theme === th.id);
+          });
         });
+        grid.appendChild(card);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "settings-actions";
+
+      if (onCustomizeTheme) {
+        const newBtn = document.createElement("button");
+        newBtn.type = "button";
+        newBtn.className = "settings-btn is-primary";
+        newBtn.textContent = t("themeStore.newCustom");
+        newBtn.addEventListener("click", () => onCustomizeTheme());
+        actions.appendChild(newBtn);
+      }
+      if (onImportTheme) {
+        const importBtn = document.createElement("button");
+        importBtn.type = "button";
+        importBtn.className = "settings-btn";
+        importBtn.textContent = t("themeStore.importCss");
+        importBtn.addEventListener("click", async () => {
+          const ok = await onImportTheme();
+          if (ok) openThemeStore();
+        });
+        actions.appendChild(importBtn);
+      }
+
+      const reloadBtn = document.createElement("button");
+      reloadBtn.type = "button";
+      reloadBtn.className = "settings-btn";
+      reloadBtn.textContent = t("themeStore.reloadCss");
+      reloadBtn.addEventListener("click", async () => {
+        await reloadCustomThemes();
+        openThemeStore();
       });
-    });
-    document.getElementById("theme-folder")?.addEventListener("click", () => window.studio?.openThemeFolder());
+      actions.appendChild(reloadBtn);
+
+      const folderBtn = document.createElement("button");
+      folderBtn.type = "button";
+      folderBtn.id = "theme-folder";
+      folderBtn.className = "settings-btn";
+      folderBtn.textContent = t("themeStore.openFolder");
+      folderBtn.addEventListener("click", () => window.studio?.openThemeFolder());
+      actions.appendChild(folderBtn);
+
+      const note = document.createElement("p");
+      note.className = "settings-note";
+      note.textContent = t("themeStore.note");
+
+      body.append(grid, actions, note);
+    };
+
+    openSheet(t("themeStore.title"), renderBody);
   }
 
   function closeSettings({ force = false } = {}) {

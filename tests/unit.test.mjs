@@ -43,6 +43,20 @@ import { fitLine, lineVerticalBounds, trimVertical } from '../src/editor/selecti
 import { createFsOpsUI } from '../src/editor/fs-ops-ui.js';
 import { THEMES, DARK_THEME_IDS } from '../src/editor/theme-catalog.js';
 import {
+  colorToHexInput,
+  deriveCompanionTokens,
+  escapeStyleTagCss,
+  isColorDark,
+  isValidCustomThemeId,
+  parseCssVars,
+  parseCustomThemeCss,
+  rewriteBaseThemeCssForId,
+  serializeCustomThemeCss,
+  slugifyThemeId,
+  validateImportedThemeCss,
+} from '../src/editor/custom-theme.js';
+import { CUSTOM_THEMES_KEY } from '../src/editor/storage-keys.js';
+import {
   clampPan,
   computeFitTransform,
   computeInitialMermaidLayout,
@@ -5985,4 +5999,104 @@ test('Issue #11：多标签禁止压缩宽度，溢出显示左右滑动箭头�
   assert.ok(tabsVue.includes('class="document-tabs-strip"') && tabsVue.includes('scrollTabs(-1)') && tabsVue.includes('scrollTabs(1)'));
   const tabRule = /\.document-tab\s*\{([^}]*)\}/.exec(chromeCss);
   assert.ok(tabRule && /flex:\s*0\s+0\s+auto/.test(tabRule[1]) && !/min-width:\s*0\s*;/.test(tabRule[1]), '标签必须禁止收缩并保留最小可读宽度');
+});
+
+test('自定义主题引擎：ID 校验、派生色计算、序列化往返、重写与安全转义', () => {
+  assert.equal(isValidCustomThemeId('aurora'), true);
+  assert.equal(isValidCustomThemeId('mint-morning_2'), true);
+  assert.equal(isValidCustomThemeId('base'), false);
+  assert.equal(isValidCustomThemeId('white'), false);
+  assert.equal(isValidCustomThemeId('night'), false);
+  assert.equal(isValidCustomThemeId('../bad'), false);
+  assert.equal(isValidCustomThemeId('Upper'), false);
+
+  const taken = new Set(['custom', 'aurora']);
+  assert.equal(slugifyThemeId('Aurora', taken), 'aurora-1');
+  assert.equal(slugifyThemeId('薄荷晨光', taken), 'custom-1');
+  assert.equal(slugifyThemeId('white', taken), 'white-1');
+
+  assert.equal(colorToHexInput('#abc'), '#aabbcc');
+  assert.equal(colorToHexInput('rgb(37, 99, 235)'), '#2563eb');
+  assert.equal(isColorDark('#1c2028'), true);
+  assert.equal(isColorDark('#ffffff'), false);
+
+  const baseVars = {
+    '--bg': '#ffffff',
+    '--bg-soft': '#f4f6f8',
+    '--chrome-bg': '#f3f5f8',
+    '--text': '#2c3440',
+    '--accent': '#2563eb',
+    '--accent-soft': 'rgba(37, 99, 235, 0.1)',
+    '--border': '#e4e9f0',
+    '--code-bg': '#f5f7fa',
+  };
+  const derived = deriveCompanionTokens(
+    { '--accent': '#10b981', '--bg': '#fefefe' },
+    baseVars,
+    false,
+    new Set(['--accent', '--bg']),
+  );
+  assert.equal(derived['--caret'], '#10b981');
+  assert.ok(derived['--accent-soft'].includes('16, 185, 129'), '改动强调色应自动派生 --accent-soft');
+  assert.ok(derived['--sel-bg'].includes('16, 185, 129'), '改动强调色应自动派生 --sel-bg');
+
+  const derivedKeepExplicit = deriveCompanionTokens(
+    { '--accent': '#10b981', '--accent-soft': 'rgba(1, 2, 3, 0.5)' },
+    baseVars,
+    false,
+    new Set(['--accent', '--accent-soft']),
+  );
+  assert.equal(derivedKeepExplicit['--accent-soft'], 'rgba(1, 2, 3, 0.5)', '显式指定的派生项不应被覆盖');
+
+  const cssText = serializeCustomThemeCss(
+    {
+      id: 'mint-dawn',
+      label: '薄荷晨光',
+      base: 'white',
+      dark: false,
+      tokens: derived,
+      fontStyle: 'serif',
+      h1Align: 'center',
+      extraCss: '.cm-heading-1 { letter-spacing: 0.03em; }',
+    },
+    baseVars,
+  );
+  assert.ok(cssText.includes(':root[data-theme="mint-dawn"]'));
+  assert.ok(cssText.includes('@plume-custom-css'));
+
+  const parsed = parseCustomThemeCss('mint-dawn', cssText, { white: baseVars });
+  assert.equal(parsed.label, '薄荷晨光');
+  assert.equal(parsed.base, 'white');
+  assert.equal(parsed.dark, false);
+  assert.equal(parsed.fontStyle, 'serif');
+  assert.equal(parsed.h1Align, 'center');
+  assert.equal(parsed.tokens['--accent'], '#10b981');
+  assert.ok(parsed.extraCss.includes('letter-spacing: 0.03em'));
+
+  const externalRaw = `:root[data-theme="ext"] { --bg: #181c24; --accent: #f59e0b; --text: #e5e7eb; }\n.cm-line { color: red; }`;
+  const externalParsed = parseCustomThemeCss('ext', externalRaw, { night: { '--bg': '#1c2028' } });
+  assert.equal(externalParsed.dark, true, '外部无元信息 CSS 应按 --bg 亮度自动推断深浅模式');
+  assert.deepEqual(externalParsed.swatch, ['#181c24', '#f59e0b', '#e5e7eb']);
+  assert.equal(externalParsed.extraCss, '.cm-line { color: red; }');
+  assert.equal(parseCssVars(externalRaw)['--accent'], '#f59e0b');
+
+  const whiteSample = ':root[data-theme="white"],\n:root:not([data-theme]) {\n  --bg: #fff;\n}';
+  const rewritten = rewriteBaseThemeCssForId(whiteSample, 'mint-dawn');
+  assert.equal(rewritten.includes(':root:not([data-theme])'), false);
+  assert.ok(rewritten.includes(':root[data-theme="mint-dawn"]'));
+
+  assert.equal(escapeStyleTagCss('a</STYLE>b'), 'a<\\/style>b');
+
+  const imported = validateImportedThemeCss('white.css', ':root[data-theme="white"] { --bg: #fafafa; }', new Set(['white']));
+  assert.equal(imported.id, 'white-1');
+  assert.ok(imported.css.includes(':root[data-theme="white-1"]'));
+  assert.throws(() => validateImportedThemeCss('empty.css', '   '), /为空/);
+});
+
+test('自定义主题接入命令面板与设置备份白名单', () => {
+  assert.ok(SETTINGS_KEYS.includes(CUSTOM_THEMES_KEY), 'SETTINGS_KEYS 应包含浏览器端自定义主题键');
+  const cmds = buildPaletteCommands().map((c) => c.cmd);
+  assert.ok(cmds.includes('theme-customize'));
+  assert.ok(cmds.includes('theme-import'));
+  assert.ok(cmds.includes('theme-reload'));
 });

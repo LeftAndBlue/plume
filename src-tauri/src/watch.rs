@@ -22,6 +22,8 @@ pub struct WatchState {
     last_hash: Arc<Mutex<Option<u64>>>,
     workspace_watcher: Mutex<Option<RecommendedWatcher>>,
     watched_workspace: Arc<Mutex<Option<PathBuf>>>,
+    theme_watcher: Mutex<Option<RecommendedWatcher>>,
+    watched_themes_dir: Arc<Mutex<Option<PathBuf>>>,
 }
 
 impl Default for WatchState {
@@ -33,6 +35,8 @@ impl Default for WatchState {
             last_hash: Arc::new(Mutex::new(None)),
             workspace_watcher: Mutex::new(None),
             watched_workspace: Arc::new(Mutex::new(None)),
+            theme_watcher: Mutex::new(None),
+            watched_themes_dir: Arc::new(Mutex::new(None)),
         }
     }
 }
@@ -308,6 +312,85 @@ pub fn watch_workspace(app: &AppHandle, dir: Option<String>) -> Result<(), Strin
     Ok(())
 }
 
+fn is_relevant_theme_watch_path(changed: &Path) -> bool {
+    let Some(name) = changed.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    if name.starts_with('.') || name.ends_with(".tmp") {
+        return false;
+    }
+    changed
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("css"))
+}
+
+/// 监听用户主题目录（非递归）：仅关心 `.css` 文件变化，300ms 去抖后派发 `themes-changed`。
+pub fn watch_themes(app: &AppHandle, dir: PathBuf) -> Result<(), String> {
+    let state = app.state::<WatchState>();
+    if let Ok(cur) = state.watched_themes_dir.lock() {
+        if cur.as_deref().is_some_and(|a| same_path(a, &dir)) {
+            return Ok(());
+        }
+    }
+    *state.theme_watcher.lock().map_err(|e| e.to_string())? = None;
+    *state.watched_themes_dir.lock().map_err(|e| e.to_string())? = None;
+    if !dir.is_dir() {
+        return Ok(());
+    }
+
+    let (tx, rx) = channel::<notify::Result<Event>>();
+    let mut watcher = notify::recommended_watcher(move |res| {
+        let _ = tx.send(res);
+    })
+    .map_err(|e| e.to_string())?;
+    watcher
+        .watch(&dir, RecursiveMode::NonRecursive)
+        .map_err(|e| e.to_string())?;
+
+    *state.watched_themes_dir.lock().map_err(|e| e.to_string())? = Some(dir.clone());
+    *state.theme_watcher.lock().map_err(|e| e.to_string())? = Some(watcher);
+
+    let watched_dir = Arc::clone(&state.watched_themes_dir);
+    let app_handle = app.clone();
+    std::thread::spawn(move || {
+        let mut dirty_at: Option<Instant> = None;
+        loop {
+            match rx.recv_timeout(Duration::from_millis(140)) {
+                Ok(Ok(event)) => {
+                    let interesting = matches!(
+                        event.kind,
+                        EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
+                    );
+                    if !interesting {
+                        continue;
+                    }
+                    if event.paths.iter().any(|p| is_relevant_theme_watch_path(p)) {
+                        dirty_at = Some(Instant::now());
+                    }
+                }
+                Ok(Err(_)) => continue,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+            if let Some(at) = dirty_at {
+                if at.elapsed() >= Duration::from_millis(300) {
+                    dirty_at = None;
+                    let _ = app_handle.emit("themes-changed", ());
+                }
+            }
+            let still_same = watched_dir
+                .lock()
+                .map(|g| g.as_deref().is_some_and(|cur| same_path(cur, &dir)))
+                .unwrap_or(false);
+            if !still_same {
+                break;
+            }
+        }
+    });
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -335,5 +418,14 @@ mod tests {
         assert!(is_ignored_watch_path(root, Path::new(r"C:\workspace\node_modules\pkg\a.md")));
         assert!(is_ignored_watch_path(root, Path::new(r"C:\workspace\sub\.note.md.123.456.tmp")));
         assert!(!is_ignored_watch_path(root, Path::new(r"C:\workspace\sub\chapter1.md")));
+    }
+
+    #[test]
+    fn relevant_theme_watch_path_filters_temp_hidden_and_non_css() {
+        assert!(is_relevant_theme_watch_path(Path::new(r"C:\themes\aurora.css")));
+        assert!(is_relevant_theme_watch_path(Path::new(r"C:\themes\BASE.CSS")));
+        assert!(!is_relevant_theme_watch_path(Path::new(r"C:\themes\.aurora.css.1.2.tmp")));
+        assert!(!is_relevant_theme_watch_path(Path::new(r"C:\themes\.DS_Store")));
+        assert!(!is_relevant_theme_watch_path(Path::new(r"C:\themes\readme.txt")));
     }
 }

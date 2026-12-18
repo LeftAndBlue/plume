@@ -155,16 +155,61 @@ fn system_proxy() -> Option<String> {
 
 const BASE_TEMPLATE: &str = r#"/* Plume 用户自定义 CSS
  * 只影响编辑器外观，不动交互逻辑。
- * 保存后回编辑器按「应用 CSS」生效。
+ * 保存后会自动热重载生效，也可在菜单中点击「重新加载主题 CSS」。
  * 示例：
  * :root { --text: #1f2937; --accent: #7c3aed; }
  * .cm-content { font-size: 17px; }
  */
 "#;
 
-#[tauri::command]
-fn theme_paths(app: AppHandle) -> Result<HashMap<String, String>, String> {
-    let dir = user_theme_dir(&app).map_err(cmd_err)?;
+const MAX_THEME_CSS_BYTES: usize = 512 * 1024;
+
+#[derive(Serialize)]
+struct ThemeCssFile {
+    id: String,
+    path: String,
+    css: String,
+    builtin: bool,
+    mtime_ms: u128,
+}
+
+#[derive(Serialize)]
+struct ThemeFilesPayload {
+    dir: String,
+    base_css: String,
+    base_path: String,
+    overrides: HashMap<String, String>,
+    customs: Vec<ThemeCssFile>,
+}
+
+#[derive(Serialize)]
+struct PickedThemeFile {
+    name: String,
+    css: String,
+}
+
+fn is_builtin_theme_id(id: &str) -> bool {
+    THEME_IDS.contains(&id)
+}
+
+fn is_valid_custom_theme_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    if bytes.is_empty() || bytes.len() > 48 {
+        return false;
+    }
+    if id == "base" || is_builtin_theme_id(id) {
+        return false;
+    }
+    let first = bytes[0];
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+fn ensure_theme_templates(dir: &std::path::Path) -> HashMap<String, String> {
     let mut out = HashMap::new();
     let base = dir.join("base.css");
     if !base.exists() {
@@ -181,7 +226,159 @@ fn theme_paths(app: AppHandle) -> Result<HashMap<String, String>, String> {
         }
         out.insert(name.to_string(), f.to_string_lossy().to_string());
     }
-    Ok(out)
+    out
+}
+
+fn collect_theme_files_from_dir(dir: &std::path::Path) -> Result<ThemeFilesPayload, AnyErr> {
+    ensure_theme_templates(dir);
+    let base_path = dir.join("base.css");
+    let mut base_css = String::new();
+    let mut overrides = HashMap::new();
+    let mut customs = Vec::new();
+
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for ent in entries.flatten() {
+            if ent.file_type().is_ok_and(|ft| ft.is_symlink()) {
+                continue;
+            }
+            let path = ent.path();
+            let Ok(meta) = ent.metadata() else { continue };
+            if !meta.is_file() || meta.len() > MAX_THEME_CSS_BYTES as u64 {
+                continue;
+            }
+            let is_css = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("css"));
+            if !is_css {
+                continue;
+            }
+            let Some(stem_raw) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let stem = stem_raw.to_ascii_lowercase();
+            let Ok(css) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if stem == "base" {
+                base_css = css;
+            } else if is_builtin_theme_id(&stem) {
+                overrides.insert(stem, css);
+            } else if is_valid_custom_theme_id(&stem) {
+                let mtime_ms = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0);
+                customs.push(ThemeCssFile {
+                    id: stem,
+                    path: path.to_string_lossy().to_string(),
+                    css,
+                    builtin: false,
+                    mtime_ms,
+                });
+            }
+        }
+    }
+    customs.sort_by(|a, b| a.id.cmp(&b.id));
+
+    Ok(ThemeFilesPayload {
+        dir: dir.to_string_lossy().to_string(),
+        base_css,
+        base_path: base_path.to_string_lossy().to_string(),
+        overrides,
+        customs,
+    })
+}
+
+#[tauri::command]
+fn theme_paths(app: AppHandle) -> Result<HashMap<String, String>, String> {
+    let dir = user_theme_dir(&app).map_err(cmd_err)?;
+    Ok(ensure_theme_templates(&dir))
+}
+
+#[tauri::command]
+fn theme_list_files(app: AppHandle) -> Result<ThemeFilesPayload, String> {
+    let dir = user_theme_dir(&app).map_err(cmd_err)?;
+    let _ = watch::watch_themes(&app, dir.clone());
+    collect_theme_files_from_dir(&dir).map_err(cmd_err)
+}
+
+#[tauri::command]
+fn theme_save_custom(app: AppHandle, id: String, css: String) -> Result<ThemeCssFile, String> {
+    if !is_valid_custom_theme_id(&id) {
+        return Err("主题 ID 不合法（仅支持小写字母、数字、连字符与下划线，且不能与内置主题重名）".to_string());
+    }
+    if css.len() > MAX_THEME_CSS_BYTES {
+        return Err("主题 CSS 体积超过 512 KB 上限".to_string());
+    }
+    let dir = user_theme_dir(&app).map_err(cmd_err)?;
+    let target = dir.join(format!("{id}.css"));
+    let target_str = target.to_string_lossy().to_string();
+    let written = fs_ops::write_bytes_atomic(&target_str, css.as_bytes()).map_err(cmd_err)?;
+    let mtime_ms = std::fs::metadata(&target)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    Ok(ThemeCssFile {
+        id,
+        path: written,
+        css,
+        builtin: false,
+        mtime_ms,
+    })
+}
+
+#[tauri::command]
+fn theme_delete_custom(app: AppHandle, id: String) -> Result<bool, String> {
+    if !is_valid_custom_theme_id(&id) {
+        return Err("仅允许删除自定义主题".to_string());
+    }
+    let dir = user_theme_dir(&app).map_err(cmd_err)?;
+    let target = dir.join(format!("{id}.css"));
+    match std::fs::remove_file(&target) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+async fn theme_import_pick(app: AppHandle) -> Result<Option<PickedThemeFile>, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog()
+        .file()
+        .add_filter("CSS 主题", &["css"])
+        .pick_file(move |f| {
+            let _ = tx.send(f.and_then(|f| f.into_path().ok()));
+        });
+    let path = tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten())
+        .await
+        .ok()
+        .flatten();
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+        if meta.len() > MAX_THEME_CSS_BYTES as u64 {
+            return Err("主题 CSS 体积超过 512 KB 上限".to_string());
+        }
+        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+        let css = String::from_utf8(bytes)
+            .map_err(|_| "主题文件不是有效的 UTF-8 文本".to_string())?;
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("custom")
+            .to_string();
+        Ok(Some(PickedThemeFile { name, css }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1000,6 +1197,10 @@ pub fn run() {
             app_info,
             system_proxy,
             theme_paths,
+            theme_list_files,
+            theme_save_custom,
+            theme_delete_custom,
+            theme_import_pick,
             theme_open_folder,
             log_append,
             log_dir_path,
@@ -1136,6 +1337,31 @@ mod tests {
         ];
         assert_eq!(file_arg(&args), Some(md.to_string_lossy().to_string()));
         assert_eq!(file_arg(&["plume.exe".to_string()]), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_theme_id_validation_and_dir_collection() {
+        assert!(is_valid_custom_theme_id("aurora"));
+        assert!(is_valid_custom_theme_id("my-theme_2"));
+        assert!(!is_valid_custom_theme_id(""));
+        assert!(!is_valid_custom_theme_id("base"));
+        assert!(!is_valid_custom_theme_id("white"));
+        assert!(!is_valid_custom_theme_id("night"));
+        assert!(!is_valid_custom_theme_id("../evil"));
+        assert!(!is_valid_custom_theme_id("UpperCase"));
+        assert!(!is_valid_custom_theme_id("-leading-dash"));
+
+        let dir = std::env::temp_dir().join(format!("plume-theme-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("aurora.css"), ":root[data-theme=\"aurora\"] { --bg: #fafafa; }").unwrap();
+        std::fs::write(dir.join("white.css"), "/* override white */").unwrap();
+        std::fs::write(dir.join("ignore.txt"), "not css").unwrap();
+        let payload = collect_theme_files_from_dir(&dir).unwrap();
+        assert_eq!(payload.overrides.get("white").map(|s| s.as_str()), Some("/* override white */"));
+        assert_eq!(payload.customs.len(), 1);
+        assert_eq!(payload.customs[0].id, "aurora");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

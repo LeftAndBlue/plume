@@ -36,10 +36,16 @@ import {
   applyTheme,
   bindThemeEditorView,
   currentThemeId,
+  getAllThemes,
   getAppearance,
+  getBuiltinThemeVars,
+  getThemeMeta,
   initTheme,
+  saveCustomTheme,
   updateAppearance,
 } from "./theme.js";
+import { serializeCustomThemeCss, validateImportedThemeCss } from "./custom-theme.js";
+import { openThemeCustomizer } from "./theme-customizer.js";
 import { blinkLine, setDocBase, setLocalUrlConverter } from "./widgets.js";
 import { useShellStore } from "../stores/shell.js";
 import { isTauri, localFileUrl } from "../platform/studio.js";
@@ -896,7 +902,90 @@ const {
   closeSettings,
   showLicense,
   openThemeStore,
-} = createSettingsModal();
+} = createSettingsModal({
+  onCustomizeTheme: () => openCustomizerModal({ mode: "create" }),
+  onImportTheme: () => importThemeCss(),
+});
+
+async function exportThemeCss(id = currentThemeId(), rawOverrideCss = null) {
+  const meta = getThemeMeta(id);
+  if (!meta) return false;
+  let css = rawOverrideCss;
+  if (!css) {
+    if (meta.custom && meta.rawCss) {
+      css = meta.rawCss;
+    } else {
+      const vars = getBuiltinThemeVars(meta.id);
+      css = serializeCustomThemeCss(
+        {
+          id: `${meta.id}-custom`,
+          label: `${meta.label} Custom`,
+          base: meta.id,
+          dark: !!meta.dark,
+          tokens: vars,
+        },
+        vars,
+      );
+    }
+  }
+  const filename = `${meta.id}.css`;
+  if (window.studio?.exportFile) {
+    try {
+      const p = await window.studio.exportFile({
+        bytes: new TextEncoder().encode(css),
+        s: filename,
+        kind: "CSS 主题",
+        ext: "css",
+      });
+      if (p) flash(t("customTheme.exported", { file: p.split(/[\\/]/).pop() }));
+      return !!p;
+    } catch (err) {
+      if (String(err?.message || err || "").trim() === "已取消") return false;
+      throw err;
+    }
+  }
+  browserDownload(filename, css, "text/css");
+  flash(t("customTheme.exported", { file: filename }));
+  return true;
+}
+
+async function importThemeCss() {
+  let picked = null;
+  if (window.studio?.pickThemeCssFile) {
+    picked = await window.studio.pickThemeCssFile();
+  } else {
+    picked = await new Promise((resolve) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".css,text/css";
+      input.onchange = async () => {
+        const f = input.files?.[0];
+        if (!f) {
+          resolve(null);
+          return;
+        }
+        resolve({ name: f.name, css: await f.text() });
+      };
+      input.addEventListener("cancel", () => resolve(null), { once: true });
+      input.click();
+    });
+  }
+  if (!picked) return false;
+  const existing = new Set(getAllThemes().map((th) => th.id));
+  const { id, parsed, css } = validateImportedThemeCss(picked.name, picked.css, existing);
+  await saveCustomTheme({ id, css, activate: true });
+  flash(t("customTheme.imported", { name: parsed.label || id }));
+  return true;
+}
+
+function openCustomizerModal(options = {}) {
+  openThemeCustomizer({
+    openSheet,
+    flash,
+    ...options,
+    onExportCss: (id, css) => exportThemeCss(id, css),
+  });
+}
 
 const quickOpen = createQuickOpen({
   state,
@@ -1070,6 +1159,9 @@ const { run, commands, openFolder, copyMarkdownSelection } = createCommandRunner
   exportSettings: () => exportSettings(),
   importSettings: () => importSettings(),
   openThemeStore,
+  openThemeCustomizer: (opts) => openCustomizerModal(opts),
+  importThemeCss,
+  exportThemeCss,
   showLicense,
   requestClose,
   wrap,
@@ -1191,6 +1283,11 @@ window.addEventListener("keydown", (e) => {
 document.addEventListener("menubar:closed", () => activeView().focus());
 // 语言切换：菜单栏顶栏按钮与打开中的菜单页重读文案（Vue 组件靠响应式自动更新）
 document.addEventListener("locale-change", () => menubar.refreshLabels());
+document.addEventListener("themes-updated", () => {
+  if (menubar?.isOpen?.() && document.getElementById("menu-pop")?.dataset.menu === "theme") {
+    menubar.refresh();
+  }
+});
 document.addEventListener("appearance-change", applySpellcheck);
 document.getElementById("settings-close")?.addEventListener("click", closeSettings);
 document.getElementById("settings")?.addEventListener("mousedown", (e) => {

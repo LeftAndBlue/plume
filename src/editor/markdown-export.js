@@ -26,7 +26,20 @@ const READY_SCRIPT = `<script>
 
 export function exportHtml(
   markdown,
-  { title = 'Plume', bare = false, theme, template, mode = 'screen', readyScript = false, headingNumbering = false } = {}
+  {
+    title = 'Plume',
+    bare = false,
+    theme,
+    template,
+    mode = 'screen',
+    readyScript = false,
+    headingNumbering = false,
+    custom = false,
+    customBase = 'white',
+    customDark = false,
+    customCss = '',
+    userBaseCss = '',
+  } = {}
 ) {
   const rendered = renderMarkdown(markdown);
   const body = headingNumbering ? applyHeadingNumbersToHtml(rendered) : rendered;
@@ -39,7 +52,16 @@ ${body}
 </body></html>`;
   }
   // 主题配色 + 公共排版层 + 版式模板，见 export-style.js
-  const style = buildExportCss({ theme, template, mode });
+  const style = buildExportCss({
+    theme,
+    template,
+    mode,
+    custom,
+    customBase,
+    customDark,
+    customCss,
+    userBaseCss,
+  });
   // 就绪标记只有 PDF/长图这种「由程序截取」的场景才需要，交到用户手上的 HTML 保持纯净
   return `<!doctype html>
 <html lang="zh-CN" data-theme="${style.themeId}" data-export-template="${style.templateId}"><head><meta charset="utf-8">

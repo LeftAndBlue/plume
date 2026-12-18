@@ -6,7 +6,7 @@ import { exportHtmlReady } from "./markdown-export.js";
 import { markdownToDocxAsync } from "./docx-export.js";
 import { computeExportBaseName } from "./markdown-source.js";
 import { markdownToEpub, markdownToLatex, markdownToRtf } from "./text-export.js";
-import { currentThemeId, getAppearance } from "./theme.js";
+import { currentThemeId, getAppearance, getThemeExportBundle } from "./theme.js";
 
 export function createExportCommands({ state, view, getActiveDoc, flash, browserDownload }) {
   const active = () => (typeof getActiveDoc === "function" ? getActiveDoc() : { state, view });
@@ -20,8 +20,9 @@ export function createExportCommands({ state, view, getActiveDoc, flash, browser
    */
   function exportOptions(mode, extra = {}) {
     const prefs = getAppearance();
+    const bundle = getThemeExportBundle(currentThemeId());
     return {
-      theme: currentThemeId(),
+      ...bundle,
       template: prefs.exportTemplate || "doc",
       headingNumbering: !!prefs.headingNumbering,
       mode,

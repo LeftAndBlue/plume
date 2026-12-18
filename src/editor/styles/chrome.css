@@ -1908,3 +1908,56 @@ body[data-side="tags"] #knowledge-panel {
   color: var(--accent);
   font-weight: 600;
 }
+
+/* ---------------- 自定义主题菜单卡片 ---------------- */
+.menu-custom-theme-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.menu-custom-theme-grid {
+  margin-top: 4px;
+}
+
+.menu-custom-theme-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.menu-custom-swatch-btn {
+  width: 100%;
+}
+
+.menu-custom-theme-ops {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+.menu-custom-op-btn {
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+
+.menu-custom-op-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.menu-custom-op-btn.is-danger:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: var(--danger-soft);
+}

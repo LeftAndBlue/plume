@@ -75,6 +75,10 @@ function createStudio() {
       for (const [key, value] of Object.entries(paths)) urls[key] = convertFileSrc(value);
       return urls;
     },
+    listThemes: () => invoke('theme_list_files'),
+    saveCustomTheme: (id, css) => invoke('theme_save_custom', { id, css }),
+    deleteCustomTheme: (id) => invoke('theme_delete_custom', { id }),
+    pickThemeCssFile: () => invoke('theme_import_pick'),
 
     openDialog: () => invoke('file_open'),
     openFolderDialog: () => invoke('folder_open'),
@@ -176,6 +180,7 @@ function createStudio() {
     onCommand: (cb) => bindListener(() => listen('cmd', (e) => cb(e.payload))),
     onExternalChange: (cb) => bindListener(() => listen('doc-external-change', (e) => cb(e.payload))),
     onFsChanged: (cb) => bindListener(() => listen('fs-changed', (e) => cb(e.payload))),
+    onThemesChanged: (cb) => bindListener(() => listen('themes-changed', () => cb())),
 
     /** Tauri 的原生拖放事件（dragDropEnabled 时 HTML5 drop 不触发，路径只能从这里拿）。 */
     onNativeDrop: (cb) =>

@@ -9,7 +9,9 @@ import {
   THEMES,
   applyAppearanceCommand,
   applyTheme,
+  getAllThemes,
   getAppearance,
+  getCustomThemes,
   resetAppearance,
   updateAppearance,
 } from './theme.js';
@@ -114,12 +116,15 @@ export function buildPaletteCommands() {
     { category: t('palette.cat.file'), label: t('settings.export'), cmd: 'export-settings', keywords: 'export backup settings 导出 偏好 设置 备份' },
     { category: t('palette.cat.file'), label: t('settings.import'), cmd: 'import-settings', keywords: 'import backup settings 导入 偏好 设置 备份' },
     { category: t('palette.cat.theme'), label: t('palette.themeStore'), cmd: 'theme-store', keywords: 'theme store 主题' },
+    { category: t('palette.cat.theme'), label: t('palette.themeCustomize'), cmd: 'theme-customize', keywords: 'custom theme create new 新建 自定义 主题 调色' },
+    { category: t('palette.cat.theme'), label: t('palette.themeImport'), cmd: 'theme-import', keywords: 'import theme css 导入 主题' },
+    { category: t('palette.cat.theme'), label: t('palette.themeReload'), cmd: 'theme-reload', keywords: 'reload theme css 重载 刷新 主题' },
     { category: t('palette.cat.theme'), label: t('palette.headingNumbering'), cmd: 'appearance:heading-num', keywords: 'heading number 标题 编号 自动编号' },
     { category: t('palette.cat.help'), label: t('palette.shortcuts'), cmd: 'shortcuts', accel: ACCEL.shortcuts, keywords: 'shortcuts keymap 快捷键' },
     { category: t('palette.cat.help'), label: t('palette.openLogs'), cmd: 'open-logs', keywords: 'logs log error 日志 报错' },
     { category: t('palette.cat.help'), label: t('palette.feedback'), cmd: 'feedback', keywords: 'feedback issue bug github 反馈 建议 报错' },
   ];
-  const themeCmds = THEMES.map((th) => ({
+  const themeCmds = getAllThemes().map((th) => ({
     category: t('palette.cat.theme'),
     label: t('palette.switchTheme', { name: th.label }),
     cmd: `theme:${th.id}`,
@@ -271,7 +276,8 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
   presetCard.appendChild(presetGrid);
   page.appendChild(presetCard);
 
-  // 2. 主题色卡网格卡片
+  // 2. 主题色卡网格卡片（内置 + 自定义）
+  const customThemes = getCustomThemes();
   const swatchCard = makeCard(t('settings.theme'), `${THEMES.length} ${t('menuGroup.themesCount')}`);
   const swatchGrid = document.createElement('div');
   swatchGrid.className = 'menu-theme-grid';
@@ -293,13 +299,104 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     btn.append(chip, name);
     btn.addEventListener('click', () => {
       applyTheme(th.id);
-      swatchGrid.querySelectorAll('.menu-theme-swatch-btn').forEach((el) => el.classList.remove('is-on'));
+      page.querySelectorAll('.menu-theme-swatch-btn').forEach((el) => el.classList.remove('is-on'));
       btn.classList.add('is-on');
     });
     swatchGrid.appendChild(btn);
   }
   swatchCard.appendChild(swatchGrid);
   page.appendChild(swatchCard);
+
+  // 2b. 自定义主题卡片
+  const customCard = makeCard(
+    t('themeMenu.customTitle'),
+    customThemes.length ? t('themeMenu.customCount', { n: customThemes.length }) : undefined,
+  );
+  const customToolbar = document.createElement('div');
+  customToolbar.className = 'menu-custom-theme-bar';
+  const newCustomBtn = document.createElement('button');
+  newCustomBtn.type = 'button';
+  newCustomBtn.className = 'menu-btn is-primary';
+  newCustomBtn.textContent = `+ ${t('themeMenu.newCustom')}`;
+  newCustomBtn.addEventListener('click', () => {
+    close();
+    run('theme-customize');
+  });
+  const importCssBtn = document.createElement('button');
+  importCssBtn.type = 'button';
+  importCssBtn.className = 'menu-btn';
+  importCssBtn.textContent = t('themeMenu.importCss');
+  importCssBtn.addEventListener('click', () => {
+    close();
+    run('theme-import');
+  });
+  const exportCurBtn = document.createElement('button');
+  exportCurBtn.type = 'button';
+  exportCurBtn.className = 'menu-btn';
+  exportCurBtn.textContent = t('themeMenu.exportCss');
+  exportCurBtn.addEventListener('click', () => {
+    run(`theme-export:${getAppearance().theme}`);
+  });
+  customToolbar.append(newCustomBtn, importCssBtn, exportCurBtn);
+  customCard.appendChild(customToolbar);
+
+  if (customThemes.length) {
+    const customGrid = document.createElement('div');
+    customGrid.className = 'menu-theme-grid menu-custom-theme-grid';
+    for (const th of customThemes) {
+      const [paper, accent, ink] = th.swatch;
+      const item = document.createElement('div');
+      item.className = 'menu-custom-theme-item';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'menu-theme-swatch-btn menu-custom-swatch-btn' + (th.id === prefs.theme ? ' is-on' : '');
+      const chip = document.createElement('span');
+      chip.className = 'menu-theme-chip';
+      chip.style.background = paper;
+      chip.style.color = ink;
+      const dot = document.createElement('i');
+      dot.style.background = accent;
+      chip.append(dot, document.createTextNode('Aa'));
+      const name = document.createElement('span');
+      name.className = 'menu-theme-name';
+      name.textContent = th.label;
+      btn.append(chip, name);
+      btn.addEventListener('click', () => {
+        applyTheme(th.id);
+        page.querySelectorAll('.menu-theme-swatch-btn').forEach((el) => el.classList.remove('is-on'));
+        btn.classList.add('is-on');
+      });
+
+      const ops = document.createElement('div');
+      ops.className = 'menu-custom-theme-ops';
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'menu-custom-op-btn';
+      editBtn.textContent = t('themeMenu.edit');
+      editBtn.addEventListener('click', () => {
+        close();
+        run(`theme-edit:${th.id}`);
+      });
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'menu-custom-op-btn is-danger';
+      delBtn.textContent = t('themeMenu.delete');
+      delBtn.addEventListener('click', () => {
+        run(`theme-delete:${th.id}`);
+      });
+      ops.append(editBtn, delBtn);
+
+      item.append(btn, ops);
+      customGrid.appendChild(item);
+    }
+    customCard.appendChild(customGrid);
+  } else {
+    const emptyNote = document.createElement('p');
+    emptyNote.className = 'menu-card-note';
+    emptyNote.textContent = t('themeMenu.customEmpty');
+    customCard.appendChild(emptyNote);
+  }
+  page.appendChild(customCard);
 
   // 3. 字体与版面卡片
   const typoCard = makeCard(t('menuGroup.typography'));
@@ -438,6 +535,13 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     close();
     run('theme-folder');
   });
+  const reloadCssBtn = document.createElement('button');
+  reloadCssBtn.type = 'button';
+  reloadCssBtn.className = 'menu-btn';
+  reloadCssBtn.textContent = t('themeMenu.reloadCss');
+  reloadCssBtn.addEventListener('click', () => {
+    run('theme-reload');
+  });
   const resetBtn = document.createElement('button');
   resetBtn.type = 'button';
   resetBtn.className = 'menu-btn is-subtle';
@@ -447,7 +551,7 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     flash?.(t('settings.appearanceReset'));
     refresh?.();
   });
-  actions.append(openDirBtn, resetBtn);
+  actions.append(openDirBtn, reloadCssBtn, resetBtn);
   page.appendChild(actions);
 
   host.appendChild(page);

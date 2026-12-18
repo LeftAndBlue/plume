@@ -17,7 +17,16 @@ import { renderSelectionForClipboard, resolveImageForClipboard } from "./clipboa
 import { ensureKatex } from "./inline-text.js";
 import { renderWeChatHtml } from "./wechat-html.js";
 import { shortcutGroups, shortcutNotes } from "./shortcuts.js";
-import { THEMES, applyAppearanceCommand, applyTheme, currentThemeId, getAppearance, updateAppearance } from "./theme.js";
+import {
+  applyAppearanceCommand,
+  applyTheme,
+  currentThemeId,
+  deleteCustomTheme,
+  getAppearance,
+  getThemeMeta,
+  reloadCustomThemes,
+  updateAppearance,
+} from "./theme.js";
 import { RECENT_KEY } from "./storage-keys.js";
 import { logError } from "./logger.js";
 import { openFeedbackModal } from "./feedback.js";
@@ -212,6 +221,9 @@ export function createCommandRunner({
   exportSettings,
   importSettings,
   openThemeStore,
+  openThemeCustomizer = null,
+  importThemeCss = null,
+  exportThemeCss = null,
   showLicense,
   requestClose,
   wrap,
@@ -336,7 +348,7 @@ export function createCommandRunner({
       return false;
     }
     const themeId = currentThemeId();
-    const themeMeta = THEMES.find((it) => it.id === themeId);
+    const themeMeta = getThemeMeta(themeId);
     await ensureKatex();
     const { html, plain } = await renderWeChatHtml(md, {
       themeId,
@@ -453,6 +465,14 @@ export function createCommandRunner({
     },
     settings: () => openMenu?.("theme"),
     "theme-store": openThemeStore,
+    "theme-customize": () => openThemeCustomizer?.({ mode: "create" }),
+    "theme-import": async () => {
+      await importThemeCss?.();
+    },
+    "theme-reload": async () => {
+      const res = await reloadCustomThemes();
+      flash(t("themeMenu.reloaded", { n: res?.customCount || 0 }));
+    },
     license: showLicense,
     "close-window": () => requestClose(),
     bold: () => wrap("**"),
@@ -681,6 +701,37 @@ export function createCommandRunner({
     }
     if (cmd.startsWith("callout:")) {
       setCallout?.(cmd.slice("callout:".length));
+      return;
+    }
+    if (cmd.startsWith("theme-edit:")) {
+      const id = cmd.slice("theme-edit:".length);
+      openThemeCustomizer?.({ mode: "edit", initialThemeId: id });
+      return;
+    }
+    if (cmd.startsWith("theme-export:")) {
+      const id = cmd.slice("theme-export:".length);
+      Promise.resolve(exportThemeCss?.(id)).catch((err) => {
+        logError(`command:${cmd}`, err);
+        flash("操作失败：" + (err?.message || err));
+      });
+      return;
+    }
+    if (cmd.startsWith("theme-delete:")) {
+      const id = cmd.slice("theme-delete:".length);
+      const meta = getThemeMeta(id);
+      if (!meta?.custom) return;
+      Promise.resolve()
+        .then(async () => {
+          const msg = t("customTheme.confirmDelete", { name: meta.label || id });
+          const ok = window.studio?.confirm ? await window.studio.confirm(msg) : window.confirm(msg);
+          if (!ok) return;
+          await deleteCustomTheme(id);
+          flash(t("customTheme.deleted", { name: meta.label || id }));
+        })
+        .catch((err) => {
+          logError(`command:${cmd}`, err);
+          flash("操作失败：" + (err?.message || err));
+        });
       return;
     }
     if (cmd.startsWith("theme:")) {
