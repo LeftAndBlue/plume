@@ -1,6 +1,18 @@
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
-import { ArrowUp } from 'lucide-vue-next';
+import {
+  ArrowUp,
+  FileInput,
+  FilePlus2,
+  FolderOpen,
+  Palette,
+  Pin,
+  PinOff,
+  Save,
+  SaveAll,
+  Search,
+  SlidersHorizontal,
+} from 'lucide-vue-next';
 import { useShellStore } from '../stores/shell.js';
 import { t } from '../i18n.js';
 
@@ -9,6 +21,30 @@ const progress = ref(0);
 const showBackTop = ref(false);
 const tocHovered = ref(false);
 const tocList = ref(null);
+const quickHovered = ref(false);
+const quickPinned = ref(false);
+
+function runQuickCmd(cmd) {
+  shell.runtime?.run(cmd);
+}
+
+function showQuickBarMenu(event) {
+  const api = shell.runtime;
+  if (!api?.contextMenu) return;
+  api.contextMenu(event, [
+    {
+      label: quickPinned.value ? t('overlay.quickBarUnpin') : t('overlay.quickBarPin'),
+      action: () => {
+        quickPinned.value = !quickPinned.value;
+      },
+    },
+    { separator: true },
+    {
+      label: t('overlay.quickBarHide'),
+      action: () => shell.setQuickBarVisible(false),
+    },
+  ]);
+}
 
 let scrollerEl = null;
 let rafId = 0;
@@ -121,6 +157,116 @@ watch(
   <!-- 顶部 2px 极细阅读进度条 -->
   <div class="reading-progress" :class="{ 'is-visible': progress > 0.005 }" aria-hidden="true">
     <div class="reading-progress-fill" :style="{ transform: `scaleX(${progress})` }"></div>
+  </div>
+
+  <!-- 编辑器顶部右侧悬浮快捷操作胶囊（默认收起，悬停或固定时展开） -->
+  <div
+    v-if="shell.quickBarVisible"
+    class="floating-quickbar"
+    :class="{ 'is-open': quickHovered, 'is-pinned': quickPinned }"
+    role="toolbar"
+    :aria-label="t('overlay.quickBarAria')"
+    @mouseenter="quickHovered = true"
+    @mouseleave="quickHovered = false"
+    @contextmenu.prevent="showQuickBarMenu"
+  >
+    <button
+      type="button"
+      class="floating-quickbar-trigger"
+      :title="t('overlay.quickBarAria')"
+      :aria-label="t('overlay.quickBarAria')"
+      @mousedown.prevent
+      @click="quickPinned = !quickPinned"
+    >
+      <SlidersHorizontal :size="14" :stroke-width="1.9" />
+    </button>
+    <div class="floating-quickbar-items">
+      <button
+        type="button"
+        class="floating-quickbar-btn"
+        :title="t('menu.new')"
+        :aria-label="t('menu.new')"
+        @mousedown.prevent
+        @click="runQuickCmd('new')"
+      >
+        <FilePlus2 :size="13" :stroke-width="1.9" />
+      </button>
+      <button
+        type="button"
+        class="floating-quickbar-btn"
+        :title="t('menu.open')"
+        :aria-label="t('menu.open')"
+        @mousedown.prevent
+        @click="runQuickCmd('open')"
+      >
+        <FileInput :size="13" :stroke-width="1.9" />
+      </button>
+      <button
+        type="button"
+        class="floating-quickbar-btn"
+        :title="t('menu.openFolder')"
+        :aria-label="t('menu.openFolder')"
+        @mousedown.prevent
+        @click="runQuickCmd('open-folder')"
+      >
+        <FolderOpen :size="13" :stroke-width="1.9" />
+      </button>
+      <button
+        type="button"
+        class="floating-quickbar-btn"
+        :title="t('menu.quickOpen')"
+        :aria-label="t('menu.quickOpen')"
+        @mousedown.prevent
+        @click="runQuickCmd('quick-open')"
+      >
+        <Search :size="13" :stroke-width="1.9" />
+      </button>
+      <button
+        type="button"
+        class="floating-quickbar-btn"
+        :class="{ 'is-on': shell.dirty }"
+        :title="t('menu.save')"
+        :aria-label="t('menu.save')"
+        @mousedown.prevent
+        @click="runQuickCmd('save')"
+      >
+        <Save :size="13" :stroke-width="1.9" />
+      </button>
+      <button
+        type="button"
+        class="floating-quickbar-btn"
+        :title="t('menu.saveAs')"
+        :aria-label="t('menu.saveAs')"
+        @mousedown.prevent
+        @click="runQuickCmd('save-as')"
+      >
+        <SaveAll :size="13" :stroke-width="1.9" />
+      </button>
+      <span class="floating-quickbar-sep" aria-hidden="true"></span>
+      <button
+        type="button"
+        class="floating-quickbar-btn"
+        :title="t('menu.theme')"
+        :aria-label="t('menu.theme')"
+        @mousedown.prevent
+        @click="runQuickCmd('settings')"
+      >
+        <Palette :size="13" :stroke-width="1.9" />
+      </button>
+      <button
+        type="button"
+        class="floating-quickbar-btn"
+        :class="{ 'is-on': quickPinned }"
+        :aria-pressed="quickPinned"
+        :title="quickPinned ? t('overlay.quickBarUnpin') : t('overlay.quickBarPin')"
+        :aria-label="quickPinned ? t('overlay.quickBarUnpin') : t('overlay.quickBarPin')"
+        @mousedown.prevent
+        @click="quickPinned = !quickPinned"
+      >
+        <PinOff v-if="quickPinned" :size="12" :stroke-width="1.9" />
+        <Pin v-else :size="12" :stroke-width="1.9" />
+      </button>
+    </div>
   </div>
 
   <!-- 侧栏收起时右侧留白区的极简悬浮迷你大纲 -->

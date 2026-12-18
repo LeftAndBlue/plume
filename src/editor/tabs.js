@@ -3,6 +3,7 @@
  * 约束：EditorState 永远留在此处普通数组里，不进入 Pinia 响应式系统。
  */
 import { SESSION_KEY } from './storage-keys.js';
+import { detachLanguageSkipped } from './file-io.js';
 
 export function isUntitledTabKey(path) {
   return /^untitled:\/\//i.test(String(path || ''));
@@ -228,6 +229,7 @@ export function createTabsManager({
     tab.lastUsed = ++tabTouchSeq;
     if (samePath(oldKey, activeKey())) {
       tab.editorState = view.state;
+      detachLanguageSkipped(tab.editorState);
       // 目标标签刚切入且滚动快照尚未经 CM6 measure 落地前，不得用未恢复的 scrollTop 覆盖原快照
       const restorePending =
         (pendingScrollRestoreKey && samePath(oldKey, pendingScrollRestoreKey)) ||

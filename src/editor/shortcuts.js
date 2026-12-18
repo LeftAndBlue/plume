@@ -21,6 +21,7 @@ const SHORTCUTS = [
     items: [
       { label: '新建', cmd: 'new', keys: 'Ctrl+N' },
       { label: '打开', cmd: 'open', keys: 'Ctrl+O' },
+      { label: '打开文件夹', cmd: 'open-folder', keys: 'Ctrl+Shift+O' },
       { label: '快速打开', cmd: 'quick-open', keys: 'Ctrl+Shift+P' },
       { label: '保存', cmd: 'save', keys: 'Ctrl+S' },
       { label: '另存为', cmd: 'save-as', keys: 'Ctrl+Shift+S' },

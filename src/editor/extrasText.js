@@ -9,11 +9,56 @@
 
 export const DEFAULT_IMAGE_FOLDER_TEMPLATE = '${filename}.assets';
 
+export const IMAGE_FOLDER_PRESETS = [
+  '${filename}.assets',
+  'assets',
+  'images',
+  '${root}/assets',
+  '../assets',
+];
+
+function splitNormalizedPath(p) {
+  const s = String(p || '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!s) return { prefix: '', segs: [] };
+  const unc = /^\/\/([^/]+)\/([^/]+)(\/.*)?$/.exec(s);
+  if (unc) {
+    return {
+      prefix: `//${unc[1]}/${unc[2]}`.toLowerCase(),
+      segs: (unc[3] || '').split('/').filter(Boolean),
+    };
+  }
+  const win = /^([a-zA-Z]:)(\/.*)?$/.exec(s);
+  if (win) {
+    return {
+      prefix: win[1].toLowerCase(),
+      segs: (win[2] || '').split('/').filter(Boolean),
+    };
+  }
+  if (s.startsWith('/')) {
+    return { prefix: '/', segs: s.slice(1).split('/').filter(Boolean) };
+  }
+  return { prefix: '', segs: s.split('/').filter(Boolean) };
+}
+
+function relativeSegs(fromSegs, toSegs) {
+  let common = 0;
+  while (
+    common < fromSegs.length &&
+    common < toSegs.length &&
+    fromSegs[common].toLowerCase() === toSegs[common].toLowerCase()
+  ) {
+    common++;
+  }
+  const up = Array.from({ length: fromSegs.length - common }, () => '..');
+  const down = toSegs.slice(common);
+  return [...up, ...down].join('/') || '.';
+}
+
 /**
- * 解析图片归集目录模板，支持 `${filename}.assets` 风格占位符。
- * 未保存文档没有文件名时自动回退到 `assets`。
+ * 解析图片归集目录模板，支持 `${filename}.assets`、`${root}/assets` 与工作区边界内的 `../assets` 占位符。
+ * 未保存文档没有文件名时自动回退到 `assets`；仅在传入工作区根目录 `rootDir` 且文档位于其内部时放行 `../` 或 `${root}`。
  */
-export function resolveImageFolder(template, docPath) {
+export function resolveImageFolder(template, docPath, rootDir = null) {
   const raw = String(template || 'assets').trim() || 'assets';
   let stem = '';
   if (docPath) {
@@ -22,10 +67,120 @@ export function resolveImageFolder(template, docPath) {
   }
   if (raw.includes('${filename}') && !stem) return 'assets';
   const expanded = raw.replace(/\$\{filename\}/g, stem);
+
+  const isSafeSeg = (part) => /^[\w\-\u4e00-\u9fa5][\w\-\u4e00-\u9fa5.]*$/.test(part);
+  if (docPath && rootDir) {
+    const docDirStr = String(docPath).replace(/[\\/][^\\/]*$/, '');
+    const rNorm = splitNormalizedPath(rootDir);
+    const dNorm = splitNormalizedPath(docDirStr);
+    const docInsideRoot =
+      rNorm.prefix === dNorm.prefix &&
+      rNorm.segs.length <= dNorm.segs.length &&
+      rNorm.segs.every((seg, idx) => seg.toLowerCase() === dNorm.segs[idx].toLowerCase());
+
+    if (docInsideRoot) {
+      if (/^\$\{root\}(?:[\\/]|$)/.test(expanded)) {
+        const subParts = expanded
+          .slice('${root}'.length)
+          .split(/[\\/]+/)
+          .filter((part) => part && part !== '.' && part !== '..' && isSafeSeg(part))
+          .slice(0, 4);
+        const targetSegs = [...rNorm.segs, ...(subParts.length ? subParts : ['assets'])];
+        return relativeSegs(dNorm.segs, targetSegs);
+      }
+      if (expanded.split(/[\\/]+/).some((part) => part === '..')) {
+        const rel = dNorm.segs.slice(rNorm.segs.length);
+        let valid = true;
+        for (const part of expanded.split(/[\\/]+/)) {
+          if (!part || part === '.') continue;
+          if (part === '..') {
+            if (rel.length === 0) {
+              valid = false;
+              break;
+            }
+            rel.pop();
+          } else if (isSafeSeg(part)) {
+            rel.push(part);
+          } else {
+            valid = false;
+            break;
+          }
+        }
+        if (valid && rel.length > 0 && rel.length <= 8) {
+          return relativeSegs(dNorm.segs, [...rNorm.segs, ...rel]);
+        }
+      }
+    }
+  }
+
   const parts = expanded
+    .replace(/\$\{root\}/g, '')
     .split(/[\\/]+/)
-    .filter((part) => part && part !== '.' && part !== '..' && /^[\w\-\u4e00-\u9fa5][\w\-\u4e00-\u9fa5.]*$/.test(part));
+    .filter((part) => part && part !== '.' && part !== '..' && isSafeSeg(part));
   return parts.slice(0, 4).join('/') || 'assets';
+}
+
+const DANGEROUS_IMG_SRC_RE = /^\s*(?:javascript|vbscript|data\s*:\s*text\/html)\s*:/i;
+
+/**
+ * 解析整行独立 HTML `<img ...>` 标签，供实时预览复用 ImageWidget。
+ * 行内混排文本或多标签行返回 null，避免吞掉同行文字。
+ */
+export function parseStandaloneHtmlImage(lineText) {
+  const s = String(lineText || '');
+  const m = /^([ \t]*)(<img\b([^>]*)>)[ \t]*$/i.exec(s);
+  if (!m) return null;
+  const raw = m[2];
+  const attrsStr = m[3] || '';
+  const readAttr = (name) => {
+    const re = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>` + '`' + `]+))`, 'i');
+    const hit = re.exec(attrsStr);
+    return hit ? (hit[1] ?? hit[2] ?? hit[3] ?? '').trim() : '';
+  };
+  const src = readAttr('src');
+  if (!src || DANGEROUS_IMG_SRC_RE.test(src.replace(/[\s\u0000-\u001f]+/g, ''))) return null;
+  const alt = readAttr('alt');
+  const title = readAttr('title');
+  let width = readAttr('width');
+  if (!width) {
+    const style = readAttr('style');
+    const wm = /(?:^|;)\s*width\s*:\s*([^;]+)/i.exec(style);
+    if (wm) width = wm[1].trim();
+  }
+  const alignRaw = readAttr('align').toLowerCase();
+  const align = /^(?:left|center|right)$/.test(alignRaw) ? alignRaw : '';
+  const fromOffset = m[1].length;
+  return {
+    raw,
+    src,
+    alt,
+    title,
+    width,
+    align,
+    fromOffset,
+    toOffset: fromOffset + raw.length,
+  };
+}
+
+/** 更新独立 HTML `<img ...>` 标签的 width / align 属性，保留原有 src / alt / height 等属性。 */
+export function updateHtmlImageAttrs(rawHtml, patch = {}) {
+  let out = String(rawHtml || '');
+  if (!/^\s*<img\b/i.test(out)) return out;
+  const setOrRemoveAttr = (html, name, val) => {
+    const re = new RegExp(`(\\s+${name}\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s"'>/]+))`, 'i');
+    const clean = val != null ? String(val).trim().replace(/"/g, '&quot;') : '';
+    if (!clean) return html.replace(re, '');
+    if (re.test(html)) return html.replace(re, ` ${name}="${clean}"`);
+    return html.replace(/(\s*\/?>\s*)$/, ` ${name}="${clean}"$1`);
+  };
+  if (Object.prototype.hasOwnProperty.call(patch, 'width')) {
+    out = setOrRemoveAttr(out, 'width', patch.width);
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'align')) {
+    const a = String(patch.align || '').trim().toLowerCase();
+    out = setOrRemoveAttr(out, 'align', /^(?:left|center|right)$/.test(a) ? a : '');
+  }
+  return out;
 }
 
 /**

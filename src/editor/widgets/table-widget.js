@@ -3,7 +3,7 @@ import { cancelCellEditor, commitCellEditor, editTable, openCellEditor, tableCur
 import { renderInline, isTexReady } from '../inline-text.js';
 import {
   MIN_COL_WIDTH,
-  computeColumnPercentages,
+  computeTableColumnLayout,
   resizeAdjacentColumns,
   setAlignCols,
   setTableColumnWidths,
@@ -266,10 +266,11 @@ export class TableWidget extends WidgetType {
     const scroll = document.createElement('div');
     scroll.className = 'cm-table-scroll';
     const table = document.createElement('table');
-    if (this.cols > 0) table.style.minWidth = this.cols * MIN_COL_WIDTH + 'px';
+    const layout = computeTableColumnLayout(this.rows, this.cols, this.delimiters);
+    if (this.cols > 0) table.style.minWidth = layout.minTableWidth + 'px';
     const colgroup = document.createElement('colgroup');
     const colElements = [];
-    const colPercents = computeColumnPercentages(this.rows, this.cols, this.delimiters);
+    const colPercents = layout.percents;
     for (let c = 0; c < this.cols; c++) {
       const col = document.createElement('col');
       const pct = colPercents[c] ?? 100 / Math.max(1, this.cols);

@@ -1,11 +1,16 @@
 import { WidgetType } from '@codemirror/view';
 import { StateEffect, StateField } from '@codemirror/state';
-import { updateImageAttrs, updateImageWidthAttr } from '../extrasText.js';
+import { updateHtmlImageAttrs, updateImageAttrs, updateImageWidthAttr } from '../extrasText.js';
 import { clampPan, computeFitTransform, zoomAroundPoint } from './mermaid-viewer.js';
 import { currentDocBase, docBaseField, resolveSrc } from './widget-utils.js';
 import { t } from '../../i18n.js';
 
 /* ---------------- 图片 ---------------- */
+
+function isImageSyntaxSlice(slice) {
+  const s = String(slice || '');
+  return s.includes('![') || /^\s*<img\b/i.test(s);
+}
 
 /** 点开后在图片上方编辑整段图片语法，例如 `![](assets/a.png)`。光标离开就收起。 */
 
@@ -594,7 +599,7 @@ export class ImageWidget extends WidgetType {
       const r = curImageRange();
       if (r.from < 0 || r.to > doc.length || r.to <= r.from) return;
       const raw = doc.sliceString(r.from, r.to);
-      const updated = updateImageAttrs(raw, patch);
+      const updated = /^\s*<img\b/i.test(raw) ? updateHtmlImageAttrs(raw, patch) : updateImageAttrs(raw, patch);
       if (updated && updated !== raw) {
         view.dispatch({
           changes: { from: r.from, to: r.to, insert: updated },
@@ -817,7 +822,7 @@ export class ImageWidget extends WidgetType {
         const r = curRange();
         if (r.from < 0 || r.from > doc.length) return;
         const slice = doc.sliceString(r.from, Math.min(r.to, doc.length));
-        if (!slice.includes('![')) return;
+        if (!isImageSyntaxSlice(slice)) return;
         let from = r.from;
         let to = r.to;
         const line = doc.lineAt(from);
@@ -868,7 +873,7 @@ export class ImageWidget extends WidgetType {
           if (!keepEditing && view.state.field(editingImageField, false)) apply({ effects: setEditingImage.of(null) });
           return;
         }
-        if (!rangeValid || !doc.sliceString(r.from, r.to).includes('![')) {
+        if (!rangeValid || !isImageSyntaxSlice(doc.sliceString(r.from, r.to))) {
           if (!keepEditing && view.state.field(editingImageField, false)) apply({ effects: setEditingImage.of(null) });
           return;
         }

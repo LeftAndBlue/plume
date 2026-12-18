@@ -13,7 +13,7 @@ import { createContextMenu } from "./context-menu.js";
 import { createImageOps } from "./image-ops.js";
 import { createSettingsModal } from "./settings-modal.js";
 import { createStatusBarSync } from "./status-bar-sync.js";
-import { createCommandRunner } from "./command-runner.js";
+import { captureModeSwitchAnchor, createCommandRunner, restoreModeSwitchScroll } from "./command-runner.js";
 import { refreshDecorations, sourceModeField } from "./live-preview.js";
 import { buildOutline } from "./outline.js";
 import { cancelCellEditor } from "./table-edit.js";
@@ -137,6 +137,8 @@ const state = {
 // 撤销历史挂在这一份编辑器状态上，不挂在文件上。换文档时先卸掉再装上，
 // 让字段按新状态重新创建，旧文件的记录才不会跟着映射进新文件。
 const historySlot = new Compartment();
+// 语言解析器随文档重建：避免多标签缓存 EditorState 共享 ParseContext.skipped 引用引发位置越界。
+const languageSlot = new Compartment();
 // 纯阅读模式开关：只读 + 禁用编辑，防误触展开源码
 const readOnlySlot = new Compartment();
 
@@ -193,6 +195,7 @@ const view = new EditorView({
       readOnlySlot.of([]),
       ...createEditorExtensions({
         historySlot,
+        languageSlot,
         getDocState: () => state,
         getDocView: () => view,
         onFocus: () => splitPane?.focusPane?.("primary"),
@@ -225,8 +228,20 @@ const view = new EditorView({
 
 function toggleReadMode(force) {
   const on = typeof force === "boolean" ? force : !shell.readMode;
+  const sourceOn = !!view.state.field(sourceModeField, false);
+  const anchor = on && !sourceOn ? captureModeSwitchAnchor(view, false) : null;
   const exts = on ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [];
-  view.dispatch({ effects: readOnlySlot.reconfigure(exts) });
+  const { initialScrollEffect, alignAfterFrame } = anchor
+    ? restoreModeSwitchScroll(view, anchor)
+    : { initialScrollEffect: null, alignAfterFrame: null };
+  view.dispatch({
+    effects: [
+      readOnlySlot.reconfigure(exts),
+      refreshDecorations.of(null),
+      ...(initialScrollEffect ? [initialScrollEffect] : []),
+    ],
+  });
+  alignAfterFrame?.();
   splitPane?.setSplitReadOnly?.(on);
   document.body.classList.toggle("read-mode", on);
   shell.setReadMode(on);
@@ -801,6 +816,7 @@ fileIO = createFileIO({
   view,
   shell,
   historySlot,
+  languageSlot,
   readOnlySlot,
   tabs,
   samePath,

@@ -6,6 +6,7 @@ import {
   ArrowUpAZ,
   ArrowUpNarrowWide,
   FileText,
+  FolderOpen,
   LayoutList,
   Rows3,
 } from 'lucide-vue-next';
@@ -370,6 +371,16 @@ function onRootDrop(event) {
           @drop="onRootDrop"
         >
           <span class="ft-root-name">{{ shell.dir.split(/[\\/]/).pop() || shell.dir }}</span>
+          <button
+            v-if="shell.runtime?.openFolder"
+            type="button"
+            class="ft-sort-btn"
+            :title="t('side.openFolder')"
+            :aria-label="t('side.openFolderAria')"
+            @click.stop="shell.runtime?.run('open-folder')"
+          >
+            <FolderOpen :size="13" :stroke-width="1.8" />
+          </button>
           <button
             type="button"
             class="ft-sort-btn"

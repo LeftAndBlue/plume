@@ -3,6 +3,7 @@
  * 原「设置」弹窗的全部内容已按职责拆分至「文件 / 视图 / 图片 / 主题」四个功能菜单中。
  */
 import { ACCEL } from './shortcuts.js';
+import { IMAGE_FOLDER_PRESETS } from './extrasText.js';
 import { IMAGE_FOLDER_KEY } from './storage-keys.js';
 import {
   THEMES,
@@ -95,6 +96,7 @@ export function buildPaletteCommands() {
     { category: t('palette.cat.view'), label: t('palette.focus'), cmd: 'focus', accel: ACCEL.focus, keywords: 'focus 专注' },
     { category: t('palette.cat.view'), label: t('palette.typewriter'), cmd: 'typewriter', accel: ACCEL.typewriter, keywords: 'typewriter 打字机' },
     { category: t('palette.cat.view'), label: t('palette.sourceMode'), cmd: 'source-mode', accel: ACCEL['source-mode'], keywords: 'source 源码' },
+    { category: t('palette.cat.view'), label: t('palette.quickBar'), cmd: 'toggle-quick-bar', keywords: 'quickbar floating toolbar 悬浮 快捷 工具栏' },
     { category: t('palette.cat.view'), label: t('palette.zoomIn'), cmd: 'zoom-in', accel: ACCEL['zoom-in'], keywords: 'font zoom 放大 字号' },
     { category: t('palette.cat.view'), label: t('palette.zoomOut'), cmd: 'zoom-out', accel: ACCEL['zoom-out'], keywords: 'font zoom 缩小 字号' },
     { category: t('palette.cat.view'), label: t('palette.zoomReset'), cmd: 'zoom-reset', accel: ACCEL['zoom-reset'], keywords: 'font zoom 重置 字号' },
@@ -104,7 +106,7 @@ export function buildPaletteCommands() {
     { category: t('palette.cat.outline'), label: t('palette.unfoldHeading'), cmd: 'unfold-heading', accel: ACCEL['unfold-heading'], keywords: 'unfold 展开 标题' },
     { category: t('palette.cat.outline'), label: t('palette.foldAllHeadings'), cmd: 'fold-all-headings', keywords: 'fold all 全部折叠' },
     { category: t('palette.cat.outline'), label: t('palette.unfoldAllHeadings'), cmd: 'unfold-all-headings', keywords: 'unfold all 全部展开' },
-    { category: t('palette.cat.file'), label: t('menu.openFolder'), cmd: 'open-folder', keywords: 'folder workspace 打开文件夹 目录' },
+    { category: t('palette.cat.file'), label: t('menu.openFolder'), cmd: 'open-folder', accel: ACCEL['open-folder'], keywords: 'folder workspace 打开文件夹 目录' },
     { category: t('palette.cat.file'), label: t('palette.draftRecovery'), cmd: 'draft-recovery', keywords: 'draft recovery 草稿 恢复' },
     { category: t('palette.cat.file'), label: t('palette.versionHistory'), cmd: 'version-history', accel: ACCEL['version-history'], keywords: 'history version snapshot 历史 版本 快照 备份' },
     { category: t('palette.cat.file'), label: t('palette.cleanUnusedImages'), cmd: 'clean-unused-images', keywords: 'unused orphan image clean 清理 未引用 图片 冗余' },
@@ -495,20 +497,50 @@ export function renderImageMenuPage(host, { run, close, getImageOps, flash }) {
     const cur = ops?.currentImageFolder?.() || 'assets';
     preview.textContent = `${t('settings.imageNote')} → ${cur}/`;
   };
+  const presetBtns = [];
+  const syncPresetActive = (val) => {
+    const trimmed = String(val || '').trim();
+    for (const btn of presetBtns) {
+      btn.classList.toggle('is-active', btn.dataset.preset === trimmed);
+    }
+  };
+  const applyFolderTemplate = (v) => {
+    const next = String(v || '').trim() || '${filename}.assets';
+    try {
+      localStorage.setItem(IMAGE_FOLDER_KEY, next);
+    } catch {
+      /* ignore */
+    }
+    updatePreview();
+    syncPresetActive(next);
+  };
   const folderRow = makeTextRow(
     t('settings.imageFolder'),
     { value: rawTpl, placeholder: t('settings.imageFolderPh') },
-    (v) => {
-      try {
-        localStorage.setItem(IMAGE_FOLDER_KEY, v.trim() || '${filename}.assets');
-      } catch {
-        /* ignore */
-      }
-      updatePreview();
-    },
+    applyFolderTemplate,
   );
+  const presetRow = document.createElement('div');
+  presetRow.className = 'menu-preset-row';
+  const presetLabel = document.createElement('span');
+  presetLabel.className = 'menu-preset-label';
+  presetLabel.textContent = t('settings.imagePresets');
+  presetRow.appendChild(presetLabel);
+  for (const preset of IMAGE_FOLDER_PRESETS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'menu-preset-btn';
+    btn.dataset.preset = preset;
+    btn.textContent = preset;
+    btn.addEventListener('click', () => {
+      folderRow.input.value = preset;
+      applyFolderTemplate(preset);
+    });
+    presetBtns.push(btn);
+    presetRow.appendChild(btn);
+  }
+  syncPresetActive(rawTpl);
   updatePreview();
-  localCard.append(folderRow.row, preview);
+  localCard.append(folderRow.row, presetRow, preview);
   page.appendChild(localCard);
 
   // 3. 图床与自动上传卡片
@@ -636,7 +668,7 @@ export function createMenus({
           { type: 'group', label: t('menuGroup.document') },
           { label: t('menu.new'), cmd: 'new', accel: ACCEL.new },
           { label: t('menu.open'), cmd: 'open', accel: ACCEL.open },
-          { label: t('menu.openFolder'), cmd: 'open-folder' },
+          { label: t('menu.openFolder'), cmd: 'open-folder', accel: ACCEL['open-folder'] },
           { label: t('menu.quickOpen'), cmd: 'quick-open', accel: ACCEL['quick-open'] },
           { type: 'sep' },
           { label: t('menu.save'), cmd: 'save', accel: ACCEL.save },
@@ -728,6 +760,11 @@ export function createMenus({
           label: t('menu.showTabs'),
           cmd: 'toggle-tabs',
           checked: () => shell.tabsVisible,
+        },
+        {
+          label: t('menu.quickBar'),
+          cmd: 'toggle-quick-bar',
+          checked: () => shell.quickBarVisible,
         },
         { type: 'group', label: t('menuGroup.modes') },
         {

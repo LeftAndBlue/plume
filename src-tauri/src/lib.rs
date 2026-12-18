@@ -568,6 +568,8 @@ struct ImageSaveMeta {
     ext: String,
     doc_path: Option<String>,
     folder: Option<String>,
+    #[serde(default, alias = "rootDir")]
+    root_dir: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -577,23 +579,32 @@ struct ImageSaveJson {
     ext: String,
     doc_path: Option<String>,
     folder: Option<String>,
+    #[serde(default, alias = "rootDir")]
+    root_dir: Option<String>,
 }
 
 #[tauri::command]
 async fn image_save(req: tauri::ipc::Request<'_>) -> Result<images::SavedImage, String> {
-    let (buf, ext, doc_path, folder) = match req.body() {
+    let (buf, ext, doc_path, folder, root_dir) = match req.body() {
         tauri::ipc::InvokeBody::Raw(bytes) => {
             let meta: ImageSaveMeta = decode_meta_header(&req)?;
-            (bytes.clone(), meta.ext, meta.doc_path, meta.folder)
+            (bytes.clone(), meta.ext, meta.doc_path, meta.folder, meta.root_dir)
         }
         tauri::ipc::InvokeBody::Json(val) => {
             let args: ImageSaveJson =
                 serde_json::from_value(val.clone()).map_err(|e| format!("参数无效：{e}"))?;
-            (args.buf, args.ext, args.doc_path, args.folder)
+            (args.buf, args.ext, args.doc_path, args.folder, args.root_dir)
         }
     };
     tauri::async_runtime::spawn_blocking(move || {
-        images::save_image_bytes(&buf, &ext, doc_path.as_deref(), folder.as_deref()).map_err(cmd_err)
+        images::save_image_bytes_with_root(
+            &buf,
+            &ext,
+            doc_path.as_deref(),
+            folder.as_deref(),
+            root_dir.as_deref(),
+        )
+        .map_err(cmd_err)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -604,9 +615,16 @@ async fn image_adopt(
     abs_path: String,
     doc_path: String,
     folder: Option<String>,
+    root_dir: Option<String>,
 ) -> Result<images::SavedImage, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        images::adopt_image(&abs_path, &doc_path, folder.as_deref()).map_err(cmd_err)
+        images::adopt_image_with_root(
+            &abs_path,
+            &doc_path,
+            folder.as_deref(),
+            root_dir.as_deref(),
+        )
+        .map_err(cmd_err)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -617,9 +635,16 @@ async fn image_collect(
     sources: Vec<String>,
     doc_path: String,
     folder: Option<String>,
+    root_dir: Option<String>,
 ) -> Result<HashMap<String, images::SavedImage>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        images::collect_images(sources, &doc_path, folder.as_deref()).map_err(cmd_err)
+        images::collect_images_with_root(
+            sources,
+            &doc_path,
+            folder.as_deref(),
+            root_dir.as_deref(),
+        )
+        .map_err(cmd_err)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -630,9 +655,16 @@ async fn image_move(
     sources: Vec<String>,
     doc_path: String,
     folder: Option<String>,
+    root_dir: Option<String>,
 ) -> Result<HashMap<String, images::SavedImage>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        images::move_images(sources, &doc_path, folder.as_deref()).map_err(cmd_err)
+        images::move_images_with_root(
+            sources,
+            &doc_path,
+            folder.as_deref(),
+            root_dir.as_deref(),
+        )
+        .map_err(cmd_err)
     })
     .await
     .map_err(|e| e.to_string())?

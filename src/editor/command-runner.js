@@ -11,6 +11,7 @@ import {
   unfoldCurrentHeading,
 } from "./heading-fold.js";
 import { refreshDecorations, setSourceMode, sourceModeField } from "./live-preview.js";
+import { scanTables } from "./rich-doc.js";
 import { panguSpacing } from "./extrasText.js";
 import { renderSelectionForClipboard, resolveImageForClipboard } from "./clipboard.js";
 import { ensureKatex } from "./inline-text.js";
@@ -21,6 +22,162 @@ import { RECENT_KEY } from "./storage-keys.js";
 import { logError } from "./logger.js";
 import { openFeedbackModal } from "./feedback.js";
 import { setLocale, t } from "../i18n.js";
+
+/** 将表格源码行号（表头/分隔/数据行）映射为渲染后的视觉行下标（0 = 表头，1.. = 数据行）。 */
+export function tableSourceLineToVisualRow(table, lineNo) {
+  if (!table || lineNo <= table.startLine + 1) return 0;
+  const maxRow = Math.max(0, (table.rows?.length || 1) - 1);
+  return Math.min(maxRow, lineNo - table.startLine - 1);
+}
+
+/** 将渲染表格的视觉行下标映射回源码行号（0 -> 表头行，1.. -> 数据行）。 */
+export function tableVisualRowToSourceLine(table, visualRow) {
+  if (!table || visualRow <= 0) return table?.startLine || 1;
+  return Math.min(table.endLine, table.startLine + visualRow + 1);
+}
+
+/**
+ * 退出源码模式（进入查看/阅读模式）时，若光标落在表格内部，
+ * 必须把选区移出表格区间，否则 shouldExpandTableSource 会让整张表保持源码展开。
+ */
+export function computeTableExitPos(doc, table) {
+  if (!doc || !table) return 0;
+  if (table.endLine < doc.lines) return doc.line(table.endLine + 1).from;
+  if (table.startLine > 1) return doc.line(table.startLine - 1).to;
+  return doc.length;
+}
+
+/**
+ * 采集切换源码/查看模式前的视觉锚点：
+ * - 优先以当前视口内可见的光标行作为锚点（保持光标所在行相对视口顶端偏移不变）；
+ * - 退出源码模式且锚点在跨多行 TableWidget 内部时，记录 table-row 锚点，避免 CM6 把整块表格顶端（第 1 行）滚到顶部。
+ */
+export function captureModeSwitchAnchor(target, toSourceMode) {
+  if (!target?.state) return { kind: "pos", pos: 0, offsetY: 0, exitPos: null };
+  const doc = target.state.doc;
+  const selHead = Math.min(Math.max(0, target.state.selection.main.head), doc.length);
+  const cursorLine = doc.lineAt(selHead).number;
+  const tables = scanTables(doc);
+  const cursorTable = tables.find((t) => cursorLine >= t.startLine && cursorLine <= t.endLine) || null;
+  const exitPos = !toSourceMode && cursorTable ? computeTableExitPos(doc, cursorTable) : null;
+
+  const scrollRect = target.scrollDOM?.getBoundingClientRect?.();
+  const coords = typeof target.coordsAtPos === "function" ? target.coordsAtPos(selHead) : null;
+  const cursorVisible =
+    !!(scrollRect && coords && scrollRect.height > 0 && coords.bottom >= scrollRect.top && coords.top <= scrollRect.bottom);
+
+  if (cursorVisible) {
+    const offsetY = Math.max(0, Math.min(Math.max(0, scrollRect.height - 24), coords.top - scrollRect.top));
+    if (!toSourceMode && cursorTable) {
+      return {
+        kind: "table-row",
+        pos: selHead,
+        tableStartLine: cursorTable.startLine,
+        tableFrom: cursorTable.from,
+        tableTo: cursorTable.to,
+        totalRows: cursorTable.rows?.length || 1,
+        visualRow: tableSourceLineToVisualRow(cursorTable, cursorLine),
+        offsetY,
+        exitPos,
+      };
+    }
+    return { kind: "pos", pos: selHead, offsetY, exitPos };
+  }
+
+  const scrollTop = target.scrollDOM?.scrollTop || 0;
+  const topBlock = typeof target.lineBlockAtHeight === "function" ? target.lineBlockAtHeight(scrollTop) : { from: 0 };
+  const topPos = Math.min(Math.max(0, topBlock.from), doc.length);
+  const topLine = doc.lineAt(topPos).number;
+  const topTable = tables.find((t) => topLine >= t.startLine && topLine <= t.endLine) || null;
+
+  if (!toSourceMode && topTable) {
+    return {
+      kind: "table-row",
+      pos: topPos,
+      tableStartLine: topTable.startLine,
+      tableFrom: topTable.from,
+      tableTo: topTable.to,
+      totalRows: topTable.rows?.length || 1,
+      visualRow: tableSourceLineToVisualRow(topTable, topLine),
+      offsetY: 0,
+      exitPos,
+    };
+  }
+
+  if (toSourceMode && topTable && scrollRect) {
+    const wrap = target.dom?.querySelector?.(`.cm-table-wrap[data-line="${topTable.startLine}"]`);
+    const trs = wrap ? Array.from(wrap.querySelectorAll("tr")) : [];
+    const hitIdx = trs.findIndex((tr) => tr.getBoundingClientRect().bottom > scrollRect.top + 4);
+    const visualRow = hitIdx >= 0 ? hitIdx : 0;
+    const sourceLine = tableVisualRowToSourceLine(topTable, visualRow);
+    return {
+      kind: "pos",
+      pos: doc.line(Math.min(doc.lines, Math.max(1, sourceLine))).from,
+      offsetY: 0,
+      exitPos: null,
+    };
+  }
+
+  return { kind: "pos", pos: topPos, offsetY: 0, exitPos };
+}
+
+/**
+ * 依据采集的锚点恢复模式切换后的滚动位置：
+ * 返回首帧 dispatch 使用的 scrollIntoView effect 与 rAF 后的精确对齐函数。
+ */
+export function restoreModeSwitchScroll(target, anchor) {
+  if (!target || !anchor) return { initialScrollEffect: null, alignAfterFrame: () => {} };
+  if (anchor.kind === "table-row") {
+    const nearBottom = anchor.visualRow >= (anchor.totalRows || 1) / 2;
+    const edgePos = Math.min(
+      target.state.doc.length,
+      Math.max(0, nearBottom ? anchor.tableTo : anchor.tableFrom),
+    );
+    const initialScrollEffect = EditorView.scrollIntoView(edgePos, {
+      y: nearBottom ? "end" : "start",
+      yMargin: 0,
+    });
+    const alignAfterFrame = () => {
+      const align = (retries) => {
+        if (!target.dom?.isConnected || !target.scrollDOM) return;
+        const wrap = target.dom.querySelector(`.cm-table-wrap[data-line="${anchor.tableStartLine}"]`);
+        const trs = wrap ? wrap.querySelectorAll("tr") : null;
+        const tr = trs && trs[Math.min(anchor.visualRow, Math.max(0, trs.length - 1))];
+        if (tr) {
+          const sRect = target.scrollDOM.getBoundingClientRect();
+          const rRect = tr.getBoundingClientRect();
+          const delta = rRect.top - (sRect.top + (anchor.offsetY || 0));
+          if (Math.abs(delta) > 1) target.scrollDOM.scrollTop += delta;
+          return;
+        }
+        if (retries > 0 && typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => align(retries - 1));
+        }
+      };
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => align(1));
+      } else {
+        align(0);
+      }
+    };
+    return { initialScrollEffect, alignAfterFrame };
+  }
+
+  const anchorPos = Math.min(Math.max(0, anchor.pos || 0), target.state.doc.length);
+  const offsetY = Math.max(0, anchor.offsetY || 0);
+  const initialScrollEffect = EditorView.scrollIntoView(anchorPos, { y: "start", yMargin: offsetY });
+  const alignAfterFrame = () => {
+    if (typeof requestAnimationFrame !== "function") return;
+    requestAnimationFrame(() => {
+      if (!target.dom?.isConnected) return;
+      const clamped = Math.min(anchorPos, target.state.doc.length);
+      target.dispatch({
+        effects: EditorView.scrollIntoView(clamped, { y: "start", yMargin: offsetY }),
+      });
+    });
+  };
+  return { initialScrollEffect, alignAfterFrame };
+}
 
 /**
  * 编辑器命令注册与分发器：统一承接菜单栏、命令面板、快捷键、工具栏与宿主的命令调用。
@@ -366,30 +523,27 @@ export function createCommandRunner({
     "toggle-sidebar": () => setSidebar(!sidebarVisible()),
     // 标签栏显隐：状态栏 / 视图菜单是唯一入口；偏好由 store 持久化
     "toggle-tabs": () => shell.toggleTabsVisible(),
+    "toggle-quick-bar": () => shell.toggleQuickBarVisible(),
     "source-mode": () => {
       const on = !view.state.field(sourceModeField, false);
-      const primaryAnchor = view.lineBlockAtHeight(view.scrollDOM.scrollTop).from;
       const sv = getSplitView();
-      const splitAnchor = sv ? sv.lineBlockAtHeight(sv.scrollDOM.scrollTop).from : 0;
+      const primaryAnchor = captureModeSwitchAnchor(view, on);
+      const splitAnchor = sv ? captureModeSwitchAnchor(sv, on) : null;
       document.body.classList.toggle("source-mode", on);
-      const toggleViewSource = (target, anchorPos) => {
-        if (!target) return;
-        target.dispatch({
-          effects: [
-            setSourceMode.of(on),
-            refreshDecorations.of(null),
-            EditorView.scrollIntoView(anchorPos, { y: "start", yMargin: 0 }),
-          ],
-        });
-        if (typeof requestAnimationFrame === "function") {
-          requestAnimationFrame(() => {
-            if (!target.dom?.isConnected) return;
-            const pos = Math.min(anchorPos, target.state.doc.length);
-            target.dispatch({
-              effects: EditorView.scrollIntoView(pos, { y: "start", yMargin: 0 }),
-            });
-          });
+      const toggleViewSource = (target, anchor) => {
+        if (!target || !anchor) return;
+        const { initialScrollEffect, alignAfterFrame } = restoreModeSwitchScroll(target, anchor);
+        const effects = [
+          setSourceMode.of(on),
+          refreshDecorations.of(null),
+          ...(initialScrollEffect ? [initialScrollEffect] : []),
+        ];
+        const trSpec = { effects };
+        if (!on && anchor.exitPos != null) {
+          trSpec.selection = { anchor: Math.min(anchor.exitPos, target.state.doc.length) };
         }
+        target.dispatch(trSpec);
+        alignAfterFrame();
       };
       toggleViewSource(view, primaryAnchor);
       toggleViewSource(sv, splitAnchor);

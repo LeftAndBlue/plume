@@ -179,6 +179,16 @@ export const editingTheme = EditorView.theme({
   ".cm-button": { backgroundImage: "none" },
 });
 
+export function createMarkdownExtension() {
+  return markdown({
+    base: markdownLanguage,
+    codeLanguages,
+    addKeymap: true,
+    // GFM 的裸 URL 自动链接（https://...、www....），Ctrl+点击才能打开
+    extensions: [Autolink],
+  });
+}
+
 /**
  * 构建主栏与分栏共享的 CodeMirror 扩展栈。
  * 回调均通过外层传入，避免与运行时命令、图片或文件系统状态产生循环依赖。
@@ -206,7 +216,7 @@ export function createEditorSetup({
   focusFileSearch,
   getLinkContext,
 }) {
-  function createEditorExtensions({ historySlot: slot, getDocState, onUpdate, onFocus }) {
+  function createEditorExtensions({ historySlot: slot, languageSlot = null, getDocState, onUpdate, onFocus }) {
     return [
       slot.of(history()),
       // 正文最后一行一旦写上字，下面立刻再留一行空行，不用先按回车才有地方可点。
@@ -423,13 +433,7 @@ export function createEditorSetup({
           ];
         })()),
       ),
-      markdown({
-        base: markdownLanguage,
-        codeLanguages,
-        addKeymap: true,
-        // GFM 的裸 URL 自动链接（https://...、www....），Ctrl+点击才能打开
-        extensions: [Autolink],
-      }),
+      languageSlot ? languageSlot.of(createMarkdownExtension()) : createMarkdownExtension(),
       syntaxHighlighting(codeHighlight),
       // 至少选中 2 个字符才触发同词匹配高亮，避免起手拖选单个字母（如 a）时整页闪烁并打断行内样式。
       highlightSelectionMatches({ minSelectionLength: 2 }),
@@ -451,6 +455,7 @@ export function createEditorSetup({
         { key: "Mod-s", run: () => (run("save"), true) },
         { key: "Mod-Alt-h", run: () => (run("version-history"), true) },
         { key: "Mod-o", run: () => (openFile(), true) },
+        { key: "Mod-Shift-o", run: () => (run("open-folder"), true) },
         { key: "Mod-Shift-p", run: () => (quickOpen(), true) },
         { key: "Mod-b", run: (v) => (getFormatting().wrap("**", "**", v), true) },
         { key: "Mod-i", run: (v) => (getFormatting().wrap("*", "*", v), true) },

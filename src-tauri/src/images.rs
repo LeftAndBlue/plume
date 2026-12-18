@@ -40,6 +40,58 @@ fn safe_image_folder(folder: Option<&str>) -> String {
     }
 }
 
+fn lexically_clean_path(p: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+    let mut stack: Vec<std::ffi::OsString> = Vec::new();
+    for comp in p.components() {
+        match comp {
+            Component::Prefix(prefix) => stack.push(prefix.as_os_str().to_os_string()),
+            Component::RootDir => stack.push(std::ffi::OsString::from(std::path::MAIN_SEPARATOR_STR)),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if stack.is_empty() {
+                    return None;
+                }
+                let last = stack.last()?;
+                let last_s = last.to_string_lossy();
+                if last_s == std::path::MAIN_SEPARATOR_STR || last_s.ends_with(':') {
+                    return None;
+                }
+                stack.pop();
+            }
+            Component::Normal(s) => stack.push(s.to_os_string()),
+        }
+    }
+    let mut out = PathBuf::new();
+    for item in stack {
+        out.push(item);
+    }
+    Some(out)
+}
+
+/// 解析最终图片存储目录：默认与 `safe_image_folder` 一致禁止 `..`；
+/// 当用户传入 `root_dir` 且文档位于工作区根内时，允许在工作区边界内解析 `../assets` 等相对目录。
+pub fn resolve_image_dir(doc_dir: &Path, folder: Option<&str>, root_dir: Option<&Path>) -> PathBuf {
+    let raw = folder.unwrap_or(DEFAULT_IMAGE_FOLDER).trim();
+    let clean = raw.trim_end_matches(['/', '\\']);
+    if let Some(root) = root_dir.filter(|r| r.is_absolute() && !has_parent_dir(r)) {
+        if !clean.is_empty()
+            && !clean.starts_with(['/', '\\'])
+            && !clean.contains(':')
+            && !Path::new(clean).is_absolute()
+            && clean.split(['/', '\\']).any(|seg| seg == "..")
+            && inside_fs_path(root, doc_dir)
+        {
+            if let Some(candidate) = lexically_clean_path(&doc_dir.join(clean)) {
+                if inside_fs_path(root, &candidate) && candidate != doc_dir {
+                    return candidate;
+                }
+            }
+        }
+    }
+    doc_dir.join(safe_image_folder(folder))
+}
+
 fn unique_dest(dir: &Path, base: &str, ext: &str) -> PathBuf {
     let mut dest = dir.join(format!("{base}.{ext}"));
     let mut n = 1;
@@ -181,11 +233,22 @@ fn finalize_image(dest: &Path, doc_dir: &Path) -> SavedImage {
 }
 
 /// 图片统一放「落盘时那一刻的文档目录」下：未命名文档先落到临时目录，首次保存时再归集。
+#[allow(dead_code)]
 pub fn save_image_bytes(
     buf: &[u8],
     ext: &str,
     doc_path: Option<&str>,
     folder: Option<&str>,
+) -> Result<SavedImage, AnyErr> {
+    save_image_bytes_with_root(buf, ext, doc_path, folder, None)
+}
+
+pub fn save_image_bytes_with_root(
+    buf: &[u8],
+    ext: &str,
+    doc_path: Option<&str>,
+    folder: Option<&str>,
+    root_dir: Option<&str>,
 ) -> Result<SavedImage, AnyErr> {
     if buf.is_empty() || buf.len() > MAX_IMAGE {
         return Err("图片为空或超过 20MiB 上限".into());
@@ -199,8 +262,15 @@ pub fn save_image_bytes(
         .as_ref()
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .filter(|d| d.is_absolute());
-    let base_dir = doc_dir.unwrap_or_else(|| std::env::temp_dir().join("plume-paste"));
-    let dir = base_dir.join(safe_image_folder(folder));
+    let root_path = root_dir.filter(|p| !p.is_empty()).map(PathBuf::from);
+    let base_dir = doc_dir
+        .clone()
+        .unwrap_or_else(|| std::env::temp_dir().join("plume-paste"));
+    let dir = resolve_image_dir(
+        &base_dir,
+        folder,
+        doc_dir.as_ref().and(root_path.as_deref()),
+    );
     fs::create_dir_all(&dir)?;
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
     let seq = IMAGE_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -214,10 +284,20 @@ pub fn save_image_bytes(
     Ok(finalize_image(&dest, &actual_doc_dir))
 }
 
+#[allow(dead_code)]
 pub fn adopt_image(
     abs_path: &str,
     doc_path: &str,
     folder: Option<&str>,
+) -> Result<SavedImage, AnyErr> {
+    adopt_image_with_root(abs_path, doc_path, folder, None)
+}
+
+pub fn adopt_image_with_root(
+    abs_path: &str,
+    doc_path: &str,
+    folder: Option<&str>,
+    root_dir: Option<&str>,
 ) -> Result<SavedImage, AnyErr> {
     let src = PathBuf::from(abs_path);
     let ext = src
@@ -236,7 +316,8 @@ pub fn adopt_image(
         .filter(|d| d.is_absolute())
         .map(Path::to_path_buf)
         .ok_or("未保存的文档不能收纳绝对路径图片")?;
-    let dir = doc_dir.join(safe_image_folder(folder));
+    let root_path = root_dir.filter(|p| !p.is_empty()).map(PathBuf::from);
+    let dir = resolve_image_dir(&doc_dir, folder, root_path.as_deref());
     fs::create_dir_all(&dir)?;
     let stem = src
         .file_stem()
@@ -247,15 +328,30 @@ pub fn adopt_image(
     Ok(finalize_image(&dest, &doc_dir))
 }
 
-/// 整理：相对路径的本地图片收进 assets/，正文里的引用由前端按 rel 重写。
+/// 整理：相对路径的本地图片收进配置目录，正文里的引用由前端按 rel 重写。
+#[allow(dead_code)]
 pub fn collect_images(
     sources: Vec<String>,
     doc_path: &str,
     folder: Option<&str>,
 ) -> Result<HashMap<String, SavedImage>, AnyErr> {
+    collect_images_with_root(sources, doc_path, folder, None)
+}
+
+pub fn collect_images_with_root(
+    sources: Vec<String>,
+    doc_path: &str,
+    folder: Option<&str>,
+    root_dir: Option<&str>,
+) -> Result<HashMap<String, SavedImage>, AnyErr> {
     let doc = PathBuf::from(doc_path);
     let doc_dir = doc.parent().map(Path::to_path_buf).ok_or("未命名文档")?;
-    let dir = doc_dir.join(safe_image_folder(folder));
+    let root_path = root_dir
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .filter(|r| r.is_absolute() && !has_parent_dir(r) && inside_fs_path(r, &doc_dir));
+    let boundary = root_path.as_deref().unwrap_or(&doc_dir);
+    let dir = resolve_image_dir(&doc_dir, folder, root_path.as_deref());
     let mut out = HashMap::new();
     for source in sources {
         let Some(src) = decode_image_source(&doc_dir, &source) else {
@@ -264,7 +360,7 @@ pub fn collect_images(
         if !src.is_file() || !is_supported_image(&src) {
             continue;
         }
-        if !inside_fs_path(&doc_dir, &src) {
+        if !inside_fs_path(boundary, &src) {
             continue;
         }
         if fs::metadata(&src)?.len() as usize > MAX_IMAGE {
@@ -287,21 +383,36 @@ pub fn collect_images(
     Ok(out)
 }
 
-/// 移动：相对图片随文档搬入新目录的 assets/。
+/// 移动：相对图片随文档搬入新目录的配置图片目录。
+#[allow(dead_code)]
 pub fn move_images(
     sources: Vec<String>,
     doc_path: &str,
     folder: Option<&str>,
 ) -> Result<HashMap<String, SavedImage>, AnyErr> {
+    move_images_with_root(sources, doc_path, folder, None)
+}
+
+pub fn move_images_with_root(
+    sources: Vec<String>,
+    doc_path: &str,
+    folder: Option<&str>,
+    root_dir: Option<&str>,
+) -> Result<HashMap<String, SavedImage>, AnyErr> {
     let doc = PathBuf::from(doc_path);
     let doc_dir = doc.parent().map(Path::to_path_buf).ok_or("未命名文档")?;
-    let dir = doc_dir.join(safe_image_folder(folder));
+    let root_path = root_dir
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .filter(|r| r.is_absolute() && !has_parent_dir(r) && inside_fs_path(r, &doc_dir));
+    let boundary = root_path.as_deref().unwrap_or(&doc_dir);
+    let dir = resolve_image_dir(&doc_dir, folder, root_path.as_deref());
     let mut out = HashMap::new();
     for source in sources {
         let Some(src) = decode_image_source(&doc_dir, &source) else {
             continue;
         };
-        if !src.is_file() || !is_supported_image(&src) || !inside_fs_path(&doc_dir, &src) {
+        if !src.is_file() || !is_supported_image(&src) || !inside_fs_path(boundary, &src) {
             continue;
         }
         if fs::metadata(&src)?.len() as usize > MAX_IMAGE {
@@ -848,6 +959,32 @@ mod tests {
         )
         .unwrap();
         assert!(again.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolve_image_dir_allows_parent_within_workspace_root_and_blocks_escape() {
+        let root = std::env::temp_dir().join(format!("plume-img-root-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let sub = root.join("notes").join("daily");
+        fs::create_dir_all(&sub).unwrap();
+
+        // 无 root_dir 时保持原有安全行为，拦截 ../
+        assert_eq!(resolve_image_dir(&sub, Some("../assets"), None), sub.join("assets"));
+
+        // 有 root_dir 且不越出工作区根目录时允许 ../assets
+        let expected = root.join("notes").join("assets");
+        assert_eq!(
+            resolve_image_dir(&sub, Some("../assets"), Some(&root)),
+            expected
+        );
+
+        // 越出工作区根目录时回退默认 assets
+        assert_eq!(
+            resolve_image_dir(&sub, Some("../../../outside"), Some(&root)),
+            sub.join("assets")
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

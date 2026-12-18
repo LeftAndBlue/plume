@@ -4,7 +4,8 @@
 import { EditorState, Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { history } from '@codemirror/commands';
-import { ensureSyntaxTree, unfoldEffect } from '@codemirror/language';
+import { Language, ensureSyntaxTree, unfoldEffect } from '@codemirror/language';
+import { createMarkdownExtension } from './editor-setup.js';
 import { refreshDecorations, setSourceMode } from './live-preview.js';
 import { setDocBaseEffect, setEditingImage } from './widgets.js';
 import { clearTableSelection } from './table-selection.js';
@@ -14,11 +15,32 @@ import { removeDraftEntry } from './draft-recovery.js';
 import { RECENT_KEY } from './storage-keys.js';
 import { docBaseUrl } from '../platform/studio.js';
 
+/**
+ * 隔离 EditorState 中 CodeMirror Language.state 的 context.skipped 数组引用：
+ * @codemirror/language 的 ParseContext.changes 在 skipped 为空时直接传递原数组引用，
+ * 多标签共享 EditorState 缓存且异步加载 StreamLanguage 触发 skipUntilInView 时会互相污染。
+ */
+export function detachLanguageSkipped(editorState) {
+  const cx = editorState?.field?.(Language.state, false)?.context;
+  if (!cx || !Array.isArray(cx.skipped)) return;
+  const docLen = editorState.doc?.length ?? 0;
+  cx.skipped = cx.skipped.filter(
+    (r) =>
+      r &&
+      typeof r.from === 'number' &&
+      typeof r.to === 'number' &&
+      r.from >= 0 &&
+      r.to <= docLen &&
+      r.from < r.to,
+  );
+}
+
 export function createFileIO({
   state,
   view,
   shell,
   historySlot,
+  languageSlot = null,
   readOnlySlot,
   tabs,
   samePath,
@@ -127,6 +149,7 @@ export function createFileIO({
     };
 
     if (previousTab) {
+      detachLanguageSkipped(previousTab.editorState);
       const roExts = shell.readMode ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [];
       const savedSnap = restoreScroll ? (previousTab.scrollSnapshot || null) : null;
       // 切状态前归零共享滚动容器：避免 CM6 setState 重建 HeightOracle 后把旧文档残留 scrollTop
@@ -144,6 +167,7 @@ export function createFileIO({
       if (savedSnap) scheduleClearPendingRestore(nextTabKey);
       else tabs.clearScrollRestorePending?.();
     } else if (keepHistory) {
+      detachLanguageSkipped(view.state);
       tabs.clearScrollRestorePending?.();
       const changes =
         text !== view.state.doc.toString()
@@ -163,9 +187,16 @@ export function createFileIO({
       const snapHead = savedSnap?.value?.range?.head;
       const canUseSavedSnap = !!savedSnap && (typeof snapHead !== 'number' || snapHead <= text.length);
       resetScrollTop();
-      view.dispatch({ effects: historySlot.reconfigure([]) });
+      detachLanguageSkipped(view.state);
+      view.dispatch({
+        effects: [
+          historySlot.reconfigure([]),
+          ...(languageSlot ? [languageSlot.reconfigure([])] : []),
+        ],
+      });
       const effects = [
         historySlot.reconfigure(history()),
+        ...(languageSlot ? [languageSlot.reconfigure(createMarkdownExtension())] : []),
         setDocBaseEffect.of(nextBase),
         ...(canUseSavedSnap ? [savedSnap] : []),
       ];
@@ -406,6 +437,7 @@ export function createFileIO({
     const prevLen = view.state.doc.length;
     cancelCellEditor();
     clearTableSelection();
+    detachLanguageSkipped(view.state);
     view.dispatch({
       changes: { from: 0, to: prevLen, insert: text },
       selection: {

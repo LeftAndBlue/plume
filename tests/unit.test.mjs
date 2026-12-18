@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseAst } from 'rollup/parseAst';
 
+import { Language } from '@codemirror/language';
 import { Compartment, EditorState, RangeSet, StateEffect } from '@codemirror/state';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { EditorView, RectangleMarker } from '@codemirror/view';
@@ -68,6 +69,8 @@ import {
   moveTableCol,
   clearTableCells,
   computeColumnPercentages,
+  computeTableColumnLayout,
+  computeTableMinWidth,
   estimateTableColumnWeights,
   formatTableCells,
   moveTableColsBlock,
@@ -129,6 +132,7 @@ import {
   matchExactEmojiShortcode,
   matchQuickTrigger,
   panguSpacing,
+  parseStandaloneHtmlImage,
   resolveImageFolder,
   sanitizeInlineStyle,
   scanDetailsBlocks,
@@ -136,8 +140,12 @@ import {
   computeBlockWindow,
   filterPaletteCommands,
   shouldRefreshBlockWindow,
+  updateHtmlImageAttrs,
   updateImageWidthAttr,
 } from '../src/editor/extrasText.js';
+import { createImageOps } from '../src/editor/image-ops.js';
+import { QUICK_BAR_VISIBLE_KEY, SETTINGS_KEYS } from '../src/editor/storage-keys.js';
+import { computeTabDropTarget, computeTabScrollState, computeTabScrollStep } from '../src/components/tab-drag-utils.js';
 import {
   clampFontSize,
   createJumpHistory,
@@ -146,7 +154,14 @@ import {
 import { renderWeChatHtml, styleWeChatHtml } from '../src/editor/wechat-html.js';
 import { renderMarkdown, sanitizeExportUrl } from '../src/editor/markdown-render.js';
 import { createTabsManager } from '../src/editor/tabs.js';
-import { createFileIO } from '../src/editor/file-io.js';
+import { createFileIO, detachLanguageSkipped } from '../src/editor/file-io.js';
+import { createMarkdownExtension } from '../src/editor/editor-setup.js';
+import {
+  captureModeSwitchAnchor,
+  computeTableExitPos,
+  tableSourceLineToVisualRow,
+  tableVisualRowToSourceLine,
+} from '../src/editor/command-runner.js';
 import { resolveSrc, setDocBase } from '../src/editor/widgets.js';
 import {
   clearAllDraftEntries,
@@ -185,7 +200,7 @@ import {
   resolveLocalDocxImagePath,
 } from '../src/editor/docx-export.js';
 import { computeSnapshotDiff, createVersionHistoryUI } from '../src/editor/version-history-ui.js';
-import { declaredShortcuts, normAccel, shortcutGroups } from '../src/editor/shortcuts.js';
+import { ACCEL, declaredShortcuts, normAccel, shortcutGroups } from '../src/editor/shortcuts.js';
 import { applyHeadingNumbersToHtml, buildOutline, computeHeadingNumbers } from '../src/editor/outline.js';
 import { createOutlineSync } from '../src/editor/outline-sync.js';
 import { buildPaletteCommands, createMenus } from '../src/editor/menu-config.js';
@@ -5600,4 +5615,374 @@ test('codeHorizontalScroll 在 CM6 选区重绘清空内联 style 后自动恢�
     globalThis.requestAnimationFrame = prevRAF;
     globalThis.cancelAnimationFrame = prevCancelRAF;
   }
+});
+
+test('Issue #4 回归：切换含懒加载 StreamLanguage 代码块的长文档后切回短文档再打开新文档不抛出 RangeError', async () => {
+  const fence = '`'.repeat(3);
+  const shortDoc = '# Short\n\n' + 'c'.repeat(878) + '\n';
+  const longDoc = '# Long\n\n' + 'a'.repeat(2500) + '\n\n' + fence + 'csharp\n' + 'var x = 1;\n'.repeat(100) + fence + '\n';
+  const thirdDoc = '# Third\n\nHello Plume\n';
+
+  const historySlot = new Compartment();
+  const languageSlot = new Compartment();
+  const diskFiles = new Map([
+    ['C:/docs/short.md', shortDoc],
+    ['C:/docs/long.md', longDoc],
+    ['C:/docs/third.md', thirdDoc],
+  ]);
+
+  let currentState = EditorState.create({
+    doc: '',
+    extensions: [historySlot.of([]), languageSlot.of(createMarkdownExtension())],
+  });
+  const scrollDOM = { scrollTop: 0, scrollLeft: 0 };
+  const view = {
+    get state() {
+      return currentState;
+    },
+    scrollDOM,
+    setState(next) {
+      currentState = next;
+    },
+    dispatch(spec) {
+      currentState = currentState.update(spec).state;
+    },
+  };
+  const state = { path: null, dir: null, untitledId: null, untitledTitle: '', dirty: false, autosave: false, eol: '\n', bom: false, encoding: 'utf-8' };
+  const shell = {
+    readMode: false,
+    sourceMode: false,
+    setWordGoal: () => {},
+    syncTabs: () => {},
+    setSaveError: () => {},
+    bumpFileTree: () => {},
+  };
+  const samePath = (a, b) => !!a && !!b && a.replace(/\\/g, '/').toLowerCase() === b.replace(/\\/g, '/').toLowerCase();
+  const prevWindow = globalThis.window;
+  globalThis.window = {};
+  try {
+    let fileIO = null;
+    const tabs = createTabsManager({
+      state,
+      view,
+      shell,
+      samePath,
+      settleCurrentDocument: async () => true,
+      openDiskDoc: (r, opts) => fileIO.openDiskDoc(r, opts),
+      loadDoc: (c, p, opts) => fileIO.loadDoc(c, p, opts),
+      flash: () => {},
+      storage: createMockStorage(),
+      getStudio: () => ({
+        readFile: async (p) => ({ path: p, content: diskFiles.get(p), encoding: 'utf-8' }),
+      }),
+    });
+    fileIO = createFileIO({
+      state,
+      view,
+      shell,
+      historySlot,
+      languageSlot,
+      readOnlySlot: null,
+      tabs,
+      samePath,
+      setDirty: (v) => { state.dirty = v; },
+      writeDraft: () => {},
+      settleCurrentDocument: async () => true,
+      setDocBase: () => {},
+      cancelCellEditor: () => {},
+      forgetMissingPastes: () => {},
+      settlePastedImages: async (c) => c,
+      getWordGoal: () => 0,
+      updateStatus: () => {},
+      renderOutline: () => {},
+      sidebarVisible: () => false,
+      sideView: () => 'files',
+      openSheet: () => {},
+      flash: () => {},
+    });
+
+    // 1. 打开短文档 short.md，再切到含 csharp 代码块的长文档 long.md
+    fileIO.openDiskDoc({ path: 'C:/docs/short.md', content: shortDoc, encoding: 'utf-8' });
+    const shortTab = tabs.documentTabs.find((t) => samePath(t.path, 'C:/docs/short.md'));
+    const shortCxBefore = shortTab.editorState.field(Language.state).context;
+
+    fileIO.openDiskDoc({ path: 'C:/docs/long.md', content: longDoc, encoding: 'utf-8' });
+    const longCx = currentState.field(Language.state).context;
+    assert.notEqual(shortCxBefore.skipped, longCx.skipped, '新旧文档的 ParseContext.skipped 不得共享数组引用');
+
+    // 2. 模拟长文档在视口 2561 处异步加载 StreamLanguage 并触发 skipUntilInView
+    longCx.updateViewport({ from: 0, to: 2561 });
+    if (longCx.scheduleOn) await longCx.scheduleOn;
+    longCx.work(200);
+    assert.ok(longCx.skipped.length > 0, '长文档应产生视口外跳过区间');
+    assert.equal(shortCxBefore.skipped.length, 0, '长文档跳过区间不得污染短文档缓存的 skipped');
+
+    // 3. 切回缓存短文档后，再打开第三篇文档，全程不得抛出 RangeError
+    await tabs.openTab('C:/docs/short.md');
+    await tabs.openTab('C:/docs/third.md');
+    assert.equal(state.path, 'C:/docs/third.md');
+    assert.ok(currentState.doc.toString().includes('Hello Plume'));
+
+    // 4. detachLanguageSkipped 应主动剔除已被污染的越界 skipped 项
+    shortCxBefore.skipped.push({ from: 2561, to: 3600 });
+    detachLanguageSkipped(shortTab.editorState);
+    assert.equal(shortCxBefore.skipped.length, 0);
+  } finally {
+    globalThis.window = prevWindow;
+  }
+});
+
+test('Issue #5 回归：光标在表格末行切出源码/进入只读模式会退出表格源码并锚定原行位置', () => {
+  const md = [
+    '# 日报',
+    '',
+    '| 时间 | 内容1 | 内容2 |',
+    '| --- | --- | --- |',
+    '| 2026-12-16 | 工作A | 工作B |',
+    '| 2026-12-17 | 工作C | 工作D |',
+    '| 2026-12-18 | 工作E | 工作F |',
+    '',
+    '结尾段落',
+  ].join('\n');
+  const docState = EditorState.create({ doc: md });
+  const tables = scanTables(docState.doc);
+  assert.equal(tables.length, 1);
+  const table = tables[0];
+
+  // 1. 只读模式下即使光标位于表格最后一行，shouldExpandTableSource 也必须返回 false
+  const lastRowPos = docState.doc.line(table.endLine).to;
+  const roState = EditorState.create({
+    doc: md,
+    selection: { anchor: lastRowPos },
+    extensions: [EditorState.readOnly.of(true)],
+  });
+  assert.equal(shouldExpandTableSource(roState, table), false, '只读模式不得展开表格源码');
+
+  // 2. 源码行号与视觉行号互转契约
+  assert.equal(tableSourceLineToVisualRow(table, table.startLine), 0);
+  assert.equal(tableSourceLineToVisualRow(table, table.endLine), 3);
+  assert.equal(tableVisualRowToSourceLine(table, 3), table.endLine);
+
+  // 3. 退出表格选区落点：有后续正文时落在表后第一行，无后续正文时落在表前
+  const exitPos = computeTableExitPos(docState.doc, table);
+  assert.equal(docState.doc.lineAt(exitPos).number, table.endLine + 1);
+
+  // 4. 光标位于表格最后一行且在视口中可见时退出源码模式：产出表外 exitPos + table-row 锚点
+  const fakeViewInTable = {
+    state: EditorState.create({ doc: md, selection: { anchor: lastRowPos } }),
+    scrollDOM: {
+      scrollTop: 500,
+      getBoundingClientRect: () => ({ top: 100, bottom: 700, height: 600 }),
+    },
+    coordsAtPos: () => ({ top: 420, bottom: 444 }),
+    lineBlockAtHeight: () => ({ from: 0 }),
+  };
+  const anchorInTable = captureModeSwitchAnchor(fakeViewInTable, false);
+  assert.equal(anchorInTable.kind, 'table-row');
+  assert.equal(anchorInTable.visualRow, 3);
+  assert.equal(anchorInTable.offsetY, 320);
+  assert.equal(anchorInTable.exitPos, exitPos);
+
+  // 5. 光标位于表格下一行（空行/正文）时：直接锚定光标行与视口偏移，不误跳表顶
+  const nextLinePos = docState.doc.line(table.endLine + 1).from;
+  const fakeViewBelowTable = {
+    state: EditorState.create({ doc: md, selection: { anchor: nextLinePos } }),
+    scrollDOM: {
+      scrollTop: 500,
+      getBoundingClientRect: () => ({ top: 100, bottom: 700, height: 600 }),
+    },
+    coordsAtPos: () => ({ top: 460, bottom: 484 }),
+    lineBlockAtHeight: () => ({ from: 0 }),
+  };
+  const anchorBelow = captureModeSwitchAnchor(fakeViewBelowTable, false);
+  assert.equal(anchorBelow.kind, 'pos');
+  assert.equal(anchorBelow.pos, nextLinePos);
+  assert.equal(anchorBelow.offsetY, 360);
+  assert.equal(anchorBelow.exitPos, null);
+});
+
+test('Issue #6 回归：6 列工作日志表格短日期列不被压成竖排，且普通分隔行不被误判为显式窄列', () => {
+  const md = [
+    '| 时间 | 内容1 | 内容2 | 内容3 | 内容4 | 内容5 |',
+    '| --- | --- | --- | --- | --- | --- |',
+    '| 2026-08-05 | 沟通后续工作流程 | 查看 RMS_UPLOADRECIPRE 程序的相关逻辑 | 查看Rms Client软件的使用 | 使用RMSClient测试 | 完善代码逻辑 |',
+    '| 2026-12-18 | 优化SDSS-CR24910程序逻辑 | 测试SDSS-CR24910程序逻辑 | 参加ESD产线培训会议 | 完善SDSS-CR24910设计文档 | |',
+  ].join('\n');
+  const tables = scanTables(EditorState.create({ doc: md }).doc);
+  assert.equal(tables.length, 1);
+
+  const layout = computeTableColumnLayout(tables[0].rows, tables[0].cols, tables[0].delimiters);
+  assert.equal(layout.explicit, false);
+  assert.ok(layout.minTableWidth >= 760, `6 列工作表 minTableWidth 应 >= 760，实际 ${layout.minTableWidth}`);
+  const timeColPx = (layout.percents[0] / 100) * layout.minTableWidth;
+  assert.ok(timeColPx >= 110, `日期列「2026-12-18」保底宽度应 >= 110px，实际 ${timeColPx.toFixed(1)}px`);
+  assert.equal(computeTableMinWidth(tables[0].rows, tables[0].cols, tables[0].delimiters), layout.minTableWidth);
+
+  // 普通对齐/Prettier 分隔行（含 < 6 个 - 的列）不得被当成显式窄列宽（48px）
+  assert.equal(parseTableColumnWidths(['----', '----------------', '----------------', '----']), null);
+});
+
+test('Issue #2：左上角打开文件夹入口与 Ctrl+Shift+O 快捷键绑定完整', () => {
+  assert.equal(ACCEL['open-folder'], 'Ctrl+Shift+O');
+  const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src');
+  const sidebar = fs.readFileSync(path.join(dir, 'components/Sidebar.vue'), 'utf8');
+  const fileTree = fs.readFileSync(path.join(dir, 'components/FileTree.vue'), 'utf8');
+  assert.ok(sidebar.includes('id="sidebar-open-folder"') && sidebar.includes("run('open-folder')"));
+  assert.ok(fileTree.includes("run('open-folder')"));
+});
+
+test('Issue #3：独立行 HTML <img> 实时预览、属性写回、工作区相对目录与图片整理闭环', async () => {
+  // 1. 解析独立行 HTML <img> 并拦截危险协议
+  const img = parseStandaloneHtmlImage('  <img width="706" height="356" alt="截图" src="assets/a.png" align="center" />  ');
+  assert.ok(img);
+  assert.equal(img.src, 'assets/a.png');
+  assert.equal(img.alt, '截图');
+  assert.equal(img.width, '706');
+  assert.equal(img.align, 'center');
+  assert.equal(parseStandaloneHtmlImage('正文混排 <img src="assets/a.png">'), null);
+  assert.equal(parseStandaloneHtmlImage('<img src="javascript:alert(1)">'), null);
+
+  // 2. HTML <img> 属性更新保留原有属性
+  const updated = updateHtmlImageAttrs('<img src="assets/a.png" alt="demo" height="100">', { width: '480', align: 'left' });
+  assert.ok(updated.includes('width="480"') && updated.includes('align="left"') && updated.includes('src="assets/a.png"'));
+
+  // 3. blockDecorations 对独立行 HTML <img> 生成 ImageWidget 替换装饰
+  const md = '# Title\n\n<img src="assets/demo.png" width="420" alt="html-img">\n\n正文\n';
+  const st = EditorState.create({ doc: md, selection: { anchor: 0 }, extensions: [blockDecorations] });
+  const decos = st.field(blockDecorations);
+  let foundWidget = null;
+  decos.between(0, md.length, (_from, _to, val) => {
+    if (val.spec?.widget instanceof ImageWidget) foundWidget = val.spec.widget;
+  });
+  assert.ok(foundWidget, '独立行 HTML <img> 应渲染为 ImageWidget');
+  assert.equal(foundWidget.src, 'assets/demo.png');
+  assert.equal(foundWidget.width, '420');
+
+  // 4. resolveImageFolder 支持 ${root}/assets 与工作区边界内 ../assets，并拦截越界 ../../etc
+  assert.equal(resolveImageFolder('${root}/assets', 'C:/ws/sub/a.md', 'C:/ws'), '../assets');
+  assert.equal(resolveImageFolder('${root}/assets', 'C:/ws/a.md', 'C:/ws'), 'assets');
+  assert.equal(resolveImageFolder('../assets', 'C:/ws/sub/a.md', 'C:/ws'), '../assets');
+  assert.equal(resolveImageFolder('../../etc', 'C:/ws/sub/a.md', 'C:/ws'), 'etc');
+
+  // 5. collectDocumentImages 同时归集与回写 Markdown 与 HTML <img> 引用
+  let docText = '![m](raw/one.png)\n\n<img width="300" src="raw/two.png">\n';
+  const dispatched = [];
+  const fakeView = {
+    get state() {
+      return { doc: { toString: () => docText } };
+    },
+    dispatch(spec) {
+      dispatched.push(spec);
+      if (spec.changes) docText = spec.changes.insert;
+    },
+  };
+  let collectedArgs = null;
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    studio: {
+      collectImages: async (sources, docPath, folder, rootDir) => {
+        collectedArgs = { sources, docPath, folder, rootDir };
+        return {
+          'raw/one.png': { rel: 'assets/one.png' },
+          'raw/two.png': { rel: 'assets/two.png' },
+        };
+      },
+    },
+  };
+  try {
+    const ops = createImageOps({
+      view: fakeView,
+      state: { path: 'C:/ws/sub/note.md' },
+      getRootDir: () => 'C:/ws',
+      flash: () => {},
+      copyText: () => {},
+      insertAtCursor: () => {},
+      imageSourceRange: () => null,
+      openSheet: () => {},
+      closeSettings: () => {},
+      run: () => {},
+      save: async () => true,
+    });
+    await ops.collectDocumentImages();
+    assert.deepEqual(collectedArgs.sources.sort(), ['raw/one.png', 'raw/two.png']);
+    assert.equal(collectedArgs.rootDir, 'C:/ws');
+    assert.ok(docText.includes('![m](assets/one.png)'));
+    assert.ok(docText.includes('<img width="300" src="assets/two.png">'));
+  } finally {
+    globalThis.window = prevWindow;
+  }
+});
+
+test('Issue #7：Pointer 标签拖拽计算正确区分插入方向与固定分组边界', () => {
+  const rects = [
+    { path: 'pin1.md', pinned: true, left: 0, right: 80 },
+    { path: 'a.md', pinned: false, left: 84, right: 184 },
+    { path: 'b.md', pinned: false, left: 188, right: 288 },
+    { path: 'c.md', pinned: false, left: 292, right: 392 },
+  ];
+  // 拖着 a.md 移动到 b.md 右半侧 -> 插入到 b.md 之后
+  assert.deepEqual(computeTabDropTarget(rects, 'a.md', false, 260), { path: 'b.md', after: true });
+  // 拖着 c.md 移动到 a.md 左半侧 -> 插入到 a.md 之前
+  assert.deepEqual(computeTabDropTarget(rects, 'c.md', false, 100), { path: 'a.md', after: false });
+  // 拖着普通标签越到固定标签区域（左越界）-> 只吸附到同组首个普通标签 a.md 之前，不跨固定组
+  assert.deepEqual(computeTabDropTarget(rects, 'b.md', false, 30), { path: 'a.md', after: false });
+  // 在自身区间内不触发重排
+  assert.equal(computeTabDropTarget(rects, 'a.md', false, 120), null);
+});
+
+test('Issue #8：顶部右侧悬浮快捷栏配置持久化、视图开关与无焦点抢占契约', () => {
+  assert.ok(SETTINGS_KEYS.includes(QUICK_BAR_VISIBLE_KEY));
+  const palette = buildPaletteCommands();
+  assert.ok(palette.some((c) => c.cmd === 'toggle-quick-bar'));
+  const menus = createMenus({
+    state: { typewriter: false },
+    shell: { tabsVisible: true, quickBarVisible: true, readMode: false },
+    readRecent: () => [],
+    sidebarVisible: () => true,
+    sideView: () => 'files',
+    isSourceMode: () => false,
+    getImageOps: () => null,
+    flash: () => {},
+  });
+  const viewMenu = menus.find((m) => m.id === 'view');
+  assert.ok(viewMenu.items().some((it) => it.cmd === 'toggle-quick-bar'));
+
+  const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src');
+  const overlay = fs.readFileSync(path.join(dir, 'components/ReadingOverlay.vue'), 'utf8');
+  assert.ok(overlay.includes('floating-quickbar'));
+  for (const cmd of ['new', 'open', 'open-folder', 'quick-open', 'save', 'save-as', 'settings']) {
+    assert.ok(overlay.includes(`runQuickCmd('${cmd}')`), `悬浮快捷栏应包含命令 ${cmd}`);
+  }
+  assert.ok(overlay.includes('@mousedown.prevent'));
+});
+
+test('Issue #11：多标签禁止压缩宽度，溢出显示左右滑动箭头且新建按钮常驻右侧', () => {
+  assert.deepEqual(computeTabScrollState(0, 600, 600), {
+    hasOverflow: false,
+    canScrollLeft: false,
+    canScrollRight: false,
+  });
+  assert.deepEqual(computeTabScrollState(0, 600, 1200), {
+    hasOverflow: true,
+    canScrollLeft: false,
+    canScrollRight: true,
+  });
+  assert.deepEqual(computeTabScrollState(200, 600, 1200), {
+    hasOverflow: true,
+    canScrollLeft: true,
+    canScrollRight: true,
+  });
+  assert.deepEqual(computeTabScrollState(600, 600, 1200), {
+    hasOverflow: true,
+    canScrollLeft: true,
+    canScrollRight: false,
+  });
+  assert.ok(computeTabScrollStep(600) >= 180);
+
+  const srcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src');
+  const tabsVue = fs.readFileSync(path.join(srcDir, 'components/DocumentTabs.vue'), 'utf8');
+  const chromeCss = fs.readFileSync(path.join(srcDir, 'editor/styles/chrome.css'), 'utf8');
+  assert.ok(tabsVue.includes('class="document-tabs-strip"') && tabsVue.includes('scrollTabs(-1)') && tabsVue.includes('scrollTabs(1)'));
+  const tabRule = /\.document-tab\s*\{([^}]*)\}/.exec(chromeCss);
+  assert.ok(tabRule && /flex:\s*0\s+0\s+auto/.test(tabRule[1]) && !/min-width:\s*0\s*;/.test(tabRule[1]), '标签必须禁止收缩并保留最小可读宽度');
 });

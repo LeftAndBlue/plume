@@ -12,6 +12,8 @@ import { detectDocFormat, serializeForDisk, withTrailingBlank } from './doc-form
 import { normalizeMarkdownText } from './rich-doc.js';
 import { SPLIT_RATIO_KEY } from './storage-keys.js';
 import { docBaseUrl } from '../platform/studio.js';
+import { createMarkdownExtension } from './editor-setup.js';
+import { detachLanguageSkipped } from './file-io.js';
 
 export function createSplitPane({
   state,
@@ -45,6 +47,7 @@ export function createSplitPane({
   };
   let splitView = null;
   let splitHistorySlot = null;
+  let splitLanguageSlot = null;
   let splitReadOnlySlot = null;
   let splitAutosaveTimer = null;
   let suppressSplitDirty = false;
@@ -52,7 +55,7 @@ export function createSplitPane({
   function setSplitReadOnly(on) {
     if (!splitView || !splitReadOnlySlot) return;
     const exts = on ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [];
-    splitView.dispatch({ effects: splitReadOnlySlot.reconfigure(exts) });
+    splitView.dispatch({ effects: [splitReadOnlySlot.reconfigure(exts), refreshDecorations.of(null)] });
   }
 
   function focusPane(pane) {
@@ -192,6 +195,7 @@ export function createSplitPane({
     if (!splitHost) return false;
     if (!splitView) {
       splitHistorySlot = new Compartment();
+      splitLanguageSlot = new Compartment();
       splitReadOnlySlot = new Compartment();
       const readOnlyExts = shell.readMode ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [];
       splitView = new EditorView({
@@ -202,6 +206,7 @@ export function createSplitPane({
             splitReadOnlySlot.of(readOnlyExts),
             ...createEditorExtensions({
               historySlot: splitHistorySlot,
+              languageSlot: splitLanguageSlot,
               getDocState: () => splitState,
               getDocView: () => splitView,
               onFocus: () => focusPane('split'),
@@ -237,13 +242,20 @@ export function createSplitPane({
     } else {
       suppressSplitDirty = true;
       try {
-        splitView.dispatch({ effects: splitHistorySlot.reconfigure([]) });
+        detachLanguageSkipped(splitView.state);
+        splitView.dispatch({
+          effects: [
+            splitHistorySlot.reconfigure([]),
+            ...(splitLanguageSlot ? [splitLanguageSlot.reconfigure([])] : []),
+          ],
+        });
         splitView.dispatch({
           changes: { from: 0, to: splitView.state.doc.length, insert: text },
           selection: { anchor: 0 },
           scrollIntoView: true,
           effects: [
             splitHistorySlot.reconfigure(history()),
+            ...(splitLanguageSlot ? [splitLanguageSlot.reconfigure(createMarkdownExtension())] : []),
             setDocBaseEffect.of(nextBase),
             setSourceMode.of(sourceOn),
           ],
@@ -316,6 +328,7 @@ export function createSplitPane({
       splitView = null;
     }
     splitHistorySlot = null;
+    splitLanguageSlot = null;
     splitReadOnlySlot = null;
     splitState.path = null;
     splitState.dir = null;

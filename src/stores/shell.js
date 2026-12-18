@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { TABS_VISIBLE_KEY } from '../editor/storage-keys.js';
+import { QUICK_BAR_VISIBLE_KEY, TABS_VISIBLE_KEY } from '../editor/storage-keys.js';
 
 /** 偏好类状态统一从 localStorage 读；隐私模式等场景读写会抛错，一律退回默认值。 */
 function readBool(key, fallback = true) {
@@ -59,6 +59,8 @@ export const useShellStore = defineStore('shell', {
     tabs: [],
     /** 标签栏是否显示：左端按钮收起，状态栏 / 视图菜单恢复，偏好持久化 */
     tabsVisible: readBool(TABS_VISIBLE_KEY),
+    /** 编辑器顶部右侧悬浮快捷栏显隐，偏好持久化 */
+    quickBarVisible: readBool(QUICK_BAR_VISIBLE_KEY),
 
     // 分栏展示（右侧第二栏）
     splitPath: null,
@@ -144,6 +146,13 @@ export const useShellStore = defineStore('shell', {
     },
     toggleTabsVisible() {
       this.setTabsVisible(!this.tabsVisible);
+    },
+    setQuickBarVisible(v) {
+      this.quickBarVisible = !!v;
+      writeBool(QUICK_BAR_VISIBLE_KEY, this.quickBarVisible);
+    },
+    toggleQuickBarVisible() {
+      this.setQuickBarVisible(!this.quickBarVisible);
     },
     setSourceMode(v) {
       this.sourceMode = v;

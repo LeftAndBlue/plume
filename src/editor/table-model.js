@@ -132,24 +132,43 @@ function textDisplayWidth(text) {
 
 /**
  * 从 Markdown 分隔行解析显式列宽（像素权重）。
- * 标准的 `---` / `:---:` 等未调宽分隔行返回 null，交由内容自适应算法分配。
+ * 标准的 `---` / `:---:` / `----` 等未调宽分隔行返回 null，交由内容自适应算法分配。
+ * 注意：拖拽写回 `setTableColumnWidths` 最小列宽为 MIN_COL_WIDTH (48px)，每列至少有 6 个 `-`。
  */
 export function parseTableColumnWidths(delimiters) {
   if (!Array.isArray(delimiters) || !delimiters.length) return null;
   const dashes = delimiters.map((spec) => (String(spec || '').match(/-/g) || []).length);
+  const minDash = Math.min(...dashes);
   const maxDash = Math.max(...dashes);
   const allEqual = dashes.every((d) => d === dashes[0]);
-  if (maxDash <= 5 || (allEqual && maxDash <= 12)) return null;
+  if (minDash < 6 || maxDash <= 5 || (allEqual && maxDash <= 12)) return null;
   return dashes.map((d) => Math.max(MIN_COL_WIDTH, d * 8));
 }
 
+const AUTO_COL_CHAR_PX = 8.4;
+const AUTO_COL_CELL_PAD = 32;
+const AUTO_TABLE_BASE_WIDTH = 760;
+
 /**
- * 根据表头与单元格内容显示宽度估算各列占比（总和 100%）。
- * 短列（如「优先级」「状态」）获得紧凑但不折行的基础宽度，长列按亚线性比例瓜分剩余空间。
+ * 计算自适应表格布局：{ percents, minColWidths, minTableWidth, explicit }。
+ * 为每列保留单元格内边距与基础可读宽度，并通过 water-filling 分配保证短列（如日期/状态）不被挤成竖排。
  */
-export function estimateTableColumnWeights(rows, cols) {
-  if (!cols || cols <= 0) return [];
-  const weights = [];
+export function computeTableColumnLayout(rows, cols, delimiters = null) {
+  if (!cols || cols <= 0) {
+    return { percents: [], minColWidths: [], minTableWidth: 0, explicit: false };
+  }
+  const explicit = parseTableColumnWidths(delimiters);
+  if (explicit && explicit.length === cols) {
+    const sum = explicit.reduce((a, b) => a + b, 0) || cols;
+    return {
+      percents: explicit.map((w) => (w / sum) * 100),
+      minColWidths: explicit.slice(),
+      minTableWidth: cols * MIN_COL_WIDTH,
+      explicit: true,
+    };
+  }
+
+  const maxWidths = [];
   for (let c = 0; c < cols; c++) {
     let maxW = 0;
     for (let r = 0; r < (rows?.length || 0); r++) {
@@ -162,22 +181,80 @@ export function estimateTableColumnWeights(rows, cols) {
         if (w > maxW) maxW = w;
       }
     }
-    const capped = Math.min(180, maxW);
-    weights.push(capped > 0 ? Math.pow(capped, 0.68) + 3.5 : 6);
+    maxWidths.push(maxW);
   }
-  const sum = weights.reduce((a, b) => a + b, 0) || cols;
-  return weights.map((w) => (w / sum) * 100);
+
+  // 每列保底像素宽：随 maxW 单调不减，确保短列（如 2026-12-18）不折行、长列至少保持可读宽度
+  const minColWidths = maxWidths.map((maxW) => {
+    if (maxW <= 0) return 64;
+    if (maxW <= 12) return Math.max(64, Math.ceil(maxW * AUTO_COL_CHAR_PX) + AUTO_COL_CELL_PAD);
+    return Math.min(156, Math.ceil(12 * AUTO_COL_CHAR_PX) + AUTO_COL_CELL_PAD + Math.round((maxW - 12) * 0.5));
+  });
+
+  const weights = maxWidths.map((maxW) => {
+    const capped = Math.min(180, maxW);
+    return capped > 0 ? Math.pow(capped, 0.68) + 3.5 : 6;
+  });
+
+  const totalMin = minColWidths.reduce((a, b) => a + b, 0);
+  const targetWidth = Math.max(AUTO_TABLE_BASE_WIDTH, totalMin);
+  const widths = new Array(cols).fill(0);
+  const fixed = new Array(cols).fill(false);
+  let remainingW = targetWidth;
+
+  for (let iter = 0; iter <= cols; iter++) {
+    let freeWeight = 0;
+    for (let c = 0; c < cols; c++) {
+      if (!fixed[c]) freeWeight += weights[c];
+    }
+    if (freeWeight <= 0) break;
+    let clampedAny = false;
+    for (let c = 0; c < cols; c++) {
+      if (fixed[c]) continue;
+      const share = (weights[c] / freeWeight) * remainingW;
+      if (share < minColWidths[c]) {
+        widths[c] = minColWidths[c];
+        fixed[c] = true;
+        remainingW -= minColWidths[c];
+        clampedAny = true;
+      }
+    }
+    if (!clampedAny) {
+      for (let c = 0; c < cols; c++) {
+        if (!fixed[c]) widths[c] = (weights[c] / freeWeight) * remainingW;
+      }
+      break;
+    }
+  }
+
+  const sum = widths.reduce((a, b) => a + b, 0) || cols;
+  const percents = widths.map((w) => (w / sum) * 100);
+  const minTableWidth = Math.ceil(
+    Math.max(
+      cols * MIN_COL_WIDTH,
+      totalMin,
+      ...minColWidths.map((m, c) => (percents[c] > 0 ? m / (percents[c] / 100) : cols * MIN_COL_WIDTH)),
+    ),
+  );
+
+  return { percents, minColWidths, minTableWidth, explicit: false };
+}
+
+/**
+ * 根据表头与单元格内容显示宽度估算各列占比（总和 100%）。
+ */
+export function estimateTableColumnWeights(rows, cols) {
+  return computeTableColumnLayout(rows, cols, null).percents;
 }
 
 /** 计算最终用于 `<colgroup>` 的列宽百分比（显式分隔行优先，否则按内容自适应）。 */
 export function computeColumnPercentages(rows, cols, delimiters) {
-  if (!cols || cols <= 0) return [];
-  const explicit = parseTableColumnWidths(delimiters);
-  if (explicit && explicit.length === cols) {
-    const sum = explicit.reduce((a, b) => a + b, 0) || cols;
-    return explicit.map((w) => (w / sum) * 100);
-  }
-  return estimateTableColumnWeights(rows, cols);
+  return computeTableColumnLayout(rows, cols, delimiters).percents;
+}
+
+/** 计算表格所需的最小总宽度（px），避免多列表在窄视口中被压成竖排。 */
+export function computeTableMinWidth(rows, cols, delimiters) {
+  return computeTableColumnLayout(rows, cols, delimiters).minTableWidth;
 }
 
 /**

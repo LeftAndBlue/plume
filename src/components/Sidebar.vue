@@ -1,6 +1,6 @@
 <script setup>
 import { ref, watch, onBeforeUnmount } from 'vue';
-import { FilePlus2, FolderPlus, ReplaceAll } from 'lucide-vue-next';
+import { FilePlus2, FolderOpen, FolderPlus, ReplaceAll } from 'lucide-vue-next';
 import { useShellStore } from '../stores/shell.js';
 import { t } from '../i18n.js';
 import FileTree from './FileTree.vue';
@@ -146,6 +146,16 @@ const createEntry = (directory) => {
           @click="shell.runtime?.selectSide('tags')"
         >{{ t('side.tags') }}</button>
       </div>
+      <button
+        id="sidebar-open-folder"
+        type="button"
+        class="sb-open-folder"
+        :title="t('side.openFolder')"
+        :aria-label="t('side.openFolderAria')"
+        @click="shell.runtime?.run('open-folder')"
+      >
+        <FolderOpen :size="15" :stroke-width="1.8" />
+      </button>
     </div>
     <div v-show="shell.side === 'files'" id="file-search" class="file-search" :class="{ 'is-loading': searching }">
       <input

@@ -3,7 +3,7 @@ import { StateEffect, StateField } from '@codemirror/state';
 import { buildOutline } from './outline.js';
 import { getCodeFences, isFenceDraft } from './code-fences.js';
 import { isCursorStrictlyInside } from './typing-ergonomics.js';
-import { scanDetailsBlocks } from './extrasText.js';
+import { parseStandaloneHtmlImage, scanDetailsBlocks } from './extrasText.js';
 import { footnoteDef, parseImageAttrs, scanFrontMatter, scanTables } from './rich-doc.js';
 import { FootnoteDefWidget, FrontMatterWidget, MermaidWidget } from './rich-widgets.js';
 import {
@@ -151,6 +151,7 @@ export function blockDecorationStats() {
  * - 跨段拖选经过表格或 Ctrl+A 全选：保持 TableWidget 渲染，防止拖选误触把表格炸成源码。
  */
 export function shouldExpandTableSource(state, table) {
+  if (state.readOnly) return false;
   const doc = state.doc;
   for (const r of state.selection.ranges) {
     const a = doc.lineAt(r.from).number;
@@ -208,7 +209,8 @@ function computeBlockDecos(state) {
       scanEnd = Math.min(doc.lines, 1 + BLOCK_WINDOW_MARGIN * 2);
     }
   }
-  const active = activeLineSet(state);
+  const readOnly = !!state.readOnly;
+  const active = readOnly ? new Set() : activeLineSet(state);
   const out = [];
   const codeByLine = new Map();
   for (const block of getCodeFences(state)) {
@@ -272,7 +274,7 @@ function computeBlockDecos(state) {
     const code = codeByLine.get(i);
     if (code && !isFenceDraft(code)) {
       const lang = (code.lang || '').trim().toLowerCase();
-      const cursorIn = state.selection.ranges.some((r) => r.from <= code.to && r.to >= code.from);
+      const cursorIn = !readOnly && state.selection.ranges.some((r) => r.from <= code.to && r.to >= code.from);
       if (lang === 'mermaid') {
         for (let n = code.open.line.number; n <= code.endLineNo; n++) sensitive.add(n);
       }
@@ -443,7 +445,7 @@ function computeBlockDecos(state) {
         const editingNow = state.field(editingImageField, false);
         const editing = !!editingNow && editingNow.from === imgFrom && editingNow.to === imgTo;
         // 盲打 `![alt](a|)` 时光标在语法内部且未进入弹窗编辑态：保留源码，防止刚敲出首字符就被 ImageWidget 吞光标
-        if (!editing && isCursorStrictlyInside(state.selection.ranges, imgFrom, imgTo)) {
+        if (!readOnly && !editing && isCursorStrictlyInside(state.selection.ranges, imgFrom, imgTo)) {
           i++;
           continue;
         }
@@ -468,6 +470,39 @@ function computeBlockDecos(state) {
         i++;
         continue;
       }
+    }
+
+    const htmlImg = parseStandaloneHtmlImage(text);
+    if (htmlImg) {
+      sensitive.add(i);
+      const imgFrom = line.from + htmlImg.fromOffset;
+      const imgTo = line.from + htmlImg.toOffset;
+      const editingNow = state.field(editingImageField, false);
+      const editing = !!editingNow && editingNow.from === imgFrom && editingNow.to === imgTo;
+      if (!readOnly && !editing && isCursorStrictlyInside(state.selection.ranges, imgFrom, imgTo)) {
+        i++;
+        continue;
+      }
+      out.push(
+        Decoration.replace({
+          block: true,
+          widget: new ImageWidget(
+            htmlImg.src,
+            htmlImg.alt,
+            htmlImg.title,
+            imgFrom,
+            imgTo,
+            false,
+            state.field(docBaseField, false) ?? currentDocBase(),
+            editing,
+            htmlImg.width,
+            htmlImg.align,
+            ''
+          ),
+        }).range(line.from, line.to)
+      );
+      i++;
+      continue;
     }
 
     // 分割线（排除 setext 标题的二条横线）。文首信息里的 --- 不是分割线。

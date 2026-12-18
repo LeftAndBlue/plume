@@ -14,6 +14,8 @@ export const SIDEBAR_WIDTH_KEY = "plume.sidebarWidth";
 export const SPLIT_RATIO_KEY = "plume.splitRatio";
 /** 是否显示文档标签栏（标签栏左端按钮可收起，状态栏 / 视图菜单可恢复） */
 export const TABS_VISIBLE_KEY = "plume.tabsVisible";
+/** 是否显示编辑器顶部右侧悬浮快捷工具栏 */
+export const QUICK_BAR_VISIBLE_KEY = "plume.quickBarVisible";
 export const IMAGE_FOLDER_KEY = "plume.imageFolder.v1";
 export const IMAGE_UPLOAD_MODE_KEY = "plume.imageUploadMode.v1";
 export const IMAGE_UPLOAD_PROVIDER_KEY = "plume.imageUploadProvider.v1";
@@ -40,6 +42,7 @@ export const SETTINGS_KEYS = [
   SIDEBAR_WIDTH_KEY,
   SPLIT_RATIO_KEY,
   TABS_VISIBLE_KEY,
+  QUICK_BAR_VISIBLE_KEY,
   RECENT_KEY,
   LOCALE_KEY,
   WORD_GOAL_KEY,

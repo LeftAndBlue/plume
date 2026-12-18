@@ -105,13 +105,16 @@ function createStudio() {
     readSnapshot: (path, id) => invoke('snapshot_read', { path, id }),
     deleteSnapshot: (path, id) => invoke('snapshot_delete', { path, id }),
 
-    saveImage: (buf, ext, docPath, folder) =>
+    saveImage: (buf, ext, docPath, folder, rootDir = null) =>
       invoke('image_save', toUint8(buf), {
-        headers: { 'x-plume-meta': encodeMetaHeader({ ext, docPath, folder }) },
+        headers: { 'x-plume-meta': encodeMetaHeader({ ext, docPath, folder, rootDir }) },
       }),
-    adoptImage: (absPath, docPath, folder) => invoke('image_adopt', { absPath, docPath, folder }),
-    collectImages: (sources, docPath, folder) => invoke('image_collect', { sources, docPath, folder }),
-    moveImages: (sources, docPath, folder) => invoke('image_move', { sources, docPath, folder }),
+    adoptImage: (absPath, docPath, folder, rootDir = null) =>
+      invoke('image_adopt', { absPath, docPath, folder, rootDir }),
+    collectImages: (sources, docPath, folder, rootDir = null) =>
+      invoke('image_collect', { sources, docPath, folder, rootDir }),
+    moveImages: (sources, docPath, folder, rootDir = null) =>
+      invoke('image_move', { sources, docPath, folder, rootDir }),
     trashImage: (source, docPath) => invoke('image_trash', { source, docPath }),
     scanUnusedImages: (rootDir, currentDocPath, currentDocContent, imageFolder) =>
       invoke('image_scan_unused', { rootDir, currentDocPath, currentDocContent, imageFolder }),

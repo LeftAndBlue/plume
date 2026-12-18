@@ -1,70 +1,174 @@
 <script setup>
-import { nextTick, ref, watch } from 'vue';
-import { Columns2, Pin, Plus, X } from 'lucide-vue-next';
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { ChevronLeft, ChevronRight, Columns2, Pin, Plus, X } from 'lucide-vue-next';
 import { useShellStore } from '../stores/shell.js';
 import { t } from '../i18n.js';
+import {
+  TAB_DRAG_THRESHOLD,
+  computeTabDropTarget,
+  computeTabScrollState,
+  computeTabScrollStep,
+} from './tab-drag-utils.js';
 
 const shell = useShellStore();
-const barRef = ref(null);
+const stripRef = ref(null);
 const draggingPath = ref(null);
 const dropHint = ref(null); // { path, after }
+const scrollState = ref({ hasOverflow: false, canScrollLeft: false, canScrollRight: false });
 const base = (p) => p.split(/[\\/]/).pop();
 const dirOf = (p) => String(p || '').replace(/[\\/][^\\/]*$/, '');
+
+let pointerDrag = null;
+let suppressClickPath = null;
+let resizeObserver = null;
+let observedStrip = null;
+
+function syncScrollState() {
+  const el = stripRef.value;
+  if (!el) {
+    scrollState.value = { hasOverflow: false, canScrollLeft: false, canScrollRight: false };
+    return;
+  }
+  scrollState.value = computeTabScrollState(el.scrollLeft, el.clientWidth, el.scrollWidth);
+}
+
+function scrollTabs(dir) {
+  const el = stripRef.value;
+  if (!el) return;
+  const delta = dir * computeTabScrollStep(el.clientWidth);
+  if (typeof el.scrollBy === 'function') {
+    el.scrollBy({ left: delta, behavior: 'smooth' });
+  } else {
+    el.scrollLeft += delta;
+    syncScrollState();
+  }
+}
+
+function bindResizeObserver() {
+  const el = stripRef.value;
+  if (el === observedStrip) return;
+  if (resizeObserver && observedStrip) resizeObserver.unobserve(observedStrip);
+  observedStrip = el;
+  if (el && typeof ResizeObserver === 'function') {
+    if (!resizeObserver) resizeObserver = new ResizeObserver(() => syncScrollState());
+    resizeObserver.observe(el);
+  }
+}
 
 function onMiddleClick(tab) {
   if (tab.pinned) return;
   shell.runtime?.closeTab(tab.path);
 }
 
-function onTabDragStart(event, tab) {
-  draggingPath.value = tab.path;
-  event.dataTransfer?.setData('application/x-plume-tab', tab.path);
-  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
-}
-
-function onTabDragOver(event, tab) {
-  const fromPath = draggingPath.value || event.dataTransfer?.getData('application/x-plume-tab');
-  if (!fromPath || fromPath === tab.path) return;
-  const fromTab = shell.tabs.find((item) => item.path === fromPath);
-  if (fromTab && !!fromTab.pinned !== !!tab.pinned) return;
-  event.preventDefault();
-  const rect = event.currentTarget.getBoundingClientRect();
-  const after = event.clientX > rect.left + rect.width / 2;
-  dropHint.value = { path: tab.path, after };
-}
-
-function onTabDragLeave(event, tab) {
-  if (!event.currentTarget.contains(event.relatedTarget) && dropHint.value?.path === tab.path) {
-    dropHint.value = null;
-  }
-}
-
-function onTabDrop(event, tab) {
-  event.preventDefault();
-  const fromPath = draggingPath.value || event.dataTransfer?.getData('application/x-plume-tab');
-  const after = dropHint.value?.path === tab.path ? !!dropHint.value.after : false;
-  draggingPath.value = null;
-  dropHint.value = null;
-  if (fromPath && fromPath !== tab.path) {
-    shell.runtime?.reorderTabs?.(fromPath, tab.path, after);
-  }
-}
-
-function onTabDragEnd() {
+function stopPointerDrag() {
+  if (!pointerDrag) return;
+  window.removeEventListener('pointermove', onWindowPointerMove);
+  window.removeEventListener('pointerup', onWindowPointerUp);
+  window.removeEventListener('pointercancel', onWindowPointerUp);
+  pointerDrag = null;
   draggingPath.value = null;
   dropHint.value = null;
 }
+
+function collectTabRects() {
+  const el = stripRef.value;
+  if (!el) return [];
+  return Array.from(el.querySelectorAll('.document-tab')).map((node) => {
+    const r = node.getBoundingClientRect();
+    return {
+      path: node.dataset.tabPath || '',
+      pinned: node.dataset.tabPinned === '1',
+      left: r.left,
+      right: r.right,
+    };
+  });
+}
+
+function onWindowPointerMove(event) {
+  if (!pointerDrag || event.pointerId !== pointerDrag.pointerId) return;
+  if (!pointerDrag.active) {
+    if (Math.abs(event.clientX - pointerDrag.startX) < TAB_DRAG_THRESHOLD) return;
+    pointerDrag.active = true;
+    draggingPath.value = pointerDrag.path;
+    suppressClickPath = pointerDrag.path;
+  }
+  const el = stripRef.value;
+  if (el && el.scrollWidth > el.clientWidth) {
+    const barRect = el.getBoundingClientRect();
+    if (event.clientX < barRect.left + 28) el.scrollLeft -= 10;
+    else if (event.clientX > barRect.right - 28) el.scrollLeft += 10;
+    syncScrollState();
+  }
+  dropHint.value = computeTabDropTarget(
+    collectTabRects(),
+    pointerDrag.path,
+    pointerDrag.pinned,
+    event.clientX,
+  );
+}
+
+function onWindowPointerUp(event) {
+  if (!pointerDrag || event.pointerId !== pointerDrag.pointerId) return;
+  const fromPath = pointerDrag.path;
+  const wasActive = pointerDrag.active;
+  const hint = dropHint.value;
+  stopPointerDrag();
+  if (wasActive && hint && hint.path && hint.path !== fromPath) {
+    shell.runtime?.reorderTabs?.(fromPath, hint.path, !!hint.after);
+  }
+  if (wasActive) {
+    setTimeout(() => {
+      if (suppressClickPath === fromPath) suppressClickPath = null;
+    }, 0);
+  }
+}
+
+function onTabPointerDown(event, tab) {
+  if (event.button !== 0) return;
+  if (event.target instanceof Element && event.target.closest('.document-tab-close')) return;
+  stopPointerDrag();
+  pointerDrag = {
+    pointerId: event.pointerId,
+    path: tab.path,
+    pinned: !!tab.pinned,
+    startX: event.clientX,
+    active: false,
+  };
+  window.addEventListener('pointermove', onWindowPointerMove);
+  window.addEventListener('pointerup', onWindowPointerUp);
+  window.addEventListener('pointercancel', onWindowPointerUp);
+}
+
+function onTabClick(tab) {
+  if (suppressClickPath === tab.path) {
+    suppressClickPath = null;
+    return;
+  }
+  shell.runtime?.openTab(tab.path);
+}
+
+onMounted(() => {
+  bindResizeObserver();
+  syncScrollState();
+});
+
+onBeforeUnmount(() => {
+  stopPointerDrag();
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+  observedStrip = null;
+});
 
 function onTabsWheel(event) {
-  const el = barRef.value;
+  const el = stripRef.value;
   if (!el || el.scrollWidth <= el.clientWidth) return;
   if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
     el.scrollLeft += event.deltaY;
   }
 }
 
-function onBarDblClick(event) {
-  if (event.target === barRef.value) {
+function onStripDblClick(event) {
+  if (event.target === stripRef.value) {
     onNewTab();
   }
 }
@@ -77,10 +181,12 @@ watch(
   () => [shell.path, shell.tabs.length, shell.tabsVisible],
   async () => {
     await nextTick();
-    barRef.value?.querySelector('.document-tab.is-active')?.scrollIntoView({
+    bindResizeObserver();
+    stripRef.value?.querySelector('.document-tab.is-active')?.scrollIntoView({
       block: 'nearest',
       inline: 'nearest',
     });
+    syncScrollState();
   },
 );
 
@@ -143,58 +249,83 @@ function showTabContext(event, tab, index) {
   <div
     v-if="shell.tabs.length && shell.tabsVisible"
     id="document-tabs"
-    ref="barRef"
     role="tablist"
+    :class="{ 'is-reordering': !!draggingPath }"
     :aria-label="t('tabs.aria')"
-    @wheel.passive="onTabsWheel"
-    @dblclick="onBarDblClick"
   >
-      <div
-      v-for="(tab, index) in shell.tabs"
-      :key="tab.path"
-      class="document-tab"
-      :class="{
-        'is-active': tab.active,
-        'is-split': tab.split,
-        'is-pinned': !!tab.pinned,
-        'is-dragging': draggingPath === tab.path,
-        'is-drop-before': dropHint?.path === tab.path && !dropHint?.after,
-        'is-drop-after': dropHint?.path === tab.path && !!dropHint?.after,
-      }"
-      draggable="true"
-      @dragstart="onTabDragStart($event, tab)"
-      @dragover="onTabDragOver($event, tab)"
-      @dragleave="onTabDragLeave($event, tab)"
-      @drop="onTabDrop($event, tab)"
-      @dragend="onTabDragEnd"
-      @mousedown.middle.prevent
-      @auxclick.middle.prevent="onMiddleClick(tab)"
-      @contextmenu="showTabContext($event, tab, index)"
+    <button
+      v-if="scrollState.hasOverflow"
+      type="button"
+      class="document-tab-nav"
+      :disabled="!scrollState.canScrollLeft"
+      :title="t('tabs.scrollLeft')"
+      :aria-label="t('tabs.scrollLeft')"
+      @click="scrollTabs(-1)"
     >
-      <button
-        class="document-tab-open"
-        :title="tab.untitled ? `${tab.title || '未命名.md'}（${t('chrome.unsaved')}）` : tab.path"
-        @click="shell.runtime?.openTab(tab.path)"
+      <ChevronLeft :size="14" :stroke-width="2" />
+    </button>
+    <div
+      ref="stripRef"
+      class="document-tabs-strip"
+      @wheel.passive="onTabsWheel"
+      @scroll.passive="syncScrollState"
+      @dblclick="onStripDblClick"
+    >
+      <div
+        v-for="(tab, index) in shell.tabs"
+        :key="tab.path"
+        class="document-tab"
+        :class="{
+          'is-active': tab.active,
+          'is-split': tab.split,
+          'is-pinned': !!tab.pinned,
+          'is-dragging': draggingPath === tab.path,
+          'is-drop-before': dropHint?.path === tab.path && !dropHint?.after,
+          'is-drop-after': dropHint?.path === tab.path && !!dropHint?.after,
+        }"
+        :data-tab-path="tab.path"
+        :data-tab-pinned="tab.pinned ? '1' : '0'"
+        @pointerdown="onTabPointerDown($event, tab)"
+        @mousedown.middle.prevent
+        @auxclick.middle.prevent="onMiddleClick(tab)"
+        @contextmenu="showTabContext($event, tab, index)"
       >
-        <Pin v-if="tab.pinned" :size="11" class="document-tab-pin-icon" aria-hidden="true" />
-        <Columns2 v-if="tab.split" :size="11" class="document-tab-split-icon" aria-hidden="true" />
-        <span class="document-tab-name">{{ tab.title || base(tab.path) }}</span>
-        <span
-          v-if="(tab.active && shell.dirty) || (tab.split && shell.splitDirty) || tab.dirty"
-          class="document-tab-dirty"
-          :title="t('chrome.unsaved')"
-        >●</span>
-      </button>
-      <button
-        v-if="!tab.pinned"
-        class="document-tab-close"
-        :title="t('tabs.close')"
-        :aria-label="t('tabs.close')"
-        @click="shell.runtime?.closeTab(tab.path)"
-      >
-        <X :size="12" />
-      </button>
+        <button
+          class="document-tab-open"
+          :title="tab.untitled ? `${tab.title || '未命名.md'}（${t('chrome.unsaved')}）` : tab.path"
+          @click="onTabClick(tab)"
+        >
+          <Pin v-if="tab.pinned" :size="11" class="document-tab-pin-icon" aria-hidden="true" />
+          <Columns2 v-if="tab.split" :size="11" class="document-tab-split-icon" aria-hidden="true" />
+          <span class="document-tab-name">{{ tab.title || base(tab.path) }}</span>
+          <span
+            v-if="(tab.active && shell.dirty) || (tab.split && shell.splitDirty) || tab.dirty"
+            class="document-tab-dirty"
+            :title="t('chrome.unsaved')"
+          >●</span>
+        </button>
+        <button
+          v-if="!tab.pinned"
+          class="document-tab-close"
+          :title="t('tabs.close')"
+          :aria-label="t('tabs.close')"
+          @click="shell.runtime?.closeTab(tab.path)"
+        >
+          <X :size="12" />
+        </button>
+      </div>
     </div>
+    <button
+      v-if="scrollState.hasOverflow"
+      type="button"
+      class="document-tab-nav"
+      :disabled="!scrollState.canScrollRight"
+      :title="t('tabs.scrollRight')"
+      :aria-label="t('tabs.scrollRight')"
+      @click="scrollTabs(1)"
+    >
+      <ChevronRight :size="14" :stroke-width="2" />
+    </button>
     <button
       type="button"
       class="document-tab-add"

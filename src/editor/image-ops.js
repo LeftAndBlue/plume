@@ -38,7 +38,7 @@ function rawImageFolderTemplate() {
 
 function currentImageFolder() {
   try {
-    return resolveImageFolder(rawImageFolderTemplate(), state.path);
+    return resolveImageFolder(rawImageFolderTemplate(), state.path, getRootDir?.() || null);
   } catch {
     return "assets";
   }
@@ -330,11 +330,18 @@ async function uploadDocumentImages() {
     return flash("请先保存文档并配置图床，再批量上传");
   }
   const re = /(!\[[^\]\n]*\]\()([^)\n]+)(\))/g;
+  const text = view.state.doc.toString();
   const seen = new Set();
   let m;
-  while ((m = re.exec(view.state.doc.toString()))) {
+  while ((m = re.exec(text))) {
     const body = m[2].trim();
     const src = /^<([^>]+)>/.exec(body)?.[1] || body.split(/\s+["']/)[0].trim();
+    const abs = src && localRefToAbs(src);
+    if (abs) seen.add(JSON.stringify([src, abs]));
+  }
+  const htmlImgRe = /<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*>/gi;
+  while ((m = htmlImgRe.exec(text))) {
+    const src = (m[1] ?? m[2] ?? "").trim();
     const abs = src && localRefToAbs(src);
     if (abs) seen.add(JSON.stringify([src, abs]));
   }
@@ -374,7 +381,7 @@ function imageDest(rel) {
  */
 async function attachImage(buf, ext) {
   if (!window.studio) return false;
-  const saved = await window.studio.saveImage(buf, ext, state.path || null, currentImageFolder());
+  const saved = await window.studio.saveImage(buf, ext, state.path || null, currentImageFolder(), getRootDir?.() || null);
   if (!saved) return false;
   // saveImage 返回 { abs, rel, doc_dir }：已保存文档插入相对路径，未保存插入绝对路径（先能显示）。
   const dest = state.path ? saved.rel : saved.abs;
@@ -396,7 +403,7 @@ async function settlePastedImages(content, docPath) {
       pastedAbs.delete(abs);
       continue;
     }
-    const saved = await window.studio.adoptImage(abs, docPath, currentImageFolder());
+    const saved = await window.studio.adoptImage(abs, docPath, currentImageFolder(), getRootDir?.() || null);
     if (!saved) continue;
     const dest = imageDest(saved.rel || saved);
     next = next.split(`<${abs}>`).join(dest);
@@ -419,19 +426,24 @@ async function collectDocumentImages() {
   const text = view.state.doc.toString();
   const sources = new Set();
   const re = /(!\[[^\]\n]*\]\()([^)\n]+)(\))/g;
+  const htmlImgRe = /(<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*>)/gi;
   let m;
   while ((m = re.exec(text))) {
     const body = m[2].trim();
     const src = /^<([^>]+)>/.exec(body)?.[1] || body.split(/\s+["']/)[0].trim();
     if (src && !/^(?:data:|https?:|file:|blob:|\/\/)/i.test(src)) sources.add(src);
   }
+  while ((m = htmlImgRe.exec(text))) {
+    const src = (m[2] ?? m[3] ?? "").trim();
+    if (src && !/^(?:data:|https?:|file:|blob:|\/\/)/i.test(src)) sources.add(src);
+  }
   if (!sources.size) {
     flash("本文没有需要整理的本地图片");
     return;
   }
-  const moved = await window.studio.collectImages([...sources], state.path, currentImageFolder());
+  const moved = await window.studio.collectImages([...sources], state.path, currentImageFolder(), getRootDir?.() || null);
   let changed = 0;
-  const next = text.replace(re, (whole, head, raw, tail) => {
+  let next = text.replace(re, (whole, head, raw, tail) => {
     const body = raw.trim();
     const src = /^<([^>]+)>/.exec(body)?.[1] || body.split(/\s+["']/)[0].trim();
     // collectImages 返回 { 源路径: { abs, rel, doc_dir } }，替换时用相对路径字段。
@@ -439,6 +451,13 @@ async function collectDocumentImages() {
     if (!target || target === src) return whole;
     changed++;
     return head + raw.replace(src, target) + tail;
+  });
+  next = next.replace(htmlImgRe, (whole, _full, dqSrc, sqSrc) => {
+    const src = (dqSrc ?? sqSrc ?? "").trim();
+    const target = moved[src] && (moved[src].rel || moved[src]);
+    if (!target || target === src) return whole;
+    changed++;
+    return whole.replace(src, target);
   });
   if (changed) {
     view.dispatch({ changes: { from: 0, to: text.length, insert: next } });
