@@ -431,8 +431,10 @@
 .cm-code-line {
   /* 同上：留白在行上，代码块用外边距退回正文栏宽度 */
   margin: 0 var(--gutter-x);
+  --text-muted: var(--fence-gutter, var(--_paper-text-muted));
+  --syn-name: var(--fence-text, var(--_paper-syn-name));
   background: var(--fence-bg, var(--code-bg));
-  color: var(--fence-text, var(--syn-name, var(--text)));
+  color: var(--fence-text, var(--_paper-syn-name, var(--text)));
   font-family: var(--font-mono);
   font-size: var(--code-font-size);
   letter-spacing: 0;

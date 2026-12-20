@@ -108,7 +108,7 @@ pre.code code {
   line-height: 1.62;
 }
 pre.code .tok-kw { color: var(--syn-keyword, #a626a4); font-weight: 500 }
-pre.code .tok-name { color: var(--syn-name, var(--fence-text, var(--text, #2f3440))) }
+pre.code .tok-name { color: var(--fence-text, var(--syn-name, var(--text, #2f3440))) }
 pre.code .tok-func { color: var(--syn-func, #4078f2) }
 pre.code .tok-const { color: var(--syn-const, #986801) }
 pre.code .tok-type { color: var(--syn-type, #c18401) }

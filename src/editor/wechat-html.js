@@ -231,7 +231,7 @@ export function styleWeChatHtml(rawHtml, { themeId = 'white', tokens = null } = 
 
   const tokenStyles = {
     'tok-kw': `color:${tk.synKeyword || '#a626a4'};font-weight:500;`,
-    'tok-name': `color:${tk.synName || tk.fenceText || tk.text};`,
+    'tok-name': `color:${tk.fenceText || tk.synName || tk.text};`,
     'tok-func': `color:${tk.synFunc || '#4078f2'};`,
     'tok-const': `color:${tk.synConst || '#986801'};`,
     'tok-type': `color:${tk.synType || '#c18401'};`,

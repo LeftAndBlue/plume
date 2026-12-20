@@ -74,6 +74,7 @@ body {
   --_paper-text: var(--text);
   --_paper-text-muted: var(--text-muted);
   --_paper-text-faint: var(--text-faint);
+  --_paper-syn-name: var(--syn-name);
 }
 
 #chrome,

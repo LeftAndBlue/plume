@@ -9,6 +9,9 @@
   --chrome-hover: #ddd0b8;
   --chrome-active: #d3c4a6;
   --chrome-border: #cbb892;
+  --chrome-text: #3b3228;
+  --chrome-text-muted: #655849;
+  --chrome-text-faint: #8f806e;
   --text: #3b3228;
   --text-muted: #655849;
   --text-faint: #968877;
@@ -33,11 +36,30 @@
   --code-bg: #f4ecdd;
   --code-text: #9c3a1f;
   --code-border: #e6d8c0;
+  --fence-bg: #efe5d3;
+  --fence-border: #dfd0b6;
+  --fence-text: #3f3428;
+  --fence-gutter: #968877;
   --chip-bg: #f0e6d4;
 
   --quote-bar: #d8c5a4;
   --quote-text: #7a6a55;
   --quote-bg: #f8f1e4;
+
+  --callout-note: #2f6fa8;
+  --callout-tip: #4f7a35;
+  --callout-important: #8a4b7d;
+  --callout-warning: #b07318;
+  --callout-caution: #b23a2a;
+
+  --frontmatter-bg: #f4ecdd;
+  --frontmatter-border: #e0d1b8;
+  --frontmatter-text: #655849;
+  --toc-bg: #f7efe0;
+  --toc-border: #d9c8ac;
+  --footnote-bg: #f7efe1;
+  --footnote-border: #e3d5bf;
+  --footnote-text: #6d5f4e;
 
   --table-head-bg: #f5ecdb;
   --table-zebra: #fcf7ee;
