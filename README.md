@@ -139,7 +139,7 @@ npm run dist           # vite build + tauri build --bundles nsis
 
 首次打包时 tauri CLI 会从 GitHub 下载 NSIS 3.13 到本地缓存（`%LOCALAPPDATA%\tauri`）。网络不通会报 `failed to bundle project: timeout: global`——此时先挂代理再重试，或手动下载 `nsis-3.13.zip`（`tauri-apps/binary-releases`）后重试；exe 本身不受影响。
 
-图标：矢量源文件为 `design/logo/app-icon.svg`——字母 **P** 的内孔做成「实时预览窗」，左边是 Markdown 源码 `#`、中间编辑光标、右边是渲染后的标题行。同目录另有 `app-icon-light.svg`（净纸浅底版）、`mark.svg`（透明底标记）与 `letter-b/c.svg`（另两版备选），`design/logo/proposal.html` 是完整设计提案。用 `design/logo/render.mjs` 导出 `src-tauri/icons/icon.png` 与网页 favicon（64px）后，执行 `npx tauri icon src-tauri/icons/icon.png` 可重新生成全套平台图标。
+图标：矢量源文件为 `design/logo/app-icon.svg`（**墨锋流金**）——宣纸瓷白圆角方章之上，以五笔宽厚焦墨与墨青流线弧面勾勒飞羽与斜切笔锋，内弧点染一笔古铜暗金，负空间自然流露飞白与首字母 **P** 意象。同目录另有 `app-icon-dark.svg`（曜石深底版）、`mark.svg`（透明底标记）与 `design/logo/proposal.html`（完整品牌规范预览）。导出 `src-tauri/icons/icon.png`（1024px）与网页 favicon `public/plume-icon.png`（64px）后，执行 `npx tauri icon src-tauri/icons/icon.png` 可重新生成全套平台图标。
 
 ## 发布更新（应用内自动更新）
 
