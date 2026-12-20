@@ -904,7 +904,9 @@ const {
   openThemeStore,
 } = createSettingsModal({
   onCustomizeTheme: () => openCustomizerModal({ mode: "create" }),
+  onEditTheme: (id) => openCustomizerModal({ mode: "edit", initialThemeId: id }),
   onImportTheme: () => importThemeCss(),
+  flash,
 });
 
 async function exportThemeCss(id = currentThemeId(), rawOverrideCss = null) {

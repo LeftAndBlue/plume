@@ -464,7 +464,8 @@ export function createCommandRunner({
       flash("最近打开已清空");
     },
     settings: () => openMenu?.("theme"),
-    "theme-store": openThemeStore,
+    "theme-store": () => openThemeStore?.({ initialTab: "installed" }),
+    "theme-gallery": () => openThemeStore?.({ initialTab: "gallery" }),
     "theme-customize": () => openThemeCustomizer?.({ mode: "create" }),
     "theme-import": async () => {
       await importThemeCss?.();

@@ -116,6 +116,7 @@ export function buildPaletteCommands() {
     { category: t('palette.cat.file'), label: t('settings.export'), cmd: 'export-settings', keywords: 'export backup settings 导出 偏好 设置 备份' },
     { category: t('palette.cat.file'), label: t('settings.import'), cmd: 'import-settings', keywords: 'import backup settings 导入 偏好 设置 备份' },
     { category: t('palette.cat.theme'), label: t('palette.themeStore'), cmd: 'theme-store', keywords: 'theme store 主题' },
+    { category: t('palette.cat.theme'), label: t('palette.themeGallery'), cmd: 'theme-gallery', keywords: 'theme gallery market online 在线 主题库 市场' },
     { category: t('palette.cat.theme'), label: t('palette.themeCustomize'), cmd: 'theme-customize', keywords: 'custom theme create new 新建 自定义 主题 调色' },
     { category: t('palette.cat.theme'), label: t('palette.themeImport'), cmd: 'theme-import', keywords: 'import theme css 导入 主题' },
     { category: t('palette.cat.theme'), label: t('palette.themeReload'), cmd: 'theme-reload', keywords: 'reload theme css 重载 刷新 主题' },
@@ -314,9 +315,17 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
   );
   const customToolbar = document.createElement('div');
   customToolbar.className = 'menu-custom-theme-bar';
+  const galleryBtn = document.createElement('button');
+  galleryBtn.type = 'button';
+  galleryBtn.className = 'menu-btn is-primary';
+  galleryBtn.textContent = t('themeMenu.onlineGallery');
+  galleryBtn.addEventListener('click', () => {
+    close();
+    run('theme-gallery');
+  });
   const newCustomBtn = document.createElement('button');
   newCustomBtn.type = 'button';
-  newCustomBtn.className = 'menu-btn is-primary';
+  newCustomBtn.className = 'menu-btn';
   newCustomBtn.textContent = `+ ${t('themeMenu.newCustom')}`;
   newCustomBtn.addEventListener('click', () => {
     close();
@@ -337,7 +346,7 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
   exportCurBtn.addEventListener('click', () => {
     run(`theme-export:${getAppearance().theme}`);
   });
-  customToolbar.append(newCustomBtn, importCssBtn, exportCurBtn);
+  customToolbar.append(galleryBtn, newCustomBtn, importCssBtn, exportCurBtn);
   customCard.appendChild(customToolbar);
 
   if (customThemes.length) {

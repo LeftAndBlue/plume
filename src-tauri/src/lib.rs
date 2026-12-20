@@ -6,6 +6,7 @@ mod fs_ops;
 mod history;
 mod images;
 mod logger;
+mod theme_registry;
 mod uploader;
 mod watch;
 #[cfg(target_os = "windows")]
@@ -131,11 +132,9 @@ fn parse_wininet_proxy_server(raw: &str) -> Option<String> {
     })
 }
 
-/// 读取 Windows 系统代理（WinINET 设置），供 updater 的检查/下载请求使用。
-/// updater 的 reqwest 默认只认环境变量代理，不认系统代理；国内网络直连
-/// GitHub 常失败，这里把系统代理显式传给 check({ proxy })。
-#[tauri::command]
-fn system_proxy() -> Option<String> {
+/// 读取 Windows 系统代理（WinINET 设置），供 updater 与在线主题库请求使用。
+/// reqwest 默认只认环境变量代理，不认系统代理；国内网络直连 GitHub 常失败。
+pub(crate) fn read_system_proxy() -> Option<String> {
     #[cfg(windows)]
     {
         let key = windows_registry::CURRENT_USER
@@ -151,6 +150,11 @@ fn system_proxy() -> Option<String> {
     {
         None
     }
+}
+
+#[tauri::command]
+fn system_proxy() -> Option<String> {
+    read_system_proxy()
 }
 
 const BASE_TEMPLATE: &str = r#"/* Plume 用户自定义 CSS
@@ -386,6 +390,18 @@ fn theme_open_folder(app: AppHandle) -> Result<bool, String> {
     let dir = user_theme_dir(&app).map_err(cmd_err)?;
     opener::open(&dir).map_err(|e| e.to_string())?;
     Ok(true)
+}
+
+#[tauri::command]
+async fn theme_registry_fetch(
+    urls: Vec<String>,
+) -> Result<theme_registry::RegistryFetchResult, String> {
+    theme_registry::fetch_registry(urls).await
+}
+
+#[tauri::command]
+async fn theme_registry_fetch_css(urls: Vec<String>) -> Result<String, String> {
+    theme_registry::fetch_css(urls).await
 }
 
 #[tauri::command]
@@ -1202,6 +1218,8 @@ pub fn run() {
             theme_delete_custom,
             theme_import_pick,
             theme_open_folder,
+            theme_registry_fetch,
+            theme_registry_fetch_css,
             log_append,
             log_dir_path,
             log_open_folder,

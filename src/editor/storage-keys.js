@@ -26,6 +26,8 @@ export const RECENT_KEY = "plume.recent";
 export const SESSION_KEY = "plume.session.v1";
 export const LOCALE_KEY = "plume.locale";
 export const CUSTOM_THEMES_KEY = "plume.customThemes.v1";
+export const THEME_REGISTRY_URL_KEY = "plume.themeRegistryUrl.v1";
+export const THEME_REGISTRY_CACHE_KEY = "plume.themeRegistryCache.v1";
 
 /** theme.js 的外观偏好（含主题）。theme.js 内部另有同名常量，改动时两处同步。 */
 export const APPEARANCE_KEY = "markline.appearance.v1";
@@ -48,4 +50,5 @@ export const SETTINGS_KEYS = [
   LOCALE_KEY,
   WORD_GOAL_KEY,
   CUSTOM_THEMES_KEY,
+  THEME_REGISTRY_URL_KEY,
 ];

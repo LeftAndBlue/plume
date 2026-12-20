@@ -79,6 +79,8 @@ function createStudio() {
     saveCustomTheme: (id, css) => invoke('theme_save_custom', { id, css }),
     deleteCustomTheme: (id) => invoke('theme_delete_custom', { id }),
     pickThemeCssFile: () => invoke('theme_import_pick'),
+    fetchThemeRegistry: (urls) => invoke('theme_registry_fetch', { urls }),
+    fetchThemeCss: (urls) => invoke('theme_registry_fetch_css', { urls }),
 
     openDialog: () => invoke('file_open'),
     openFolderDialog: () => invoke('folder_open'),

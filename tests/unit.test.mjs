@@ -55,7 +55,20 @@ import {
   slugifyThemeId,
   validateImportedThemeCss,
 } from '../src/editor/custom-theme.js';
-import { CUSTOM_THEMES_KEY } from '../src/editor/storage-keys.js';
+import { CUSTOM_THEMES_KEY, THEME_REGISTRY_URL_KEY } from '../src/editor/storage-keys.js';
+import {
+  DEFAULT_THEME_REGISTRY_URLS,
+  buildRegistryCandidateUrls,
+  buildThemeCssCandidateUrls,
+  compareSemver,
+  filterRegistryThemes,
+  formatDownloadCount,
+  getInstalledThemeStatus,
+  isSafeCssRelPath,
+  normalizeRegistryBaseUrl,
+  normalizeRegistryPayload,
+  prepareRegistryCssForInstall,
+} from '../src/editor/theme-registry.js';
 import {
   clampPan,
   computeFitTransform,
@@ -6095,8 +6108,124 @@ test('自定义主题引擎：ID 校验、派生色计算、序列化往返、�
 
 test('自定义主题接入命令面板与设置备份白名单', () => {
   assert.ok(SETTINGS_KEYS.includes(CUSTOM_THEMES_KEY), 'SETTINGS_KEYS 应包含浏览器端自定义主题键');
+  assert.ok(SETTINGS_KEYS.includes(THEME_REGISTRY_URL_KEY), 'SETTINGS_KEYS 应包含自定义主题库地址键');
   const cmds = buildPaletteCommands().map((c) => c.cmd);
   assert.ok(cmds.includes('theme-customize'));
   assert.ok(cmds.includes('theme-import'));
   assert.ok(cmds.includes('theme-reload'));
+  assert.ok(cmds.includes('theme-gallery'));
+});
+
+test('在线主题库纯逻辑：URL 规范化、安全路径校验、镜像排序与筛选', () => {
+  assert.equal(
+    normalizeRegistryBaseUrl('https://leftandblue.github.io/plume-themes/registry.json'),
+    'https://leftandblue.github.io/plume-themes',
+  );
+  assert.equal(normalizeRegistryBaseUrl('http://127.0.0.1:4173///'), 'http://127.0.0.1:4173');
+  assert.equal(normalizeRegistryBaseUrl('http://localhost:4173'), 'http://localhost:4173');
+  assert.throws(() => normalizeRegistryBaseUrl('http://example.com/themes'), /HTTPS/);
+  assert.throws(() => normalizeRegistryBaseUrl('file:///C:/themes'), /不支持/);
+
+  const candidates = buildRegistryCandidateUrls('http://127.0.0.1:4173');
+  assert.equal(candidates[0], 'http://127.0.0.1:4173');
+  assert.equal(candidates[1], DEFAULT_THEME_REGISTRY_URLS[0]);
+
+  assert.equal(isSafeCssRelPath('themes/tokyo-night.css'), true);
+  assert.equal(isSafeCssRelPath('../evil.css'), false);
+  assert.equal(isSafeCssRelPath('/abs/path.css'), false);
+  assert.equal(isSafeCssRelPath('themes/script.js'), false);
+
+  const cssUrls = buildThemeCssCandidateUrls(
+    { id: 'tokyo-night', cssPath: 'themes/tokyo-night.css' },
+    'http://127.0.0.1:4173',
+  );
+  assert.equal(cssUrls[0], 'http://127.0.0.1:4173/themes/tokyo-night.css');
+  assert.throws(() => buildThemeCssCandidateUrls({ id: 'bad', cssPath: '../a.css' }), /不安全/);
+
+  assert.equal(compareSemver('1.2.0', '1.1.9'), 1);
+  assert.equal(compareSemver('1.0.0', '1.0.0'), 0);
+  assert.equal(compareSemver('0.9.5', '1.0.0'), -1);
+
+  const payload = normalizeRegistryPayload({
+    schemaVersion: 1,
+    themes: [
+      { id: 'white', name: 'Shadow Builtin', dark: false },
+      {
+        id: 'tokyo-night',
+        name: 'Tokyo Night（东京之夜）',
+        nameEn: 'Tokyo Night',
+        author: 'Plume Team',
+        version: '1.2.0',
+        base: 'night',
+        dark: true,
+        tags: ['Dark', 'Coding'],
+        description: '深靛蓝主题',
+        cssPath: 'themes/tokyo-night.css',
+        downloads: 1280,
+        swatch: ['#1a1b26', '#7aa2f7', '#c0caf5'],
+      },
+      {
+        id: 'ink-wash',
+        name: 'Ink Wash（水墨宣纸）',
+        author: 'Plume Team',
+        version: '1.0.0',
+        base: 'white',
+        dark: false,
+        tags: ['light', 'serif'],
+        description: '宣纸主题',
+      },
+    ],
+  });
+  assert.equal(payload.themes.length, 2, '应过滤掉与内置主题重名的条目');
+
+  const installedCustoms = [{ id: 'tokyo-night', version: '1.0.0' }];
+  assert.equal(getInstalledThemeStatus(payload.themes[0], installedCustoms), 'updatable');
+  assert.equal(getInstalledThemeStatus(payload.themes[1], installedCustoms), 'not_installed');
+
+  assert.equal(filterRegistryThemes(payload.themes, { mode: 'dark' }).length, 1);
+  assert.equal(filterRegistryThemes(payload.themes, { mode: 'light' }).length, 1);
+  assert.equal(filterRegistryThemes(payload.themes, { mode: 'installed', customThemes: installedCustoms }).length, 1);
+  assert.equal(filterRegistryThemes(payload.themes, { tag: 'serif' }).length, 1);
+  assert.equal(filterRegistryThemes(payload.themes, { query: '水墨' }).length, 1);
+  assert.equal(filterRegistryThemes(payload.themes, { sort: 'downloads' })[0].id, 'tokyo-night');
+  assert.equal(formatDownloadCount(0), '0');
+  assert.equal(formatDownloadCount(1280), '1.3k');
+  assert.equal(formatDownloadCount(12500), '13k');
+
+  const prepared = prepareRegistryCssForInstall(
+    payload.themes[0],
+    ':root[data-theme="old-id"] { --bg: #1a1b26; --text: #c0caf5; }',
+  );
+  assert.ok(prepared.includes('/* @plume-theme'), '缺失元信息头时应自动补齐');
+  assert.ok(prepared.includes('version: 1.2.0'));
+  assert.ok(prepared.includes(':root[data-theme="tokyo-night"]'));
+});
+
+test('custom-theme 支持可选扩展元信息头往返', () => {
+  const baseVars = { '--bg': '#ffffff', '--text': '#2c3440', '--accent': '#2563eb' };
+  const css = serializeCustomThemeCss(
+    {
+      id: 'meta-demo',
+      label: 'Meta Demo',
+      base: 'white',
+      dark: false,
+      author: 'Alice',
+      version: '2.1.0',
+      description: 'Test description',
+      tags: ['light', 'demo'],
+      license: 'MIT',
+      tokens: { ...baseVars },
+    },
+    baseVars,
+  );
+  const parsed = parseCustomThemeCss('meta-demo', css, { white: baseVars });
+  assert.equal(parsed.author, 'Alice');
+  assert.equal(parsed.version, '2.1.0');
+  assert.equal(parsed.description, 'Test description');
+  assert.deepEqual(parsed.tags, ['light', 'demo']);
+  assert.equal(parsed.license, 'MIT');
+
+  const plain = serializeCustomThemeCss({ id: 'plain-demo', label: 'Plain', base: 'white', dark: false }, baseVars);
+  assert.equal(plain.includes('author:'), false);
+  assert.equal(plain.includes('version:'), false);
 });

@@ -2,7 +2,8 @@
  * 通用弹层底座（openSheet / closeSettings）、主题商店与许可弹窗（从 runtime.js 抽离）。
  * 原独立「设置」页与「图床设置」弹窗已拆分整合进功能菜单（文件 / 视图 / 图片 / 主题）。
  */
-import { applyTheme, currentThemeId, getAllThemes, reloadCustomThemes } from './theme.js';
+import { applyTheme, currentThemeId, getAllThemes, reloadCustomThemes, setThemePreview } from './theme.js';
+import { renderThemeGalleryTab } from './theme-gallery.js';
 import { t } from '../i18n.js';
 
 const LICENSE_TEXT = [
@@ -31,7 +32,12 @@ Copyright (c) 2026 LeftAndBlue. All rights reserved.
   "Tauri、CodeMirror、Lezer、KaTeX、Mermaid、Vue、Lucide。",
 ].join("\n");
 
-export function createSettingsModal({ onCustomizeTheme = null, onImportTheme = null } = {}) {
+export function createSettingsModal({
+  onCustomizeTheme = null,
+  onEditTheme = null,
+  onImportTheme = null,
+  flash = null,
+} = {}) {
   let sheetOnClose = null;
   let sheetClosable = true;
   let lastFocusedEl = null;
@@ -117,98 +123,186 @@ export function createSettingsModal({ onCustomizeTheme = null, onImportTheme = n
     );
   }
 
-  function openThemeStore() {
-    const renderBody = (body) => {
-      const current = currentThemeId();
-      const themes = getAllThemes();
-      const grid = document.createElement("div");
-      grid.className = "theme-grid";
+  function openThemeStore({ initialTab = "installed" } = {}) {
+    let activeTab = initialTab === "gallery" ? "gallery" : "installed";
+    let galleryHandle = null;
 
-      for (const th of themes) {
-        const [paper, accent, ink] = th.swatch;
-        const card = document.createElement("button");
-        card.type = "button";
-        card.className = `theme-card${th.id === current ? " is-on" : ""}`;
-        card.dataset.theme = th.id;
-
-        const sw = document.createElement("span");
-        sw.className = "theme-swatch";
-        sw.style.background = paper;
-        sw.style.color = ink;
-        const dot = document.createElement("i");
-        dot.style.background = accent;
-        sw.append(dot, document.createTextNode("Aa"));
-
-        const titleWrap = document.createElement("span");
-        titleWrap.className = "theme-card-label";
-        titleWrap.textContent = th.label;
-
-        card.append(sw, titleWrap);
-        if (th.custom) {
-          const badge = document.createElement("span");
-          badge.className = "theme-card-badge";
-          badge.textContent = t("themeStore.customBadge");
-          card.appendChild(badge);
-        }
-
-        card.addEventListener("click", () => {
-          applyTheme(th.id);
-          grid.querySelectorAll(".theme-card").forEach((c) => {
-            c.classList.toggle("is-on", c.dataset.theme === th.id);
-          });
-        });
-        grid.appendChild(card);
+    const cleanupGallery = () => {
+      if (galleryHandle) {
+        galleryHandle.destroy();
+        galleryHandle = null;
       }
-
-      const actions = document.createElement("div");
-      actions.className = "settings-actions";
-
-      if (onCustomizeTheme) {
-        const newBtn = document.createElement("button");
-        newBtn.type = "button";
-        newBtn.className = "settings-btn is-primary";
-        newBtn.textContent = t("themeStore.newCustom");
-        newBtn.addEventListener("click", () => onCustomizeTheme());
-        actions.appendChild(newBtn);
-      }
-      if (onImportTheme) {
-        const importBtn = document.createElement("button");
-        importBtn.type = "button";
-        importBtn.className = "settings-btn";
-        importBtn.textContent = t("themeStore.importCss");
-        importBtn.addEventListener("click", async () => {
-          const ok = await onImportTheme();
-          if (ok) openThemeStore();
-        });
-        actions.appendChild(importBtn);
-      }
-
-      const reloadBtn = document.createElement("button");
-      reloadBtn.type = "button";
-      reloadBtn.className = "settings-btn";
-      reloadBtn.textContent = t("themeStore.reloadCss");
-      reloadBtn.addEventListener("click", async () => {
-        await reloadCustomThemes();
-        openThemeStore();
-      });
-      actions.appendChild(reloadBtn);
-
-      const folderBtn = document.createElement("button");
-      folderBtn.type = "button";
-      folderBtn.id = "theme-folder";
-      folderBtn.className = "settings-btn";
-      folderBtn.textContent = t("themeStore.openFolder");
-      folderBtn.addEventListener("click", () => window.studio?.openThemeFolder());
-      actions.appendChild(folderBtn);
-
-      const note = document.createElement("p");
-      note.className = "settings-note";
-      note.textContent = t("themeStore.note");
-
-      body.append(grid, actions, note);
+      setThemePreview(null);
     };
 
-    openSheet(t("themeStore.title"), renderBody);
+    const renderBody = (body) => {
+      const tabsBar = document.createElement("div");
+      tabsBar.className = "tg-tabs";
+
+      const tabInstalled = document.createElement("button");
+      tabInstalled.type = "button";
+      tabInstalled.className = "tg-tab-btn";
+
+      const tabGallery = document.createElement("button");
+      tabGallery.type = "button";
+      tabGallery.className = "tg-tab-btn";
+      tabGallery.textContent = t("themeGallery.tabOnline");
+
+      const panelHost = document.createElement("div");
+      panelHost.className = "tg-tab-panel";
+
+      const updateTabLabels = () => {
+        tabInstalled.textContent = t("themeGallery.tabInstalled", { n: getAllThemes().length });
+        tabInstalled.classList.toggle("is-on", activeTab === "installed");
+        tabGallery.classList.toggle("is-on", activeTab === "gallery");
+      };
+
+      const renderInstalled = () => {
+        cleanupGallery();
+        panelHost.replaceChildren();
+        const current = currentThemeId();
+        const themes = getAllThemes();
+        const grid = document.createElement("div");
+        grid.className = "theme-grid is-gallery";
+
+        for (const th of themes) {
+          const [paper, accent, ink] = th.swatch;
+          const card = document.createElement("button");
+          card.type = "button";
+          card.className = `theme-card${th.id === current ? " is-on" : ""}`;
+          card.dataset.theme = th.id;
+
+          const sw = document.createElement("span");
+          sw.className = "theme-swatch";
+          sw.style.background = paper;
+          sw.style.color = ink;
+          const dot = document.createElement("i");
+          dot.style.background = accent;
+          sw.append(dot, document.createTextNode("Aa"));
+
+          const titleWrap = document.createElement("span");
+          titleWrap.className = "theme-card-label";
+          titleWrap.textContent = th.label;
+
+          card.append(sw, titleWrap);
+          if (th.custom) {
+            const badge = document.createElement("span");
+            badge.className = "theme-card-badge";
+            badge.textContent = th.version ? `v${th.version}` : t("themeStore.customBadge");
+            card.appendChild(badge);
+            if (onEditTheme) {
+              const editBtn = document.createElement("span");
+              editBtn.className = "theme-card-edit";
+              editBtn.role = "button";
+              editBtn.tabIndex = 0;
+              editBtn.textContent = t("themeMenu.edit");
+              editBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                onEditTheme(th.id);
+              });
+              editBtn.addEventListener("keydown", (e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onEditTheme(th.id);
+                }
+              });
+              card.appendChild(editBtn);
+            }
+          }
+
+          card.addEventListener("click", () => {
+            applyTheme(th.id);
+            grid.querySelectorAll(".theme-card").forEach((c) => {
+              c.classList.toggle("is-on", c.dataset.theme === th.id);
+            });
+          });
+          grid.appendChild(card);
+        }
+
+        const actions = document.createElement("div");
+        actions.className = "settings-actions";
+
+        if (onCustomizeTheme) {
+          const newBtn = document.createElement("button");
+          newBtn.type = "button";
+          newBtn.className = "settings-btn is-primary";
+          newBtn.textContent = t("themeStore.newCustom");
+          newBtn.addEventListener("click", () => onCustomizeTheme());
+          actions.appendChild(newBtn);
+        }
+        if (onImportTheme) {
+          const importBtn = document.createElement("button");
+          importBtn.type = "button";
+          importBtn.className = "settings-btn";
+          importBtn.textContent = t("themeStore.importCss");
+          importBtn.addEventListener("click", async () => {
+            const ok = await onImportTheme();
+            if (ok) {
+              updateTabLabels();
+              renderInstalled();
+            }
+          });
+          actions.appendChild(importBtn);
+        }
+
+        const reloadBtn = document.createElement("button");
+        reloadBtn.type = "button";
+        reloadBtn.className = "settings-btn";
+        reloadBtn.textContent = t("themeStore.reloadCss");
+        reloadBtn.addEventListener("click", async () => {
+          await reloadCustomThemes();
+          updateTabLabels();
+          renderInstalled();
+        });
+        actions.appendChild(reloadBtn);
+
+        const folderBtn = document.createElement("button");
+        folderBtn.type = "button";
+        folderBtn.id = "theme-folder";
+        folderBtn.className = "settings-btn";
+        folderBtn.textContent = t("themeStore.openFolder");
+        folderBtn.addEventListener("click", () => window.studio?.openThemeFolder());
+        actions.appendChild(folderBtn);
+
+        const note = document.createElement("p");
+        note.className = "settings-note";
+        note.textContent = t("themeStore.note");
+
+        panelHost.append(grid, actions, note);
+      };
+
+      const renderGallery = () => {
+        cleanupGallery();
+        panelHost.replaceChildren();
+        galleryHandle = renderThemeGalleryTab(panelHost, {
+          flash,
+          onInstalledChange: () => updateTabLabels(),
+        });
+      };
+
+      const switchTab = (next) => {
+        if (activeTab === next && panelHost.childNodes.length) return;
+        activeTab = next;
+        updateTabLabels();
+        if (activeTab === "gallery") renderGallery();
+        else renderInstalled();
+      };
+
+      tabInstalled.addEventListener("click", () => switchTab("installed"));
+      tabGallery.addEventListener("click", () => switchTab("gallery"));
+      tabsBar.append(tabInstalled, tabGallery);
+      body.append(tabsBar, panelHost);
+
+      updateTabLabels();
+      if (activeTab === "gallery") renderGallery();
+      else renderInstalled();
+    };
+
+    openSheet(t("themeStore.title"), renderBody, {
+      wide: true,
+      onClose: cleanupGallery,
+    });
   }
 
   function closeSettings({ force = false } = {}) {

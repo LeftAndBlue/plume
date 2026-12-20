@@ -381,6 +381,13 @@ export function parseCustomThemeCss(id, cssText, builtinVarsMap = {}) {
     extraCss = cleaned;
   }
 
+  const tags = meta.tags
+    ? String(meta.tags)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+
   return {
     id,
     label: meta.name || id,
@@ -388,6 +395,11 @@ export function parseCustomThemeCss(id, cssText, builtinVarsMap = {}) {
     base,
     custom: true,
     hasManagedHeader: hasHeader,
+    author: meta.author || '',
+    version: meta.version || '',
+    description: meta.description || '',
+    tags,
+    license: meta.license || '',
     swatch: [colorToHexInput(paper, dark ? '#1c2028' : '#ffffff'), colorToHexInput(accent, '#2563eb'), colorToHexInput(ink, dark ? '#c9d1d9' : '#24292f')],
     tokens,
     vars,
@@ -408,6 +420,11 @@ export function serializeCustomThemeCss(
     fontStyle = 'theme',
     h1Align = 'left',
     extraCss = '',
+    author = '',
+    version = '',
+    description = '',
+    tags = [],
+    license = '',
   },
   baseVars = {},
   explicitKeys = new Set(),
@@ -439,12 +456,25 @@ export function serializeCustomThemeCss(
     }
   }
 
-  const parts = [
+  const headerLines = [
     `/* @plume-theme`,
     ` * name: ${cleanLabel}`,
-    ` * base: ${safeBase}`,
-    ` * dark: ${dark ? 'true' : 'false'}`,
-    ` */`,
+  ];
+  const cleanHeader = (val) => String(val || '').replace(/[\r\n*]+/g, ' ').trim();
+  if (cleanHeader(author)) headerLines.push(` * author: ${cleanHeader(author)}`);
+  if (cleanHeader(version)) headerLines.push(` * version: ${cleanHeader(version)}`);
+  headerLines.push(` * base: ${safeBase}`);
+  headerLines.push(` * dark: ${dark ? 'true' : 'false'}`);
+  const cleanTags = Array.isArray(tags)
+    ? tags.map((s) => cleanHeader(s)).filter(Boolean).join(', ')
+    : cleanHeader(tags);
+  if (cleanTags) headerLines.push(` * tags: ${cleanTags}`);
+  if (cleanHeader(description)) headerLines.push(` * description: ${cleanHeader(description)}`);
+  if (cleanHeader(license)) headerLines.push(` * license: ${cleanHeader(license)}`);
+  headerLines.push(` */`);
+
+  const parts = [
+    ...headerLines,
     `:root[data-theme="${safeId}"] {`,
     ...lines,
     `}`,
