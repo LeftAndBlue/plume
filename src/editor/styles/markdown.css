@@ -111,6 +111,173 @@
   padding-top: 0.1em;
 }
 
+/* ---- 声明式标题装饰预设（绝不占用 ::before，避免与标题自动编号 [data-hnum]::before 冲突） ---- */
+
+/* 1. 强调下划线（Lapis / Vue 风格） */
+:root[data-heading-style="underline"] .cm-editor .cm-line.cm-h1::after {
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(
+    90deg,
+    var(--accent),
+    color-mix(in srgb, var(--accent) 22%, transparent) 72%,
+    transparent
+  );
+}
+:root[data-heading-style="underline"] .cm-editor .cm-line.cm-h2 {
+  padding-bottom: 0.36em;
+}
+:root[data-heading-style="underline"] .cm-editor .cm-line.cm-h2::after {
+  content: "";
+  position: absolute;
+  left: var(--gutter-x);
+  bottom: 0.04em;
+  width: 44px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+:root[data-heading-style="underline"] .cm-editor .cm-line.cm-h3 {
+  padding-bottom: 0.28em;
+}
+:root[data-heading-style="underline"] .cm-editor .cm-line.cm-h3::after {
+  content: "";
+  position: absolute;
+  left: var(--gutter-x);
+  bottom: 0.04em;
+  width: 24px;
+  height: 2px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+  pointer-events: none;
+}
+
+/* 2. 左侧强调色条（Phycat / Drake 风格） */
+:root[data-heading-style="bar"] .cm-editor .cm-line.cm-h1 {
+  text-align: left;
+  padding-left: calc(var(--gutter-x) + 14px);
+}
+:root[data-heading-style="bar"] .cm-editor .cm-line.cm-h1::after {
+  left: var(--gutter-x);
+  right: auto;
+  top: 1.15em;
+  bottom: 0.36em;
+  width: 4px;
+  height: auto;
+  border-radius: 2px;
+  background: var(--accent);
+}
+:root[data-heading-style="bar"] .cm-content > .cm-line:first-child.cm-h1::after {
+  top: 0.18em;
+}
+:root[data-heading-style="bar"] .cm-editor .cm-line.cm-h2 {
+  padding-left: calc(var(--gutter-x) + 12px);
+}
+:root[data-heading-style="bar"] .cm-editor .cm-line.cm-h2::after {
+  content: "";
+  position: absolute;
+  left: var(--gutter-x);
+  top: 1.24em;
+  bottom: 0.3em;
+  width: 3.5px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+:root[data-heading-style="bar"] .cm-content > .cm-line:first-child.cm-h2::after {
+  top: 0.2em;
+}
+:root[data-heading-style="bar"] .cm-editor .cm-line.cm-h3 {
+  padding-left: calc(var(--gutter-x) + 10px);
+}
+:root[data-heading-style="bar"] .cm-editor .cm-line.cm-h3::after {
+  content: "";
+  position: absolute;
+  left: var(--gutter-x);
+  top: 1.05em;
+  bottom: 0.24em;
+  width: 2.5px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 68%, transparent);
+  pointer-events: none;
+}
+
+/* 3. 色块徽章（公众号 / 卡片章节风格，z-index: 0 隔离叠放上下文，保证在纸卡与选区之间） */
+:root[data-heading-style="pill"] .cm-editor .cm-line.cm-h1 {
+  text-align: center;
+  padding-bottom: 0.46em;
+}
+:root[data-heading-style="pill"] .cm-editor .cm-line.cm-h1::after {
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  width: 56px;
+  height: 3px;
+  bottom: 0.06em;
+  border-radius: 99px;
+  background: var(--accent);
+}
+:root[data-heading-style="pill"] .cm-editor .cm-line.cm-h2 {
+  z-index: 0;
+  padding-top: 1.25em;
+  padding-bottom: 0.32em;
+  padding-left: calc(var(--gutter-x) + 14px);
+  padding-right: calc(var(--gutter-x) + 14px);
+}
+:root[data-heading-style="pill"] .cm-editor .cm-line.cm-h2::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: var(--gutter-x);
+  right: var(--gutter-x);
+  top: 1.02em;
+  bottom: 0.06em;
+  border-left: 3.5px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent-soft);
+  pointer-events: none;
+}
+:root[data-heading-style="pill"] .cm-editor .cm-line.cm-h3 {
+  color: var(--accent);
+}
+
+/* 4. 报刊文艺（居中刊头 + 细饰线 + 斜体三级标题） */
+:root[data-heading-style="editorial"] .cm-editor .cm-line.cm-h1 {
+  text-align: center;
+  letter-spacing: 0.02em;
+  padding-bottom: 0.55em;
+}
+:root[data-heading-style="editorial"] .cm-editor .cm-line.cm-h1::after {
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  width: 72px;
+  height: 2px;
+  bottom: 0.1em;
+  background: var(--accent);
+}
+:root[data-heading-style="editorial"] .cm-editor .cm-line.cm-h2 {
+  text-align: center;
+  letter-spacing: 0.015em;
+  padding-bottom: 0.42em;
+}
+:root[data-heading-style="editorial"] .cm-editor .cm-line.cm-h2::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 0.08em;
+  width: 32px;
+  height: 1px;
+  background: var(--border-strong);
+  pointer-events: none;
+}
+:root[data-heading-style="editorial"] .cm-editor .cm-line.cm-h3 {
+  font-style: italic;
+  font-weight: 600;
+}
+
 .cm-strong {
   font-weight: 600;
   color: var(--strong);
@@ -208,7 +375,7 @@
   margin-left: -1.5em;
   text-align: right;
   padding-right: 0.35em;
-  color: color-mix(in srgb, var(--text-muted) 72%, var(--accent));
+  color: var(--list-marker, color-mix(in srgb, var(--text-muted) 72%, var(--accent)));
   font-weight: 600;
   white-space: nowrap;
   user-select: none;
@@ -451,20 +618,20 @@
 .cm-code-first {
   /* 12px 是代码框内边距，--block-gap 是框外间隔；inset shadow 补上原来的 1px 顶边框。 */
   border-top: var(--block-gap) solid var(--bg);
-  border-radius: 8px 8px 0 0;
+  border-radius: var(--fence-radius, 8px) var(--fence-radius, 8px) 0 0;
   padding-top: 12px !important;
   box-shadow: inset 0 1px 0 var(--fence-border, var(--code-border));
 }
 
 .cm-code-last {
   border-bottom: var(--block-gap) solid var(--bg);
-  border-radius: 0 0 8px 8px;
+  border-radius: 0 0 var(--fence-radius, 8px) var(--fence-radius, 8px);
   padding-bottom: 12px !important;
   box-shadow: inset 0 -1px 0 var(--fence-border, var(--code-border));
 }
 
 .cm-code-first.cm-code-last {
-  border-radius: 8px;
+  border-radius: var(--fence-radius, 8px);
   padding-bottom: 12px !important;
   box-shadow: inset 0 1px 0 var(--fence-border, var(--code-border)), inset 0 -1px 0 var(--fence-border, var(--code-border));
 }
@@ -540,7 +707,7 @@
 
 .cm-code-body-first {
   border-top: 0;
-  border-radius: 8px 8px 0 0;
+  border-radius: var(--fence-radius, 8px) var(--fence-radius, 8px) 0 0;
   padding-top: 16px !important;
   padding-right: 52px !important;
   box-shadow: inset 0 1px 0 var(--fence-border, var(--code-border));
@@ -593,17 +760,50 @@
 /* 只在光标那一行轻轻压一点。选区自己有蓝色，这里再混深色会把行号一起涂暗。
    选区层在文字上面，必须保持半透明，不能再垫不透明底，否则字会被盖住。 */
 .cm-code-line.cm-code-active:not(.cm-fence-open):not(.cm-fence-close) {
-  background: color-mix(in srgb, var(--fence-bg, var(--code-bg)) 93%, var(--fence-text, var(--text)) 7%);
+  background-color: color-mix(in srgb, var(--fence-bg, var(--code-bg)) 93%, var(--fence-text, var(--text)) 7%);
 }
 
 .cm-code-body-last {
-  border-radius: 0 0 8px 8px;
+  border-radius: 0 0 var(--fence-radius, 8px) var(--fence-radius, 8px);
   padding-bottom: 12px !important;
   box-shadow: inset 0 -1px 0 var(--fence-border, var(--code-border));
 }
 
 .cm-code-body-first.cm-code-body-last {
-  border-radius: 8px;
+  border-radius: var(--fence-radius, 8px);
+}
+
+/* 关闭代码连字（data-code-ligatures="0"） */
+:root[data-code-ligatures="0"] .cm-code-line,
+:root[data-code-ligatures="0"] .cm-inline-code {
+  font-variant-ligatures: none;
+  font-feature-settings: "calt" 0, "liga" 0;
+}
+
+/* macOS 三色圆点代码块顶栏（纯背景渐变实现，零 DOM 增减，不影响 CM6 高度测量） */
+:root[data-code-dots="1"] .cm-code-line.cm-code-body-first:not(.cm-fence-open):not(.cm-fence-close) {
+  padding-top: 40px !important;
+  padding-right: 18px !important;
+  background-image:
+    radial-gradient(circle, #ff5f56 5.2px, transparent 5.8px),
+    radial-gradient(circle, #ffbd2e 5.2px, transparent 5.8px),
+    radial-gradient(circle, #27c93f 5.2px, transparent 5.8px),
+    linear-gradient(
+      to right,
+      color-mix(in srgb, var(--fence-border, var(--code-border)) 72%, transparent),
+      color-mix(in srgb, var(--fence-border, var(--code-border)) 72%, transparent)
+    );
+  background-size: 12px 12px, 12px 12px, 12px 12px, 100% 1px;
+  background-position: 14px 10px, 32px 10px, 50px 10px, 0 30px;
+  background-repeat: no-repeat;
+}
+
+:root[data-code-dots="1"][data-code-ln="1"] .cm-code-line.cm-code-body-first:not(.cm-fence-open):not(.cm-fence-close):not(.cm-fence-pending):not(.cm-no-ln)::before {
+  top: 40px;
+}
+
+:root[data-code-dots="1"] .cm-fence-open:not(:has(.cm-code-fold-pill)) .cm-fence-bar {
+  top: calc(var(--block-gap) + 5px);
 }
 
 .cm-fence-open .cm-fence-bar {
@@ -623,9 +823,9 @@
   line-height: 24px;
   padding: 7px 104px 7px 14px !important;
   border: 1px solid var(--fence-border, var(--code-border));
-  border-radius: 8px;
+  border-radius: var(--fence-radius, 8px);
   background: var(--fence-bg, var(--code-bg));
-  box-shadow: none;
+  box-shadow: var(--fence-shadow, none);
   pointer-events: auto;
 }
 
@@ -889,6 +1089,43 @@
   border: none;
   border-top: 1px solid var(--border-strong);
   margin: 0;
+}
+
+/* 分割线样式：渐隐细线 / 居中三点 */
+:root[data-hr-style="gradient"] .cm-hr hr {
+  height: 1px;
+  border-top: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--border-strong, var(--border)) 24%,
+    var(--border-strong, var(--border)) 76%,
+    transparent
+  );
+}
+
+:root[data-hr-style="dots"] .cm-hr {
+  text-align: center;
+  padding: 12px 0;
+}
+
+:root[data-hr-style="dots"] .cm-hr hr {
+  border: none;
+  height: auto;
+  line-height: 1;
+  background: transparent;
+  overflow: visible;
+  text-align: center;
+}
+
+:root[data-hr-style="dots"] .cm-hr hr::before {
+  content: "·  ·  ·";
+  display: block;
+  color: var(--text-faint, var(--text-muted));
+  font-size: 16px;
+  line-height: 1;
+  letter-spacing: 0.45em;
+  text-indent: 0.45em;
 }
 
 .cm-image {
@@ -1285,14 +1522,14 @@ body.read-mode .cm-link {
 
 .cm-image img {
   max-width: 100%;
-  border-radius: 8px;
+  border-radius: var(--img-radius, 8px);
   display: block;
   border: 1px solid var(--border);
 }
 
 .cm-image.is-block img {
   margin: 0 auto;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.06);
+  box-shadow: var(--img-shadow, 0 4px 20px rgba(0, 0, 0, 0.06));
   transition: box-shadow 0.15s ease;
 }
 
@@ -1326,10 +1563,15 @@ body.read-mode .cm-link {
 
 .cm-image-title {
   display: block;
-  padding-top: 6px;
-  font-size: 12px;
-  color: var(--text-faint);
+  padding-top: 7px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
   text-align: center;
+}
+
+:root[data-image-captions="0"] .cm-image-title.is-alt-caption {
+  display: none;
 }
 
 .cm-image-broken {
@@ -1498,6 +1740,52 @@ body.read-mode .cm-link {
   font-size: 0.92em;
   border-bottom: 1px solid var(--border-strong);
   word-break: keep-all;
+}
+
+/* ---- 表格样式预设：极简横线 / 学术三线表 ---- */
+:root[data-table-style="minimal"] .cm-table-scroll {
+  border: none;
+  border-radius: 0;
+}
+:root[data-table-style="minimal"] .cm-table-wrap th,
+:root[data-table-style="minimal"] .cm-table-wrap td {
+  border-right: none;
+  border-bottom: 1px solid var(--border);
+}
+:root[data-table-style="minimal"] .cm-table-wrap th {
+  border-bottom: 1.5px solid var(--border-strong);
+}
+:root[data-table-style="minimal"] .cm-table-wrap th:not(.is-selected) {
+  background: transparent;
+}
+:root[data-table-style="minimal"] .cm-table-wrap tbody tr:nth-child(even):not(:hover),
+:root[data-table-style="minimal"] .cm-table-wrap tbody tr:nth-child(even):not(:hover) td:not(.is-selected) {
+  background: transparent;
+}
+
+:root[data-table-style="academic"] .cm-table-scroll {
+  border: none;
+  border-radius: 0;
+}
+:root[data-table-style="academic"] .cm-table-wrap table {
+  border-top: 2px solid var(--heading, var(--text));
+  border-bottom: 2px solid var(--heading, var(--text));
+}
+:root[data-table-style="academic"] .cm-table-wrap th,
+:root[data-table-style="academic"] .cm-table-wrap td {
+  border: none;
+  padding: 8px 12px;
+}
+:root[data-table-style="academic"] .cm-table-wrap th {
+  border-bottom: 1px solid var(--heading, var(--text));
+  font-weight: 650;
+}
+:root[data-table-style="academic"] .cm-table-wrap th:not(.is-selected) {
+  background: transparent;
+}
+:root[data-table-style="academic"] .cm-table-wrap tbody tr:nth-child(even):not(:hover),
+:root[data-table-style="academic"] .cm-table-wrap tbody tr:nth-child(even):not(:hover) td:not(.is-selected) {
+  background: transparent;
 }
 
 /* 空格子没有行盒，行高会塌到只剩 padding，视觉上比填了内容的行矮一整行。

@@ -1,6 +1,6 @@
 import { WidgetType } from '@codemirror/view';
 import { StateEffect, StateField } from '@codemirror/state';
-import { updateHtmlImageAttrs, updateImageAttrs, updateImageWidthAttr } from '../extrasText.js';
+import { isMeaningfulImageCaption, updateHtmlImageAttrs, updateImageAttrs, updateImageWidthAttr } from '../extrasText.js';
 import { clampPan, computeFitTransform, zoomAroundPoint } from './mermaid-viewer.js';
 import { currentDocBase, docBaseField, resolveSrc } from './widget-utils.js';
 import { t } from '../../i18n.js';
@@ -916,11 +916,18 @@ export class ImageWidget extends WidgetType {
       requestAnimationFrame(() => {
         if (wrap.isConnected && document.activeElement !== input) input.focus();
       });
-    } else if (this.title) {
-      const cap = document.createElement('span');
-      cap.className = 'cm-image-title';
-      cap.textContent = this.title;
-      wrap.appendChild(cap);
+    } else if (!this.inline) {
+      if (this.title) {
+        const cap = document.createElement('span');
+        cap.className = 'cm-image-title';
+        cap.textContent = this.title;
+        wrap.appendChild(cap);
+      } else if (isMeaningfulImageCaption(this.alt)) {
+        const cap = document.createElement('span');
+        cap.className = 'cm-image-title is-alt-caption';
+        cap.textContent = this.alt.trim();
+        wrap.appendChild(cap);
+      }
     }
 
     wrap.addEventListener('mousedown', (e) => {

@@ -92,6 +92,10 @@ export function buildPaletteCommands() {
     { category: t('palette.cat.format'), label: t('palette.formatSpacing'), cmd: 'format-spacing', keywords: 'pangu spacing 空格 盘古' },
     { category: t('palette.cat.format'), label: t('palette.toggleTask'), cmd: 'toggle-task', accel: ACCEL['toggle-task'], keywords: 'task todo check 任务 勾选 待办' },
     { category: t('palette.cat.theme'), label: t('palette.codeWordWrap'), cmd: 'appearance:code-wrap', keywords: 'code wrap 代码 折行 换行' },
+    { category: t('palette.cat.theme'), label: t('palette.codeMacDots'), cmd: 'appearance:code-dots', keywords: 'code mac dots traffic lights 代码 圆点 窗口' },
+    { category: t('palette.cat.theme'), label: t('palette.codeLigatures'), cmd: 'appearance:code-ligatures', keywords: 'code ligatures font 代码 连字' },
+    { category: t('palette.cat.theme'), label: t('palette.pageCard'), cmd: 'appearance:page-card', keywords: 'page card paper centered 纸张 卡片 居中' },
+    { category: t('palette.cat.theme'), label: t('palette.imageCaptions'), cmd: 'appearance:img-captions', keywords: 'image caption alt figure 图注 图片 标题' },
     { category: t('palette.cat.export'), label: t('palette.pdfPageNumbers'), cmd: 'appearance:pdf-page-num', keywords: 'pdf page number 页码 打印' },
     { category: t('palette.cat.view'), label: t('palette.viewTags'), cmd: 'view-tags', keywords: 'tags backlinks 标签 反向链接 关联' },
     { category: t('palette.cat.view'), label: t('palette.readMode'), cmd: 'read-mode', keywords: 'read readonly 阅读 只读' },
@@ -484,6 +488,68 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
   );
   typoCard.appendChild(typoGrid);
   page.appendChild(typoCard);
+
+  // 3b. 元素与纸面风格卡片（标题装饰、表格样式、分割线、代码块圆点/连字、纸张卡片、自动图注）
+  const styleCard = makeCard(t('menuGroup.elementStyles'));
+  const styleGrid = document.createElement('div');
+  styleGrid.className = 'menu-grid-2';
+
+  const headingStyleRow = makeSelectRow(
+    t('settings.headingStyle'),
+    [
+      ['default', t('settings.headingStyle.default')],
+      ['underline', t('settings.headingStyle.underline')],
+      ['bar', t('settings.headingStyle.bar')],
+      ['pill', t('settings.headingStyle.pill')],
+      ['editorial', t('settings.headingStyle.editorial')],
+    ],
+    prefs.headingStyle || 'default',
+    (v) => updateAppearance({ headingStyle: v }),
+  );
+  const tableStyleRow = makeSelectRow(
+    t('settings.tableStyle'),
+    [
+      ['default', t('settings.tableStyle.default')],
+      ['minimal', t('settings.tableStyle.minimal')],
+      ['academic', t('settings.tableStyle.academic')],
+    ],
+    prefs.tableStyle || 'default',
+    (v) => updateAppearance({ tableStyle: v }),
+  );
+  const hrStyleRow = makeSelectRow(
+    t('settings.hrStyle'),
+    [
+      ['default', t('settings.hrStyle.default')],
+      ['gradient', t('settings.hrStyle.gradient')],
+      ['dots', t('settings.hrStyle.dots')],
+    ],
+    prefs.hrStyle || 'default',
+    (v) => updateAppearance({ hrStyle: v }),
+  );
+  const pageCardRow = makeToggleRow(t('settings.pageCard'), !!prefs.pageCard, (checked) =>
+    updateAppearance({ pageCard: checked }),
+  );
+  const codeDotsRow = makeToggleRow(t('settings.codeMacDots'), !!prefs.codeMacDots, (checked) =>
+    updateAppearance({ codeMacDots: checked }),
+  );
+  const codeLigaturesRow = makeToggleRow(t('settings.codeLigatures'), prefs.codeLigatures !== false, (checked) =>
+    updateAppearance({ codeLigatures: checked }),
+  );
+  const imageCaptionsRow = makeToggleRow(t('settings.imageCaptions'), prefs.imageCaptions !== false, (checked) =>
+    updateAppearance({ imageCaptions: checked }),
+  );
+
+  styleGrid.append(
+    headingStyleRow.row,
+    tableStyleRow.row,
+    hrStyleRow.row,
+    pageCardRow.row,
+    codeDotsRow.row,
+    codeLigaturesRow.row,
+    imageCaptionsRow.row,
+  );
+  styleCard.appendChild(styleGrid);
+  page.appendChild(styleCard);
 
   // 4. 间距与细节卡片
   const spacingCard = makeCard(t('menuGroup.spacing'));

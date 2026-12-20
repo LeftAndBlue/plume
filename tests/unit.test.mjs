@@ -38,7 +38,16 @@ import {
   formatEnvironmentBlock,
   sanitizeFeedbackLogs,
 } from '../src/editor/feedback.js';
-import { updateImageAttrs } from '../src/editor/extrasText.js';
+import {
+  applyImageCaptionsToHtml,
+  isMeaningfulImageCaption,
+  updateImageAttrs,
+} from '../src/editor/extrasText.js';
+import {
+  applyMermaidThemeConfig,
+  buildMermaidThemeConfig,
+  resolveMermaidThemeConfigFromCss,
+} from '../src/editor/mermaid-theme.js';
 import { fitLine, lineVerticalBounds, trimVertical } from '../src/editor/selection-fit.js';
 import { createFsOpsUI } from '../src/editor/fs-ops-ui.js';
 import { THEMES, DARK_THEME_IDS } from '../src/editor/theme-catalog.js';
@@ -6288,4 +6297,162 @@ test('进阶主题令牌：--fence-* / --chrome-text* / --callout-* 与元信息
   assert.ok(wc.html.includes('background:#f5f7f9;color:#3884fe'), '行内代码应继续使用浅色 --code-bg');
   assert.ok(wc.html.includes('background:#183055;border:1px solid #243e66'), '围栏代码块应独立使用深色 --fence-bg');
   assert.ok(wc.html.includes('border-left:4px solid #3884fe'), 'Callout 应应用 --callout-note 变量色');
+});
+
+test('方向 4：Mermaid 主题色板引擎与编辑器/导出隔离初始化', () => {
+  const sepiaCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/themes/sepia.css'), 'utf8');
+  const nordCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/themes/nord.css'), 'utf8');
+  const whiteCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/themes/white.css'), 'utf8');
+
+  const sepiaCfg = resolveMermaidThemeConfigFromCss(sepiaCss, { themeId: 'sepia', dark: false });
+  const nordCfg = resolveMermaidThemeConfigFromCss(nordCss, { themeId: 'nord', dark: true });
+  const whiteCfg = resolveMermaidThemeConfigFromCss(whiteCss, { themeId: 'white', dark: false });
+
+  assert.equal(sepiaCfg.theme, 'base');
+  assert.equal(nordCfg.theme, 'base');
+  assert.equal(sepiaCfg.themeVariables.darkMode, false);
+  assert.equal(nordCfg.themeVariables.darkMode, true);
+  assert.notEqual(sepiaCfg.key, whiteCfg.key);
+  assert.notEqual(nordCfg.key, whiteCfg.key);
+  assert.match(sepiaCfg.themeVariables.background, /^#[0-9a-f]{6}$/i);
+  assert.match(nordCfg.themeVariables.primaryColor, /^#[0-9a-f]{6}$/i);
+  assert.match(nordCfg.themeVariables.nodeBorder, /^#[0-9a-f]{6}$/i);
+
+  // 支持 var(...) 与半透明 rgba(...) 叠底，绝不把未解析的 var() 喂给 Mermaid
+  const resolved = buildMermaidThemeConfig({
+    themeId: 'alpha-test',
+    dark: false,
+    vars: {
+      '--bg': '#ffffff',
+      '--bg-soft': '#f2f4f8',
+      '--quote-bg': 'var(--bg-soft)',
+      '--border': 'rgba(0, 0, 0, 0.12)',
+      '--accent': '#4870ac',
+    },
+  });
+  for (const [k, v] of Object.entries(resolved.themeVariables)) {
+    if (typeof v === 'string' && k !== 'fontFamily') {
+      assert.match(v, /^#[0-9a-f]{6}$/i, `themeVariables.${k} 必须是规范 6 位 hex，实际为 ${v}`);
+    }
+  }
+
+  // 编辑器（深色）与 PDF 导出（浅色）交替调用必须重新 initialize，不能互相污染
+  const calls = [];
+  const fakeMermaid = { initialize: (opts) => calls.push(opts) };
+  assert.equal(applyMermaidThemeConfig(fakeMermaid, nordCfg, { scope: 'editor' }), true);
+  assert.equal(applyMermaidThemeConfig(fakeMermaid, nordCfg, { scope: 'editor' }), false, '同 scope 同主题跳过重复 init');
+  assert.equal(applyMermaidThemeConfig(fakeMermaid, whiteCfg, { scope: 'export' }), true, '切到导出浅色主题必须重新 init');
+  assert.equal(applyMermaidThemeConfig(fakeMermaid, nordCfg, { scope: 'editor' }), true, '切回编辑器深色必须重新 init');
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].themeVariables.darkMode, true);
+  assert.equal(calls[1].themeVariables.darkMode, false);
+  assert.equal(calls[2].themeVariables.darkMode, true);
+});
+
+test('方向 3：图片自动图注判定与导出 <figure><figcaption> 转换', () => {
+  assert.equal(isMeaningfulImageCaption('系统架构示意图'), true);
+  assert.equal(isMeaningfulImageCaption('Fig 1. Pipeline'), true);
+  assert.equal(isMeaningfulImageCaption(''), false);
+  assert.equal(isMeaningfulImageCaption('image.png'), false);
+  assert.equal(isMeaningfulImageCaption('assets/2026/shot.webp'), false);
+  assert.equal(isMeaningfulImageCaption('image-202604011230'), false);
+  assert.equal(isMeaningfulImageCaption('Pasted image 20260401'), false);
+  assert.equal(isMeaningfulImageCaption('截屏 1'), false);
+
+  const html = [
+    '<p><img src="a.png" alt="系统架构示意图" style="width:420px"></p>',
+    '<p><img src="b.png" alt="image.png" title="手动图注"></p>',
+    '<p><img src="c.png" alt="image-20260401.png"></p>',
+    '<p>行内图 <img src="d.png" alt="小图标"> 不转 figure</p>',
+  ].join('\n');
+  const out = applyImageCaptionsToHtml(html);
+  assert.ok(
+    out.includes('<figure class="plume-figure"><img src="a.png" alt="系统架构示意图" style="width:420px"><figcaption>系统架构示意图</figcaption></figure>'),
+    '有意义的 alt 应转为 figure + figcaption',
+  );
+  assert.ok(
+    out.includes('<figure class="plume-figure"><img src="b.png" alt="image.png" title="手动图注"><figcaption>手动图注</figcaption></figure>'),
+    'title 优先于 alt',
+  );
+  assert.ok(
+    out.includes('<p><img src="c.png" alt="image-20260401.png"></p>'),
+    '裸文件名 alt 不应生成多余图注',
+  );
+  assert.ok(
+    out.includes('<p>行内图 <img src="d.png" alt="小图标"> 不转 figure</p>'),
+    '段落中的行内图片保持原样',
+  );
+});
+
+test('方向 1+2+3：标题装饰、代码块圆点/连字、纸张卡片、表格/分割线 CSS 与主题菜单契约', () => {
+  const mdCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/markdown.css'), 'utf8');
+  const statusCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/statusbar.css'), 'utf8');
+  const exportCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/export/base.css'), 'utf8');
+  const themeJs = fs.readFileSync(path.join(ROOT, 'src/editor/theme.js'), 'utf8');
+  const exportCmdJs = fs.readFileSync(path.join(ROOT, 'src/editor/export-commands.js'), 'utf8');
+  const exportJs = fs.readFileSync(path.join(ROOT, 'src/editor/markdown-export.js'), 'utf8');
+  const menuJs = fs.readFileSync(path.join(ROOT, 'src/editor/menu-config.js'), 'utf8');
+  const i18nJs = fs.readFileSync(path.join(ROOT, 'src/i18n.js'), 'utf8');
+
+  // 1. 声明式标题装饰预设：四种预设齐备，且绝不触碰 ::before（保护标题自动编号）
+  for (const style of ['underline', 'bar', 'pill', 'editorial']) {
+    assert.ok(mdCss.includes(`:root[data-heading-style="${style}"]`), `markdown.css 应支持 headingStyle=${style}`);
+    assert.ok(exportCss.includes(`:root[data-heading-style="${style}"]`), `export/base.css 应支持 headingStyle=${style}`);
+  }
+  assert.equal(
+    /:root\[data-heading-style=[^\]]+\][^{]*::before/.test(mdCss),
+    false,
+    '标题装饰预设不得占用 ::before，避免覆盖标题自动编号',
+  );
+
+  // 2. 代码块圆点、连字开关与可选圆角/阴影变量
+  assert.ok(mdCss.includes(':root[data-code-dots="1"]'));
+  assert.ok(mdCss.includes(':root[data-code-ligatures="0"]'));
+  assert.ok(mdCss.includes('var(--fence-radius, 8px)'));
+  assert.ok(exportCss.includes(':root[data-code-dots="1"] pre.code'));
+  assert.ok(exportCss.includes(':root[data-code-ligatures="0"]'));
+  assert.ok(exportCss.includes('var(--fence-radius, 8px)'));
+  assert.ok(exportCss.includes('var(--fence-shadow, none)'));
+
+  // 3. 居中纸张卡片（限定在主/分栏编辑器宿主，不波及表格单元格编辑器）、表格、分割线、图注、列表标记
+  assert.ok(statusCss.includes(':root[data-page-card="1"] #editor-host > .cm-editor > .cm-scroller'));
+  assert.ok(mdCss.includes(':root[data-table-style="minimal"]'));
+  assert.ok(mdCss.includes(':root[data-table-style="academic"]'));
+  assert.ok(exportCss.includes(':root[data-table-style="minimal"]'));
+  assert.ok(exportCss.includes(':root[data-table-style="academic"]'));
+  assert.ok(mdCss.includes(':root[data-hr-style="gradient"]'));
+  assert.ok(mdCss.includes(':root[data-hr-style="dots"]'));
+  assert.ok(exportCss.includes(':root[data-hr-style="gradient"]'));
+  assert.ok(exportCss.includes(':root[data-hr-style="dots"]'));
+  assert.ok(mdCss.includes(':root[data-image-captions="0"] .cm-image-title.is-alt-caption'));
+  assert.ok(mdCss.includes('var(--img-radius, 8px)'));
+  assert.ok(mdCss.includes('var(--list-marker,'));
+  assert.ok(exportCss.includes('figure.plume-figure figcaption'));
+  assert.ok(exportCss.includes('li::marker'));
+
+  // 4. 偏好字段、导出转发、菜单控件与双语 i18n 完整同步
+  for (const field of ['headingStyle', 'codeMacDots', 'codeLigatures', 'pageCard', 'tableStyle', 'hrStyle', 'imageCaptions']) {
+    assert.ok(themeJs.includes(field), `theme.js 应包含偏好字段 ${field}`);
+    assert.ok(menuJs.includes(field), `menu-config.js 应包含控件 ${field}`);
+  }
+  for (const field of ['headingStyle', 'codeMacDots', 'codeLigatures', 'tableStyle', 'hrStyle', 'imageCaptions']) {
+    assert.ok(exportCmdJs.includes(field), `export-commands.js 应转发 ${field}`);
+    assert.ok(exportJs.includes(field), `markdown-export.js 应处理 ${field}`);
+  }
+  for (const key of [
+    'menuGroup.elementStyles',
+    'settings.headingStyle',
+    'settings.headingStyle.editorial',
+    'settings.tableStyle.academic',
+    'settings.hrStyle.dots',
+    'settings.pageCard',
+    'settings.codeMacDots',
+    'settings.codeLigatures',
+    'settings.imageCaptions',
+    'palette.pageCard',
+    'palette.codeMacDots',
+  ]) {
+    const count = i18nJs.split(`"${key}"`).length - 1;
+    assert.equal(count, 2, `i18n.js 应同时在中英文里定义 ${key}（当前出现 ${count} 次）`);
+  }
 });

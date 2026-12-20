@@ -236,6 +236,47 @@ export function updateImageWidthAttr(rawMd, widthPx) {
 }
 
 /**
+ * 判断图片 alt 文本是否为有意义的图注（过滤自动粘贴产生的文件名或默认占位词，如
+ * `image.png`、`assets/shot.webp`、`image-20260401`、`Pasted image 1`）。
+ */
+export function isMeaningfulImageCaption(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return false;
+  if (/^[^\s]+\.(?:png|jpe?g|gif|webp|svg|bmp|avif|ico)$/i.test(s)) return false;
+  if (/^(?:image|img|screenshot|screen[\s_-]?shot|paste|pasted[\s_-]?image|截屏|截图|图片)(?:[\s_-]*\d+)*$/i.test(s)) {
+    return false;
+  }
+  return true;
+}
+
+function decodeHtmlAttrText(s) {
+  return String(s || '').replace(/&(amp|lt|gt|quot|#39);/g, (entity) => ({
+    '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'",
+  }[entity]));
+}
+
+/**
+ * 把独占段落的块级图片 `<p><img ...></p>` 升级为 `<figure class="plume-figure">`，
+ * 优先使用 `title`，否则在 `alt` 为有意义的图注文本时渲染 `<figcaption>`。
+ */
+export function applyImageCaptionsToHtml(html) {
+  return String(html || '').replace(/<p>(<img\s+([^>]+)>)<\/p>/g, (whole, imgTag, attrs) => {
+    const titleMatch = /\btitle="([^"]*)"/.exec(attrs);
+    const altMatch = /\balt="([^"]*)"/.exec(attrs);
+    const rawTitle = titleMatch ? titleMatch[1].trim() : '';
+    const rawAlt = altMatch ? altMatch[1].trim() : '';
+    let caption = '';
+    if (rawTitle) {
+      caption = rawTitle;
+    } else if (rawAlt && isMeaningfulImageCaption(decodeHtmlAttrText(rawAlt))) {
+      caption = rawAlt;
+    }
+    if (!caption) return whole;
+    return `<figure class="plume-figure">${imgTag}<figcaption>${caption}</figcaption></figure>`;
+  });
+}
+
+/**
  * 中英文与数字之间自动补一个半角空格（Pangu 风格），
  * 跳过围栏代码块、行内代码、Markdown 链接/图片地址、LaTeX 公式与 HTML 标签。
  */

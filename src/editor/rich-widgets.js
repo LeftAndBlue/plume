@@ -1,4 +1,5 @@
 import { EditorView, WidgetType } from '@codemirror/view';
+import { applyMermaidThemeConfig, readCurrentMermaidThemeConfig } from './mermaid-theme.js';
 import { footnoteDef } from './rich-doc.js';
 import { mountInteractiveMermaid } from './widgets/mermaid-viewer.js';
 import { blinkLine } from './widgets/widget-utils.js';
@@ -17,7 +18,6 @@ function loadMermaid() {
 }
 
 let mermaidSeq = 0;
-let lastMermaidTheme = '';
 let mermaidRenderQueue = Promise.resolve();
 const mermaidCleanups = new WeakMap();
 const mermaidHeightCache = new Map();
@@ -67,9 +67,9 @@ function instantiateCachedMermaidSvg(svgMarkup, suffix) {
   return next;
 }
 
-function enqueueMermaidRender(code, dark) {
-  const mermaidTheme = dark ? 'dark' : 'default';
-  const cacheKey = `${mermaidTheme}\0${code}`;
+function enqueueMermaidRender(code, config) {
+  const cfg = config || readCurrentMermaidThemeConfig();
+  const cacheKey = `${cfg.key}\0${code}`;
   const cached = mermaidSvgCache.get(cacheKey);
   if (cached) return Promise.resolve(cached);
 
@@ -77,12 +77,9 @@ function enqueueMermaidRender(code, dark) {
     const hit = mermaidSvgCache.get(cacheKey);
     if (hit) return hit;
     const mermaid = await loadMermaid();
-    if (lastMermaidTheme !== mermaidTheme) {
-      mermaid.initialize({
-        startOnLoad: false,
-        securityLevel: 'strict',
-        theme: mermaidTheme,
-        fontFamily: 'inherit',
+    applyMermaidThemeConfig(mermaid, cfg, {
+      scope: 'editor',
+      extra: {
         flowchart: { useMaxWidth: false },
         sequence: { useMaxWidth: false },
         gantt: { useMaxWidth: false },
@@ -90,9 +87,8 @@ function enqueueMermaidRender(code, dark) {
         state: { useMaxWidth: false },
         er: { useMaxWidth: false },
         journey: { useMaxWidth: false },
-      });
-      lastMermaidTheme = mermaidTheme;
-    }
+      },
+    });
     // 必须传入离屏容器：否则 Mermaid 会在 body 下自行创建一个 div 来渲染。
     // body 是 flex 列容器，那个临时 div 会占据文档流、压缩 #app，
     // 表现为滚动经过流程图时状态栏上移、窗口底部多出一块空白。
@@ -118,7 +114,8 @@ export class MermaidWidget extends WidgetType {
     super();
     this.code = code;
     this.from = from;
-    this.theme = document.body.dataset.mode === 'dark' ? 'dark' : 'light';
+    this.themeConfig = readCurrentMermaidThemeConfig();
+    this.theme = this.themeConfig.key;
   }
   get estimatedHeight() {
     return mermaidHeightCache.get(this.code) || 220;
@@ -177,8 +174,8 @@ export class MermaidWidget extends WidgetType {
       }
     };
 
-    const dark = document.body.dataset.mode === 'dark';
-    const cacheKey = `${dark ? 'dark' : 'default'}\0${this.code}`;
+    const cfg = this.themeConfig || readCurrentMermaidThemeConfig();
+    const cacheKey = `${cfg.key}\0${this.code}`;
     const cachedSvg = mermaidSvgCache.get(cacheKey);
     if (cachedSvg) {
       // 命中缓存（如虚拟滚动往返或切回标签）同步挂载，消除「正在绘制图表…」闪烁与重排版抖动
@@ -189,7 +186,7 @@ export class MermaidWidget extends WidgetType {
     el.textContent = '正在绘制图表…';
     el.addEventListener('mousedown', onFallbackMouseDown);
 
-    enqueueMermaidRender(this.code, dark)
+    enqueueMermaidRender(this.code, cfg)
       .then((svg) => {
         if (!el.isConnected) return;
         mountSvg(svg);

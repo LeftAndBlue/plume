@@ -29,12 +29,23 @@ const DEFAULT_PREFS = {
   firstLineIndent: false,
   codeLineNumbers: true,
   codeWordWrap: true,
+  codeMacDots: false,
+  codeLigatures: true,
   headingNumbering: false,
+  headingStyle: 'default',
+  pageCard: false,
+  tableStyle: 'default',
+  imageCaptions: true,
+  hrStyle: 'default',
   pdfPageNumbers: false,
   spellcheck: false,
   /** 导出排版模板：doc（文档）/ book（书籍）/ paper（论文），见 export-style.js */
   exportTemplate: 'doc',
 };
+
+const HEADING_STYLE_SET = new Set(['default', 'underline', 'bar', 'pill', 'editorial']);
+const TABLE_STYLE_SET = new Set(['default', 'minimal', 'academic']);
+const HR_STYLE_SET = new Set(['default', 'gradient', 'dots']);
 
 const DENSITY_MAP = {
   compact: { lineHeight: '1.62', paraSpacing: '0.5em', blockGap: '10px' },
@@ -399,7 +410,14 @@ export function applyAppearanceCommand(spec) {
   else if (key === 'indent') updateAppearance({ firstLineIndent: !now.firstLineIndent });
   else if (key === 'code-ln') updateAppearance({ codeLineNumbers: !now.codeLineNumbers });
   else if (key === 'code-wrap') updateAppearance({ codeWordWrap: now.codeWordWrap === false });
+  else if (key === 'code-dots') updateAppearance({ codeMacDots: !now.codeMacDots });
+  else if (key === 'code-ligatures') updateAppearance({ codeLigatures: now.codeLigatures === false });
   else if (key === 'heading-num') updateAppearance({ headingNumbering: !now.headingNumbering });
+  else if (key === 'heading-style' && HEADING_STYLE_SET.has(value)) updateAppearance({ headingStyle: value });
+  else if (key === 'page-card') updateAppearance({ pageCard: !now.pageCard });
+  else if (key === 'table-style' && TABLE_STYLE_SET.has(value)) updateAppearance({ tableStyle: value });
+  else if (key === 'img-captions') updateAppearance({ imageCaptions: now.imageCaptions === false });
+  else if (key === 'hr-style' && HR_STYLE_SET.has(value)) updateAppearance({ hrStyle: value });
   else if (key === 'pdf-page-num') updateAppearance({ pdfPageNumbers: !now.pdfPageNumbers });
   else if (key === 'spell') updateAppearance({ spellcheck: !now.spellcheck });
   else if (key === 'export-style' && value) updateAppearance({ exportTemplate: value });
@@ -417,7 +435,14 @@ function applyAppearance() {
   root.dataset.theme = activeThemeId;
   root.dataset.codeLn = p.codeLineNumbers ? '1' : '0';
   root.dataset.codeWrap = p.codeWordWrap !== false ? '1' : '0';
+  root.dataset.codeDots = p.codeMacDots ? '1' : '0';
+  root.dataset.codeLigatures = p.codeLigatures !== false ? '1' : '0';
   root.dataset.headingNum = p.headingNumbering ? '1' : '0';
+  root.dataset.headingStyle = HEADING_STYLE_SET.has(p.headingStyle) ? p.headingStyle : 'default';
+  root.dataset.pageCard = p.pageCard ? '1' : '0';
+  root.dataset.tableStyle = TABLE_STYLE_SET.has(p.tableStyle) ? p.tableStyle : 'default';
+  root.dataset.imageCaptions = p.imageCaptions !== false ? '1' : '0';
+  root.dataset.hrStyle = HR_STYLE_SET.has(p.hrStyle) ? p.hrStyle : 'default';
   root.style.colorScheme = mode;
   document.body.dataset.theme = activeThemeId;
   document.body.dataset.mode = mode;

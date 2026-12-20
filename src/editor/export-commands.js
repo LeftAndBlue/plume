@@ -25,6 +25,12 @@ export function createExportCommands({ state, view, getActiveDoc, flash, browser
       ...bundle,
       template: prefs.exportTemplate || "doc",
       headingNumbering: !!prefs.headingNumbering,
+      headingStyle: prefs.headingStyle || "default",
+      codeMacDots: !!prefs.codeMacDots,
+      codeLigatures: prefs.codeLigatures !== false,
+      tableStyle: prefs.tableStyle || "default",
+      hrStyle: prefs.hrStyle || "default",
+      imageCaptions: prefs.imageCaptions !== false,
       mode,
       ...extra,
     };

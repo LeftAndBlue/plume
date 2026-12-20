@@ -217,6 +217,26 @@
   caret-color: var(--caret);
 }
 
+/* 居中纸张卡片模式（不改变 .cm-content 的纵向 padding/margin，零干扰 CM6 行高模型） */
+:root[data-page-card="1"] #editor-host > .cm-editor > .cm-scroller,
+:root[data-page-card="1"] #split-editor-host > .cm-editor > .cm-scroller {
+  background: color-mix(in srgb, var(--chrome-bg, var(--bg-soft)) 68%, var(--bg));
+}
+
+:root[data-page-card="1"] #editor-host > .cm-editor > .cm-scroller > .cm-content,
+:root[data-page-card="1"] #split-editor-host > .cm-editor > .cm-scroller > .cm-content {
+  min-height: 100%;
+  background: var(--bg);
+  border-left: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  box-shadow: 0 0 28px rgba(0, 0, 0, 0.06);
+}
+
+:root[data-page-card="1"] body[data-mode="dark"] #editor-host > .cm-editor > .cm-scroller > .cm-content,
+:root[data-page-card="1"] body[data-mode="dark"] #split-editor-host > .cm-editor > .cm-scroller > .cm-content {
+  box-shadow: 0 0 32px rgba(0, 0, 0, 0.28);
+}
+
 /* 专注模式：保持左右两侧纸面不变，纵向上下两端由中间向边缘平滑过渡至完全毛玻璃模糊 */
 body.focus-mode #main::before,
 body.focus-mode #main::after,
