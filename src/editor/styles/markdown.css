@@ -1725,10 +1725,6 @@ body.read-mode .cm-link {
   border-bottom: none;
 }
 
-.cm-table-wrap tbody tr:nth-child(even) td {
-  background: var(--table-zebra);
-}
-
 .cm-table-wrap tbody tr:hover td {
   background: color-mix(in srgb, var(--hover-bg) 55%, transparent);
 }
@@ -1758,10 +1754,6 @@ body.read-mode .cm-link {
 :root[data-table-style="minimal"] .cm-table-wrap th:not(.is-selected) {
   background: transparent;
 }
-:root[data-table-style="minimal"] .cm-table-wrap tbody tr:nth-child(even):not(:hover),
-:root[data-table-style="minimal"] .cm-table-wrap tbody tr:nth-child(even):not(:hover) td:not(.is-selected) {
-  background: transparent;
-}
 
 :root[data-table-style="academic"] .cm-table-scroll {
   border: none;
@@ -1783,10 +1775,6 @@ body.read-mode .cm-link {
 :root[data-table-style="academic"] .cm-table-wrap th:not(.is-selected) {
   background: transparent;
 }
-:root[data-table-style="academic"] .cm-table-wrap tbody tr:nth-child(even):not(:hover),
-:root[data-table-style="academic"] .cm-table-wrap tbody tr:nth-child(even):not(:hover) td:not(.is-selected) {
-  background: transparent;
-}
 
 /* 空格子没有行盒，行高会塌到只剩 padding，视觉上比填了内容的行矮一整行。
    table-cell 上 min-height 不生效，这里用伪元素补一个零宽文本行：
@@ -1796,7 +1784,7 @@ body.read-mode .cm-link {
   content: "\200b";
 }
 
-/* 拖选 / Shift 扩选 / 整行选中的高亮，压过表头底色与斑马纹 */
+/* 拖选 / Shift 扩选 / 整行选中的高亮，压过表头底色 */
 .cm-table-wrap th.is-selected,
 .cm-table-wrap td.is-selected {
   background: var(--accent-soft);
@@ -1851,10 +1839,6 @@ body.read-mode .cm-link {
 .cm-table-resize:active::after,
 .cm-table-resize.is-dragging::after {
   background: var(--accent);
-}
-
-.cm-table-wrap tbody tr:nth-child(even) {
-  background: var(--table-zebra);
 }
 
 /* 单元格里的行内标记复用正文那套 .cm-* 类，这里只补几处「格子语境」的差异：
@@ -1913,10 +1897,6 @@ body.read-mode .cm-link {
 
 .cm-cell-editor.is-expanded.is-header {
   background: var(--table-head-bg);
-}
-
-.cm-cell-editor.is-expanded.is-zebra {
-  background: var(--table-zebra);
 }
 
 .cm-cell-editor .cm-editor {

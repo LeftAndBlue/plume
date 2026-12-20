@@ -316,7 +316,6 @@ th, td {
   vertical-align: top;
 }
 thead th { background: var(--table-head-bg, #f7f9fb); font-weight: 600 }
-tbody tr:nth-child(even) { background: var(--table-zebra, transparent) }
 
 :root[data-table-style="minimal"] th,
 :root[data-table-style="minimal"] td {
@@ -326,9 +325,6 @@ tbody tr:nth-child(even) { background: var(--table-zebra, transparent) }
 :root[data-table-style="minimal"] thead th {
   background: transparent;
   border-bottom: 1.5px solid var(--border-strong, #c7ccd4);
-}
-:root[data-table-style="minimal"] tbody tr:nth-child(even) {
-  background: transparent;
 }
 
 :root[data-table-style="academic"] table {
@@ -343,9 +339,6 @@ tbody tr:nth-child(even) { background: var(--table-zebra, transparent) }
 :root[data-table-style="academic"] thead th {
   background: transparent;
   border-bottom: 1px solid var(--heading, var(--text, #11161d));
-}
-:root[data-table-style="academic"] tbody tr:nth-child(even) {
-  background: transparent;
 }
 
 hr { border: none; border-top: 1px solid var(--border, #e4e9f0); margin: 2em 0 }

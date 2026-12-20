@@ -6420,6 +6420,8 @@ test('方向 1+2+3：标题装饰、代码块圆点/连字、纸张卡片、表�
   assert.ok(mdCss.includes(':root[data-table-style="academic"]'));
   assert.ok(exportCss.includes(':root[data-table-style="minimal"]'));
   assert.ok(exportCss.includes(':root[data-table-style="academic"]'));
+  assert.equal(mdCss.includes('nth-child(even)'), false, '编辑器表格不应渲染斑马纹');
+  assert.equal(exportCss.includes('nth-child(even)'), false, '导出表格不应渲染斑马纹');
   assert.ok(mdCss.includes(':root[data-hr-style="gradient"]'));
   assert.ok(mdCss.includes(':root[data-hr-style="dots"]'));
   assert.ok(exportCss.includes(':root[data-hr-style="gradient"]'));

@@ -505,8 +505,6 @@ export async function openCellEditor(view, td, opts = {}) {
   const applyRoleClass = (el) => {
     if (info.row === 0 || td.tagName === 'TH') {
       el.classList?.add('is-header');
-    } else if (info.row % 2 === 0) {
-      el.classList?.add('is-zebra');
     }
   };
 
