@@ -41,6 +41,8 @@
   --fence-border: #3a3432;
   --fence-text: #f0ebe6;
   --fence-gutter: #8f847d;
+  --fence-radius: 10px;
+  --fence-shadow: 0 6px 20px rgba(41, 38, 37, 0.15);
   --chip-bg: #faedea;
 
   --quote-bar: #ef7060;
@@ -65,6 +67,9 @@
   --table-head-bg: #fdf1ee;
   --table-zebra: #fffbfa;
   --checkbox-border: #dfb8b0;
+  --list-marker: #ef7060;
+  --img-radius: 10px;
+  --img-shadow: 0 6px 22px rgba(239, 112, 96, 0.10);
 
   --panel-bg: #ffffff;
   --btn-bg: #fbf4f2;

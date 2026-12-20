@@ -36,6 +36,8 @@
   --fence-border: #dacaa8;
   --fence-text: #3e3426;
   --fence-gutter: #8d7b62;
+  --fence-radius: 3px;
+  --fence-shadow: none;
   --chip-bg: #e9dec4;
   --quote-bar: #c4a574;
   --quote-text: #6b5b45;
@@ -56,6 +58,9 @@
   --table-head-bg: #efe6d0;
   --table-zebra: #f7f1e2;
   --checkbox-border: #cbb992;
+  --list-marker: #7c5126;
+  --img-radius: 2px;
+  --img-shadow: none;
   --panel-bg: #f7f1e2;
   --btn-bg: #efe6d0;
   --scrollbar: #d4c4a0;
