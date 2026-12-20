@@ -115,6 +115,15 @@ export function extractThemeTokens(themeId = 'white', computedStyle = null) {
     codeBg: read('--code-bg', base.codeBg),
     codeText: read('--code-text', base.codeText),
     codeBorder: read('--code-border', base.codeBorder),
+    fenceBg: read('--fence-bg', read('--code-bg', base.codeBg)),
+    fenceBorder: read('--fence-border', read('--code-border', base.codeBorder)),
+    fenceText: read('--fence-text', read('--syn-name', read('--text', base.text))),
+    fenceGutter: read('--fence-gutter', read('--text-muted', base.muted)),
+    calloutNote: read('--callout-note', '#2563eb'),
+    calloutTip: read('--callout-tip', '#1a9b5c'),
+    calloutImportant: read('--callout-important', '#8b5cf6'),
+    calloutWarning: read('--callout-warning', '#d99a00'),
+    calloutCaution: read('--callout-caution', '#d64545'),
     quoteBar: read('--quote-bar', base.quoteBar),
     quoteBg: read('--quote-bg', base.quoteBg),
     quoteText: read('--quote-text', base.quoteText),
@@ -204,7 +213,7 @@ export function styleWeChatHtml(rawHtml, { themeId = 'white', tokens = null } = 
     ul: `margin:0 0 14px;padding-left:22px;color:${tk.text};`,
     ol: `margin:0 0 14px;padding-left:22px;color:${tk.text};`,
     li: `margin:4px 0;line-height:${tk.lineHeight};`,
-    pre: `margin:14px 0;padding:12px 14px;background:${tk.codeBg};border:1px solid ${tk.codeBorder};border-radius:6px;overflow-x:auto;font-family:${tk.fontMono};font-size:13px;line-height:1.6;color:${tk.text};`,
+    pre: `margin:14px 0;padding:12px 14px;background:${tk.fenceBg || tk.codeBg};border:1px solid ${tk.fenceBorder || tk.codeBorder};border-radius:6px;overflow-x:auto;font-family:${tk.fontMono};font-size:13px;line-height:1.6;color:${tk.fenceText || tk.text};`,
     table: `width:100%;border-collapse:collapse;margin:16px 0;font-size:14px;`,
     th: `padding:8px 10px;border:1px solid ${tk.border};background:${tk.tableHeadBg};color:${tk.heading};font-weight:600;text-align:left;`,
     td: `padding:8px 10px;border:1px solid ${tk.border};color:${tk.text};`,
@@ -218,23 +227,44 @@ export function styleWeChatHtml(rawHtml, { themeId = 'white', tokens = null } = 
   };
 
   const inlineCodeStyle = `font-family:${tk.fontMono};font-size:0.88em;background:${tk.codeBg};color:${tk.codeText};padding:2px 5px;border-radius:3px;border:1px solid ${tk.codeBorder};`;
-  const blockCodeStyle = `font-family:${tk.fontMono};font-size:13px;background:transparent;color:${tk.text};padding:0;border:0;white-space:pre;`;
+  const blockCodeStyle = `font-family:${tk.fontMono};font-size:13px;background:transparent;color:${tk.fenceText || tk.text};padding:0;border:0;white-space:pre;`;
 
   const tokenStyles = {
     'tok-kw': `color:${tk.synKeyword || '#a626a4'};font-weight:500;`,
-    'tok-name': `color:${tk.synName || tk.text};`,
+    'tok-name': `color:${tk.synName || tk.fenceText || tk.text};`,
     'tok-func': `color:${tk.synFunc || '#4078f2'};`,
     'tok-const': `color:${tk.synConst || '#986801'};`,
     'tok-type': `color:${tk.synType || '#c18401'};`,
     'tok-op': `color:${tk.synOp || '#0184bc'};`,
-    'tok-punct': `color:${tk.muted};`,
+    'tok-punct': `color:${tk.fenceGutter || tk.muted};`,
     'tok-cmt': `color:${tk.synComment || '#8c959f'};font-style:italic;`,
     'tok-str': `color:${tk.synString || '#50a14f'};`,
     'tok-inv': `color:${tk.synInvalid || '#e45649'};`,
   };
 
+  const calloutColors = {
+    'callout-note': tk.calloutNote || '#2563eb',
+    'callout-tip': tk.calloutTip || '#1a9b5c',
+    'callout-important': tk.calloutImportant || '#8b5cf6',
+    'callout-warning': tk.calloutWarning || '#d99a00',
+    'callout-caution': tk.calloutCaution || '#d64545',
+    'callout-error': tk.calloutCaution || '#d64545',
+    'callout-danger': tk.calloutCaution || '#d64545',
+  };
+
+  // 为 Callout 提示框注入内联边框与浅底色
+  let styled = htmlInput.replace(/<div\s+class="([^"]*\bcallout\b[^"]*)"([^>]*)>/gi, (full, cls) => {
+    const classes = String(cls).trim().split(/\s+/);
+    const kind = classes.find((c) => calloutColors[c]);
+    const color = (kind && calloutColors[kind]) || tk.accent;
+    return appendInlineStyle(
+      full,
+      `margin:14px 0;padding:10px 14px;border-left:4px solid ${color};background:${tk.quoteBg};border-radius:6px;`,
+    );
+  });
+
   // 先把代码块语法高亮 token 的 class 转为微信公众号兼容的内联 style
-  let styled = htmlInput.replace(/<span\s+class="([^"]+)">/gi, (full, cls) => {
+  styled = styled.replace(/<span\s+class="([^"]+)">/gi, (full, cls) => {
     const parts = String(cls).trim().split(/\s+/).map((c) => tokenStyles[c]).filter(Boolean);
     return parts.length ? `<span style="${sanitizeStyleAttr(parts.join(''))}">` : full;
   });

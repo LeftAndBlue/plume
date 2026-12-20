@@ -178,7 +178,7 @@ import {
   createJumpHistory,
   stepFontSize,
 } from '../src/editor/jump-history.js';
-import { renderWeChatHtml, styleWeChatHtml } from '../src/editor/wechat-html.js';
+import { extractThemeTokens, renderWeChatHtml, styleWeChatHtml } from '../src/editor/wechat-html.js';
 import { renderMarkdown, sanitizeExportUrl } from '../src/editor/markdown-render.js';
 import { createTabsManager } from '../src/editor/tabs.js';
 import { createFileIO, detachLanguageSkipped } from '../src/editor/file-io.js';
@@ -6228,4 +6228,64 @@ test('custom-theme 支持可选扩展元信息头往返', () => {
   const plain = serializeCustomThemeCss({ id: 'plain-demo', label: 'Plain', base: 'white', dark: false }, baseVars);
   assert.equal(plain.includes('author:'), false);
   assert.equal(plain.includes('version:'), false);
+});
+
+test('进阶主题令牌：--fence-* / --chrome-text* / --callout-* 与元信息块契约', () => {
+  const baseVars = {
+    '--bg': '#ffffff',
+    '--chrome-bg': '#f3f5f8',
+    '--text': '#242a31',
+    '--code-bg': '#f5f7f9',
+    '--code-text': '#3884fe',
+  };
+  const derived = deriveCompanionTokens(
+    {
+      '--chrome-bg': '#183055',
+      '--chrome-text': '#eef4fc',
+      '--fence-bg': '#183055',
+      '--fence-text': '#f8f8f2',
+      '--callout-note': '#3884fe',
+    },
+    baseVars,
+    false,
+    new Set(['--chrome-bg', '--chrome-text', '--fence-bg', '--fence-text', '--callout-note']),
+  );
+  assert.ok(derived['--chrome-text-muted'], '显式设置 --chrome-text 时应派生 --chrome-text-muted');
+  assert.ok(derived['--chrome-text-faint'], '显式设置 --chrome-text 时应派生 --chrome-text-faint');
+  assert.ok(derived['--fence-border'], '显式设置 --fence-bg 时应派生 --fence-border');
+
+  const mdCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/markdown.css'), 'utf8');
+  assert.ok(mdCss.includes('var(--fence-bg, var(--code-bg))'));
+  assert.ok(mdCss.includes('var(--callout-note,'));
+  assert.ok(mdCss.includes('var(--frontmatter-bg,'));
+  assert.ok(mdCss.includes('var(--toc-bg,'));
+  assert.ok(mdCss.includes('var(--footnote-bg,'));
+
+  const exportCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/export/base.css'), 'utf8');
+  assert.ok(exportCss.includes('var(--fence-bg, var(--code-bg'));
+  assert.ok(exportCss.includes('var(--callout-note,'));
+  assert.ok(exportCss.includes('var(--frontmatter-bg,'));
+
+  const chromeCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/chrome.css'), 'utf8');
+  assert.ok(chromeCss.includes('--_paper-text: var(--text)'));
+  assert.ok(chromeCss.includes('--text: var(--chrome-text, var(--_paper-text))'));
+
+  const wc = styleWeChatHtml(
+    '<p>inline <code>foo</code></p><pre><code>const x = 1;</code></pre><div class="callout callout-note"><p>hi</p></div>',
+    {
+      themeId: 'blubook',
+      tokens: {
+        ...extractThemeTokens('white'),
+        codeBg: '#f5f7f9',
+        codeText: '#3884fe',
+        fenceBg: '#183055',
+        fenceBorder: '#243e66',
+        fenceText: '#f8f8f2',
+        calloutNote: '#3884fe',
+      },
+    },
+  );
+  assert.ok(wc.html.includes('background:#f5f7f9;color:#3884fe'), '行内代码应继续使用浅色 --code-bg');
+  assert.ok(wc.html.includes('background:#183055;border:1px solid #243e66'), '围栏代码块应独立使用深色 --fence-bg');
+  assert.ok(wc.html.includes('border-left:4px solid #3884fe'), 'Callout 应应用 --callout-note 变量色');
 });

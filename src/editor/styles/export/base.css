@@ -95,25 +95,25 @@ code strong, code b { color: inherit }
 pre.code {
   margin: 1.1em 0;
   padding: 14px 16px;
-  border: 1px solid var(--code-border, var(--border, #e5e7eb));
+  border: 1px solid var(--fence-border, var(--code-border, var(--border, #e5e7eb)));
   border-radius: 8px;
-  background: var(--code-bg, #f6f8fa);
+  background: var(--fence-bg, var(--code-bg, #f6f8fa));
   overflow-x: auto;
 }
 pre.code code {
   padding: 0;
   background: none;
-  color: var(--text, #2c3440);
+  color: var(--fence-text, var(--syn-name, var(--text, #2c3440)));
   font-size: 0.86em;
   line-height: 1.62;
 }
 pre.code .tok-kw { color: var(--syn-keyword, #a626a4); font-weight: 500 }
-pre.code .tok-name { color: var(--syn-name, var(--text, #2f3440)) }
+pre.code .tok-name { color: var(--syn-name, var(--fence-text, var(--text, #2f3440))) }
 pre.code .tok-func { color: var(--syn-func, #4078f2) }
 pre.code .tok-const { color: var(--syn-const, #986801) }
 pre.code .tok-type { color: var(--syn-type, #c18401) }
 pre.code .tok-op { color: var(--syn-op, #0184bc) }
-pre.code .tok-punct { color: var(--text-muted, #6b7280) }
+pre.code .tok-punct { color: var(--fence-gutter, var(--text-muted, #6b7280)) }
 pre.code .tok-cmt { color: var(--syn-comment, #9aa1ad); font-style: italic }
 pre.code .tok-str { color: var(--syn-string, #50a14f) }
 pre.code .tok-inv { color: var(--syn-invalid, #e45649) }
@@ -133,11 +133,26 @@ blockquote {
   border-radius: 6px;
   background: var(--accent-soft, rgba(37, 99, 235, 0.07));
 }
-.callout-note { border-left-color: #2563eb; background: rgba(37, 99, 235, 0.08) }
-.callout-tip { border-left-color: #1a9b5c; background: rgba(26, 155, 92, 0.08) }
-.callout-important { border-left-color: #8b5cf6; background: rgba(139, 92, 246, 0.08) }
-.callout-warning { border-left-color: #d99a00; background: rgba(217, 154, 0, 0.08) }
-.callout-caution, .callout-error, .callout-danger { border-left-color: #d44; background: rgba(221, 68, 68, 0.07) }
+.callout-note {
+  border-left-color: var(--callout-note, #2563eb);
+  background: var(--callout-note-bg, color-mix(in srgb, var(--callout-note, #2563eb) 8%, transparent));
+}
+.callout-tip {
+  border-left-color: var(--callout-tip, #1a9b5c);
+  background: var(--callout-tip-bg, color-mix(in srgb, var(--callout-tip, #1a9b5c) 8%, transparent));
+}
+.callout-important {
+  border-left-color: var(--callout-important, #8b5cf6);
+  background: var(--callout-important-bg, color-mix(in srgb, var(--callout-important, #8b5cf6) 8%, transparent));
+}
+.callout-warning {
+  border-left-color: var(--callout-warning, #d99a00);
+  background: var(--callout-warning-bg, color-mix(in srgb, var(--callout-warning, #d99a00) 9%, transparent));
+}
+.callout-caution, .callout-error, .callout-danger {
+  border-left-color: var(--callout-caution, #d44);
+  background: var(--callout-caution-bg, color-mix(in srgb, var(--callout-caution, #d44) 8%, transparent));
+}
 .callout-title { font-weight: 650; margin-bottom: 0.22em }
 .callout-body > :first-child { margin-top: 0 }
 .callout-body > :last-child { margin-bottom: 0 }
@@ -188,9 +203,9 @@ pre.mermaid { background: transparent; text-align: center }
 .toc {
   margin: 1.15em 0;
   padding: 0.7em 1em;
-  border-left: 2px solid var(--border, #e5e7eb);
+  border-left: 2px solid var(--toc-border, var(--border, #e5e7eb));
   border-radius: 0 8px 8px 0;
-  background: var(--code-bg, #f6f8fa);
+  background: var(--toc-bg, var(--bg-soft, var(--code-bg, #f6f8fa)));
   font-size: 0.93em;
 }
 .toc-item { display: block; padding: 0.1em 0; color: var(--text-muted, #6b7280); text-decoration: none }
@@ -204,21 +219,21 @@ dl.frontmatter {
   gap: 0.2em 1em;
   margin: 0 0 1.6em;
   padding: 0.7em 1em;
-  border: 1px solid var(--border, #e5e7eb);
+  border: 1px solid var(--frontmatter-border, var(--border, #e5e7eb));
   border-radius: 6px;
-  background: var(--bg-soft, var(--code-bg, #f6f8fa));
+  background: var(--frontmatter-bg, var(--bg-soft, var(--code-bg, #f6f8fa)));
   font-size: 0.9em;
 }
-dl.frontmatter dt { color: var(--text-muted, #6b7280) }
+dl.frontmatter dt { color: var(--frontmatter-text, var(--text-muted, #6b7280)) }
 dl.frontmatter dd { margin: 0; color: var(--text) }
 
 aside.footnote {
   margin: 1.4em 0 0.4em;
   padding-top: 0.5em;
-  border-top: 1px solid var(--border, #e5e7eb);
+  border-top: 1px solid var(--footnote-border, var(--border, #e5e7eb));
   font-size: 0.86em;
   line-height: 1.55;
-  color: var(--text-muted, #57606a);
+  color: var(--footnote-text, var(--text-muted, #57606a));
 }
 aside.footnote sup { color: var(--accent, #2563eb); margin-right: 0.3em }
 

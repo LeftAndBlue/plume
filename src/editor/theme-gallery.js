@@ -338,7 +338,7 @@ export function renderThemeGalleryTab(container, { flash, onInstalledChange } = 
     const bar = el('div', 'tg-mini-bar');
     bar.style.background = p.chromeBg || p.bgSoft;
     bar.style.borderBottomColor = p.border;
-    bar.style.color = p.textMuted;
+    bar.style.color = p.chromeText || p.textMuted;
     const dots = el('span', 'tg-mini-dots');
     for (const c of [p.accent, p.synFunc, p.synString]) {
       const d = document.createElement('i');
@@ -365,8 +365,9 @@ export function renderThemeGalleryTab(container, { flash, onInstalledChange } = 
     quote.style.color = p.textMuted;
 
     const code = el('div', 'tg-mini-code');
-    code.style.background = p.codeBg;
-    code.style.borderColor = p.border;
+    code.style.background = p.fenceBg || p.codeBg;
+    code.style.borderColor = p.fenceBorder || p.border;
+    code.style.color = p.fenceText || p.text;
     const kw = el('span', '', 'const ');
     kw.style.color = p.synKeyword;
     const fn = el('span', '', 'theme');

@@ -15,6 +15,7 @@ export const CUSTOM_THEME_VAR_GROUPS = [
       { name: '--bg', labelKey: 'customTheme.var.bg' },
       { name: '--bg-soft', labelKey: 'customTheme.var.bgSoft' },
       { name: '--chrome-bg', labelKey: 'customTheme.var.chromeBg' },
+      { name: '--chrome-text', labelKey: 'customTheme.var.chromeText' },
       { name: '--text', labelKey: 'customTheme.var.text' },
       { name: '--text-muted', labelKey: 'customTheme.var.textMuted' },
       { name: '--heading', labelKey: 'customTheme.var.heading' },
@@ -28,11 +29,25 @@ export const CUSTOM_THEME_VAR_GROUPS = [
     vars: [
       { name: '--code-bg', labelKey: 'customTheme.var.codeBg' },
       { name: '--code-text', labelKey: 'customTheme.var.codeText' },
+      { name: '--fence-bg', labelKey: 'customTheme.var.fenceBg' },
+      { name: '--fence-text', labelKey: 'customTheme.var.fenceText' },
       { name: '--quote-bar', labelKey: 'customTheme.var.quoteBar' },
       { name: '--quote-bg', labelKey: 'customTheme.var.quoteBg' },
       { name: '--quote-text', labelKey: 'customTheme.var.quoteText' },
       { name: '--mark-bg', labelKey: 'customTheme.var.markBg' },
       { name: '--table-head-bg', labelKey: 'customTheme.var.tableHeadBg' },
+    ],
+  },
+  {
+    id: 'callouts',
+    titleKey: 'customTheme.group.callouts',
+    collapsible: true,
+    vars: [
+      { name: '--callout-note', labelKey: 'customTheme.var.calloutNote' },
+      { name: '--callout-tip', labelKey: 'customTheme.var.calloutTip' },
+      { name: '--callout-important', labelKey: 'customTheme.var.calloutImportant' },
+      { name: '--callout-warning', labelKey: 'customTheme.var.calloutWarning' },
+      { name: '--callout-caution', labelKey: 'customTheme.var.calloutCaution' },
     ],
   },
   {
@@ -61,6 +76,9 @@ const ALL_BUILTIN_VAR_KEYS = [
   '--chrome-hover',
   '--chrome-active',
   '--chrome-border',
+  '--chrome-text',
+  '--chrome-text-muted',
+  '--chrome-text-faint',
   '--text',
   '--text-muted',
   '--text-faint',
@@ -81,10 +99,32 @@ const ALL_BUILTIN_VAR_KEYS = [
   '--code-bg',
   '--code-text',
   '--code-border',
+  '--fence-bg',
+  '--fence-border',
+  '--fence-text',
+  '--fence-gutter',
   '--chip-bg',
   '--quote-bar',
   '--quote-text',
   '--quote-bg',
+  '--callout-note',
+  '--callout-note-bg',
+  '--callout-tip',
+  '--callout-tip-bg',
+  '--callout-important',
+  '--callout-important-bg',
+  '--callout-warning',
+  '--callout-warning-bg',
+  '--callout-caution',
+  '--callout-caution-bg',
+  '--frontmatter-bg',
+  '--frontmatter-border',
+  '--frontmatter-text',
+  '--toc-bg',
+  '--toc-border',
+  '--footnote-bg',
+  '--footnote-border',
+  '--footnote-text',
   '--table-head-bg',
   '--table-zebra',
   '--checkbox-border',
@@ -271,19 +311,38 @@ export function deriveCompanionTokens(editedTokens = {}, baseVars = {}, dark = f
     if (!explicitKeys.has('--chip-bg')) out['--chip-bg'] = out['--bg-soft'] || out['--hover-bg'];
   }
   if (changed('--chrome-bg') && chromeRgb) {
-    const target = dark ? { r: 255, g: 255, b: 255 } : { r: 0, g: 0, b: 0 };
+    const chromeDark = isColorDark(out['--chrome-bg']);
+    const target = chromeDark ? { r: 255, g: 255, b: 255 } : { r: 0, g: 0, b: 0 };
     if (!explicitKeys.has('--chrome-hover')) {
-      const m = mixRgb(chromeRgb, target, dark ? 0.07 : 0.05);
+      const m = mixRgb(chromeRgb, target, chromeDark ? 0.08 : 0.05);
       out['--chrome-hover'] = rgbToHex(m.r, m.g, m.b);
     }
     if (!explicitKeys.has('--chrome-active')) {
-      const m = mixRgb(chromeRgb, target, dark ? 0.13 : 0.1);
+      const m = mixRgb(chromeRgb, target, chromeDark ? 0.14 : 0.1);
       out['--chrome-active'] = rgbToHex(m.r, m.g, m.b);
     }
     if (!explicitKeys.has('--chrome-border') && !borderRgb) {
-      const m = mixRgb(chromeRgb, target, dark ? 0.18 : 0.12);
+      const m = mixRgb(chromeRgb, target, chromeDark ? 0.18 : 0.12);
       out['--chrome-border'] = rgbToHex(m.r, m.g, m.b);
     }
+  }
+  const chromeTextRgb = parseCssColorToRgb(out['--chrome-text']);
+  if (changed('--chrome-text') && chromeTextRgb && chromeRgb) {
+    if (!explicitKeys.has('--chrome-text-muted')) {
+      const m = mixRgb(chromeTextRgb, chromeRgb, 0.28);
+      out['--chrome-text-muted'] = rgbToHex(m.r, m.g, m.b);
+    }
+    if (!explicitKeys.has('--chrome-text-faint')) {
+      const m = mixRgb(chromeTextRgb, chromeRgb, 0.48);
+      out['--chrome-text-faint'] = rgbToHex(m.r, m.g, m.b);
+    }
+  }
+  const fenceBgRgb = parseCssColorToRgb(out['--fence-bg']);
+  if (changed('--fence-bg') && fenceBgRgb && !explicitKeys.has('--fence-border')) {
+    const fenceDark = isColorDark(out['--fence-bg']);
+    const target = fenceDark ? { r: 255, g: 255, b: 255 } : { r: 0, g: 0, b: 0 };
+    const m = mixRgb(fenceBgRgb, target, fenceDark ? 0.12 : 0.08);
+    out['--fence-border'] = rgbToHex(m.r, m.g, m.b);
   }
   if (changed('--border') && borderRgb) {
     const target = dark ? { r: 255, g: 255, b: 255 } : { r: 0, g: 0, b: 0 };

@@ -34,7 +34,7 @@
   transition: background 0.12s ease, color 0.12s ease;
 }
 .ft-sort-btn:hover {
-  background: var(--hover-bg);
+  background: var(--chrome-hover);
   color: var(--text);
 }
 .ft-root.is-drop-target,
@@ -427,7 +427,7 @@
   padding: 8px 14px;
   border: 1px solid var(--chrome-border);
   border-radius: 4px;
-  background: var(--bg);
+  background: var(--chrome-hover);
   color: var(--text);
   font-family: inherit;
   font-size: 14px;

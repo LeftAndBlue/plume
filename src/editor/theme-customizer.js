@@ -412,9 +412,9 @@ export function openThemeCustomizer({
         pvQuote.style.background = merged['--quote-bg'] || merged['--bg-soft'] || '#fafbfd';
         pvQuote.style.color = merged['--quote-text'] || merged['--text-muted'] || text;
 
-        pvCode.style.background = merged['--code-bg'] || '#f5f7fa';
-        pvCode.style.borderColor = merged['--code-border'] || merged['--border'] || '#e7eaf0';
-        pvCode.style.color = merged['--syn-name'] || text;
+        pvCode.style.background = merged['--fence-bg'] || merged['--code-bg'] || '#f5f7fa';
+        pvCode.style.borderColor = merged['--fence-border'] || merged['--code-border'] || merged['--border'] || '#e7eaf0';
+        pvCode.style.color = merged['--fence-text'] || merged['--syn-name'] || text;
         spKw.style.color = merged['--syn-keyword'] || '#a626a4';
         spFn.style.color = merged['--syn-func'] || '#4078f2';
         spOp.style.color = merged['--syn-op'] || '#0184bc';

@@ -482,7 +482,7 @@ function syncNativeChrome(id, darkOverride) {
   const pick = (name, fallback) => (cs.getPropertyValue(name) || '').trim() || fallback;
   window.studio.setChrome({
     bg: pick('--chrome-bg', pick('--bg-soft', '#e6ebf2')),
-    fg: pick('--text', '#24292f'),
+    fg: pick('--chrome-text', pick('--text', '#24292f')),
     dark: typeof darkOverride === 'boolean' ? darkOverride : isDarkTheme(id),
   });
 }
