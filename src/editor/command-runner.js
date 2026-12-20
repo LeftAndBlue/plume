@@ -658,7 +658,7 @@ export function createCommandRunner({
       showInfo({
         icon: true,
         title: "关于 Plume",
-        message: `Plume ${info.version || "0.6.1"}`,
+        message: `Plume ${info.version || "0.6.2"}`,
         detail:
           "Tauri + Rust + Vue + CodeMirror 6 的所见即所得 Markdown 编辑器。\n" +
           "编辑器内核是 CodeMirror 6，文件服务与目录监听由 Rust 提供。\n\n" +
