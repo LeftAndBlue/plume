@@ -20,7 +20,7 @@
   --line-height: 1.75;
   --para-spacing: 0.85em;
   --block-gap: 18px;
-  --content-width: 750px;
+  --content-width: 72%;
   /* 正文栏两侧的留白。必须挂在 .cm-line 上而不是 .cm-content 上，原因见该处的注释 */
   --gutter-x: 44px;
   --para-indent: 0em;

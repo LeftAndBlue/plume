@@ -1,4 +1,5 @@
 import { refreshDecorations } from './live-preview.js';
+import { clampContentPct, legacyContentPxToPct } from './extrasText.js';
 import { APPEARANCE_KEY, CUSTOM_THEMES_KEY } from './storage-keys.js';
 import { THEMES } from './theme-catalog.js';
 import { BUILTIN_THEME_CSS } from './builtin-theme-css.js';
@@ -24,7 +25,7 @@ const DEFAULT_PREFS = {
   paraEm: 0.85,
   blockPx: 18,
   pageWidth: 'standard',
-  contentPx: 750,
+  contentPct: 72,
   codePx: 0,
   firstLineIndent: false,
   codeLineNumbers: true,
@@ -54,10 +55,10 @@ const DENSITY_MAP = {
 };
 
 const WIDTH_MAP = {
-  narrow: '680px',
-  standard: '750px',
-  wide: '880px',
-  full: '100%',
+  narrow: 58,
+  standard: 72,
+  wide: 84,
+  full: 100,
 };
 
 const SANS = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Open Sans", "HarmonyOS Sans SC", "PingFang SC", "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif';
@@ -347,10 +348,17 @@ function loadAppearance() {
     currentPrefs.paraEm = parseFloat(density.paraSpacing);
     currentPrefs.blockPx = parseInt(density.blockGap, 10);
   }
-  if (!saved || saved.contentPx == null) {
-    const width = WIDTH_MAP[currentPrefs.pageWidth] || WIDTH_MAP.standard;
-    currentPrefs.contentPx = width.endsWith('px') ? parseInt(width, 10) : 750;
+  if (!saved || saved.contentPct == null) {
+    if (saved && saved.pageWidth === 'custom' && saved.contentPx != null) {
+      currentPrefs.contentPct = legacyContentPxToPct(saved.contentPx, 72);
+    } else {
+      const presetPct = WIDTH_MAP[currentPrefs.pageWidth];
+      currentPrefs.contentPct = presetPct && presetPct < 100 ? presetPct : 72;
+    }
+  } else {
+    currentPrefs.contentPct = clampContentPct(saved.contentPct, 72);
   }
+  delete currentPrefs.contentPx;
   applyAppearance();
   return getAppearance();
 }
@@ -398,11 +406,11 @@ export function applyAppearanceCommand(spec) {
       blockPx: parseInt(density.blockGap, 10),
     });
   }
-  else if (key === 'width' && WIDTH_MAP[value]) {
-    const width = WIDTH_MAP[value];
+  else if (key === 'width' && WIDTH_MAP[value] != null) {
+    const pct = WIDTH_MAP[value];
     updateAppearance({
       pageWidth: value,
-      contentPx: width.endsWith('px') ? parseInt(width, 10) : now.contentPx,
+      contentPct: pct < 100 ? pct : clampContentPct(now.contentPct, 72),
     });
   }
   else if (key === 'font' && (value === 'theme' || value === 'sans' || value === 'serif' || value === 'custom')) updateAppearance({ fontStyle: value });
@@ -448,7 +456,8 @@ function applyAppearance() {
   document.body.dataset.mode = mode;
 
   root.style.setProperty('--editor-font-size', `${p.fontSize}px`);
-  root.style.setProperty('--content-width', p.pageWidth === 'full' ? '100%' : `${p.contentPx || 750}px`);
+  const widthPct = p.pageWidth === 'full' ? 100 : clampContentPct(p.contentPct, 72);
+  root.style.setProperty('--content-width', `${widthPct}%`);
   root.style.setProperty('--line-height', String(p.lineHeight || 1.75));
   root.style.setProperty('--para-spacing', `${p.paraEm ?? 0.85}em`);
   root.style.setProperty('--block-gap', `${p.blockPx ?? 18}px`);

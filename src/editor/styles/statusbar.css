@@ -201,8 +201,8 @@
 .cm-editor .cm-content {
   width: 100%;
   min-width: 0;
-  /* 放大字号时版心随 em 弹性延展，保持每行约 36–42 个汉字的黄金阅读宽度 */
-  max-width: max(var(--content-width), 42em);
+  /* 版心宽度采用相对视口比例（%），并设 min(100%, 24em) 安全下限避免分栏或窄窗下文字过窄 */
+  max-width: max(var(--content-width), min(100%, 24em));
   /* 横向留白不在这儿，见下面 .cm-line 的注释。
      底部 50vh 让最后一行可以停在屏幕中上部，不必贴着状态栏。 */
   padding: 54px 0 50vh;

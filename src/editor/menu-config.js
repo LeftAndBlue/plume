@@ -32,7 +32,7 @@ const APPEARANCE_PRESETS = [
       paraEm: 0.85,
       blockPx: 18,
       pageWidth: 'standard',
-      contentPx: 760,
+      contentPct: 72,
       firstLineIndent: false,
     },
   },
@@ -48,7 +48,7 @@ const APPEARANCE_PRESETS = [
       paraEm: 1.0,
       blockPx: 22,
       pageWidth: 'narrow',
-      contentPx: 680,
+      contentPct: 58,
       firstLineIndent: true,
     },
   },
@@ -64,7 +64,7 @@ const APPEARANCE_PRESETS = [
       paraEm: 0.7,
       blockPx: 14,
       pageWidth: 'wide',
-      contentPx: 880,
+      contentPct: 84,
       firstLineIndent: false,
     },
   },
@@ -465,17 +465,32 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     },
     (v) => updateAppearance({ codePx: v }),
   );
-  const pageFullRow = makeToggleRow(t('settings.pageFull'), prefs.pageWidth === 'full', (checked) => {
-    updateAppearance({ pageWidth: checked ? 'full' : 'custom' });
-  });
-  const contentPxRow = makeRangeRow(
+  let pageFullRow = null;
+  const contentWidthRow = makeRangeRow(
     t('settings.contentPx'),
-    { value: prefs.pageWidth === 'full' ? 800 : prefs.contentPx, min: 640, max: 1200, step: 20, suffix: 'px' },
+    {
+      value: prefs.pageWidth === 'full' ? 100 : (prefs.contentPct || 72),
+      min: 40,
+      max: 100,
+      step: 2,
+      suffix: '%',
+    },
     (v) => {
-      pageFullRow.input.checked = false;
-      updateAppearance({ contentPx: v, pageWidth: 'custom' });
+      const isFull = v >= 100;
+      if (pageFullRow) pageFullRow.input.checked = isFull;
+      updateAppearance({
+        contentPct: isFull ? (getAppearance().contentPct || 72) : v,
+        pageWidth: isFull ? 'full' : 'custom',
+      });
     },
   );
+  pageFullRow = makeToggleRow(t('settings.pageFull'), prefs.pageWidth === 'full', (checked) => {
+    const savedPct = getAppearance().contentPct || 72;
+    const displayVal = checked ? 100 : savedPct;
+    contentWidthRow.input.value = String(displayVal);
+    contentWidthRow.readout.textContent = `${displayVal}%`;
+    updateAppearance({ pageWidth: checked ? 'full' : 'custom', contentPct: savedPct });
+  });
 
   typoGrid.append(
     densityRow.row,
@@ -483,7 +498,7 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     fontFamilyRow.row,
     fontSizeRow.row,
     codePxRow.row,
-    contentPxRow.row,
+    contentWidthRow.row,
     pageFullRow.row,
   );
   typoCard.appendChild(typoGrid);

@@ -345,11 +345,11 @@ const zhCN = {
 
   "preset.aria": "排版预设",
   "preset.note": "现代笔记",
-  "preset.noteSub": "无衬线 · 16px · 760px",
+  "preset.noteSub": "无衬线 · 16px · 72%",
   "preset.book": "书籍精读",
-  "preset.bookSub": "衬线 · 17px · 680px",
+  "preset.bookSub": "衬线 · 17px · 58%",
   "preset.tech": "技术文档",
-  "preset.techSub": "宽版心 · 15px · 880px",
+  "preset.techSub": "宽版心 · 15px · 84%",
 
   "palette.cat.publish": "发布",
   "palette.cat.export": "导出",
@@ -1085,11 +1085,11 @@ const en = {
 
   "preset.aria": "Typography presets",
   "preset.note": "Modern Note",
-  "preset.noteSub": "Sans · 16px · 760px",
+  "preset.noteSub": "Sans · 16px · 72%",
   "preset.book": "Book Reading",
-  "preset.bookSub": "Serif · 17px · 680px",
+  "preset.bookSub": "Serif · 17px · 58%",
   "preset.tech": "Tech Doc",
-  "preset.techSub": "Wide · 15px · 880px",
+  "preset.techSub": "Wide · 15px · 84%",
 
   "palette.cat.publish": "Publish",
   "palette.cat.export": "Export",

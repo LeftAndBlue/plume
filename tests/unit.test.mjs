@@ -40,7 +40,9 @@ import {
 } from '../src/editor/feedback.js';
 import {
   applyImageCaptionsToHtml,
+  clampContentPct,
   isMeaningfulImageCaption,
+  legacyContentPxToPct,
   updateImageAttrs,
 } from '../src/editor/extrasText.js';
 import {
@@ -6457,4 +6459,26 @@ test('方向 1+2+3：标题装饰、代码块圆点/连字、纸张卡片、表�
     const count = i18nJs.split(`"${key}"`).length - 1;
     assert.equal(count, 2, `i18n.js 应同时在中英文里定义 ${key}（当前出现 ${count} 次）`);
   }
+});
+
+test('版心宽度改用相对百分比（%），并平滑迁移旧版 contentPx 偏好', () => {
+  assert.equal(clampContentPct(72), 72);
+  assert.equal(clampContentPct(20), 40);
+  assert.equal(clampContentPct(140), 100);
+  assert.equal(clampContentPct('bad', 72), 72);
+
+  assert.equal(legacyContentPxToPct(640), 56);
+  assert.equal(legacyContentPxToPct(1200), 96);
+  assert.ok(legacyContentPxToPct(680) < legacyContentPxToPct(880));
+
+  const chromeCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/chrome.css'), 'utf8');
+  const statusCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/statusbar.css'), 'utf8');
+  const themeJs = fs.readFileSync(path.join(ROOT, 'src/editor/theme.js'), 'utf8');
+  const menuJs = fs.readFileSync(path.join(ROOT, 'src/editor/menu-config.js'), 'utf8');
+
+  assert.ok(chromeCss.includes('--content-width: 72%'), '默认版心宽度应为相对百分比而非 px');
+  assert.ok(statusCss.includes('max-width: max(var(--content-width), min(100%, 24em))'));
+  assert.ok(themeJs.includes("root.style.setProperty('--content-width', `${widthPct}%`)"));
+  assert.ok(menuJs.includes("suffix: '%'"), '主题菜单版心滑块单位应为 %');
+  assert.equal(menuJs.includes("suffix: 'px',\n"), false);
 });

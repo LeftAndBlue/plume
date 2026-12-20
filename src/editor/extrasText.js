@@ -276,6 +276,23 @@ export function applyImageCaptionsToHtml(html) {
   });
 }
 
+/** 钳制版心宽度百分比至 40%–100%，屏蔽不同分辨率下固定像素的失真问题。 */
+export function clampContentPct(val, fallback = 72) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(40, Math.min(100, Math.round(n)));
+}
+
+/** 将旧版固定像素版心（640–1200px）平滑迁移为相对视口百分比（56%–96%）。 */
+export function legacyContentPxToPct(px, fallback = 72) {
+  const n = Number(px);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  const clamped = Math.max(640, Math.min(1200, n));
+  const ratio = (clamped - 640) / (1200 - 640);
+  const pct = Math.round((56 + ratio * 40) / 2) * 2;
+  return clampContentPct(pct, fallback);
+}
+
 /**
  * 中英文与数字之间自动补一个半角空格（Pangu 风格），
  * 跳过围栏代码块、行内代码、Markdown 链接/图片地址、LaTeX 公式与 HTML 标签。
