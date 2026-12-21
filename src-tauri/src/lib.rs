@@ -1,11 +1,13 @@
 //! Plume：Tauri 宿主层。前端（Vue + CM6）通过 window.studio 调到这里，
 //! 所有文件系统、目录监听、系统对话框与导出能力都在 Rust 侧。
 
+mod export_hooks;
 mod exports;
 mod fs_ops;
 mod history;
 mod images;
 mod logger;
+mod pandoc;
 mod theme_registry;
 mod uploader;
 mod watch;
@@ -947,8 +949,16 @@ async fn image_easyimage_ping(base: String) -> Result<bool, String> {
 /* ---------------- 导出 ---------------- */
 
 #[tauri::command]
-async fn export_html(app: AppHandle, html: String, s: String, doc_dir: Option<String>) -> Result<String, String> {
-    exports::export_html_file(&app, &html, &s, doc_dir.as_deref()).await.map_err(cmd_err)
+async fn export_html(
+    app: AppHandle,
+    html: String,
+    s: String,
+    doc_dir: Option<String>,
+    out_path: Option<String>,
+) -> Result<String, String> {
+    exports::export_html_file(&app, &html, &s, doc_dir.as_deref(), out_path.as_deref())
+        .await
+        .map_err(cmd_err)
 }
 
 #[tauri::command]
@@ -958,9 +968,15 @@ async fn export_pdf(
     s: String,
     doc_dir: Option<String>,
     page_numbers: Option<bool>,
+    out_path: Option<String>,
 ) -> Result<String, String> {
-    let Some(out) = exports::save_dialog(&app, "导出为 PDF", "PDF 文档", "pdf", &s).await else {
-        return Err("已取消".into());
+    let out = if let Some(explicit) = out_path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        PathBuf::from(explicit)
+    } else {
+        let Some(picked) = exports::save_dialog(&app, "导出为 PDF", "PDF 文档", "pdf", &s).await else {
+            return Err("已取消".into());
+        };
+        picked
     };
     let fonts = exports::fonts_dir(&app);
     let show_page_nums = page_numbers.unwrap_or(false);
@@ -968,6 +984,11 @@ async fn export_pdf(
     {
         // 打印链路含消息泵等待，与 HTML 资源内嵌一并放线程池执行
         tauri::async_runtime::spawn_blocking(move || {
+            if let Some(parent) = out.parent() {
+                if !parent.as_os_str().is_empty() {
+                    std::fs::create_dir_all(parent)?;
+                }
+            }
             let page = exports::materialize_html(&html, doc_dir.as_deref(), fonts.as_deref());
             webview_print::print_to_pdf(&app, &page, &out, show_page_nums)
                 .map(|_| out.to_string_lossy().to_string())
@@ -984,14 +1005,30 @@ async fn export_pdf(
 }
 
 #[tauri::command]
-async fn export_png(app: AppHandle, html: String, s: String, doc_dir: Option<String>) -> Result<String, String> {
-    let Some(out) = exports::save_dialog(&app, "导出为图片", "PNG 图片", "png", &s).await else {
-        return Err("已取消".into());
+async fn export_png(
+    app: AppHandle,
+    html: String,
+    s: String,
+    doc_dir: Option<String>,
+    out_path: Option<String>,
+) -> Result<String, String> {
+    let out = if let Some(explicit) = out_path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        PathBuf::from(explicit)
+    } else {
+        let Some(picked) = exports::save_dialog(&app, "导出为图片", "PNG 图片", "png", &s).await else {
+            return Err("已取消".into());
+        };
+        picked
     };
     let fonts = exports::fonts_dir(&app);
     #[cfg(target_os = "windows")]
     {
         tauri::async_runtime::spawn_blocking(move || {
+            if let Some(parent) = out.parent() {
+                if !parent.as_os_str().is_empty() {
+                    std::fs::create_dir_all(parent)?;
+                }
+            }
             let page = exports::materialize_html(&html, doc_dir.as_deref(), fonts.as_deref());
             webview_print::capture_png(&app, &page, &out).map(|_| out.to_string_lossy().to_string())
         })
@@ -1007,30 +1044,38 @@ async fn export_png(app: AppHandle, html: String, s: String, doc_dir: Option<Str
 }
 
 #[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ExportDocxMeta {
     s: String,
+    #[serde(default)]
+    out_path: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ExportDocxJson {
     bytes: Vec<u8>,
     s: String,
+    #[serde(default)]
+    out_path: Option<String>,
 }
 
 #[tauri::command]
 async fn export_docx(app: AppHandle, req: tauri::ipc::Request<'_>) -> Result<String, String> {
-    let (bytes, s) = match req.body() {
+    let (bytes, s, out_path) = match req.body() {
         tauri::ipc::InvokeBody::Raw(raw) => {
             let meta: ExportDocxMeta = decode_meta_header(&req)?;
-            (raw.clone(), meta.s)
+            (raw.clone(), meta.s, meta.out_path)
         }
         tauri::ipc::InvokeBody::Json(val) => {
             let args: ExportDocxJson =
                 serde_json::from_value(val.clone()).map_err(|e| format!("参数无效：{e}"))?;
-            (args.bytes, args.s)
+            (args.bytes, args.s, args.out_path)
         }
     };
-    exports::export_docx_file(&app, &bytes, &s).await.map_err(cmd_err)
+    exports::export_docx_file(&app, &bytes, &s, out_path.as_deref())
+        .await
+        .map_err(cmd_err)
 }
 
 #[derive(serde::Deserialize)]
@@ -1053,6 +1098,73 @@ async fn export_file(app: AppHandle, req: tauri::ipc::Request<'_>) -> Result<Str
         }
     };
     exports::export_generic_file(&app, payload).await.map_err(cmd_err)
+}
+
+/* ---------------- Pandoc 反向导入 / 导出与导出钩子 ---------------- */
+
+#[tauri::command]
+async fn pandoc_detect(custom_path: Option<String>) -> Result<pandoc::PandocStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || pandoc::detect_pandoc(custom_path.as_deref()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn pandoc_pick_import_file(app: AppHandle) -> Result<Option<String>, String> {
+    Ok(pandoc::pick_import_file(&app).await)
+}
+
+#[tauri::command]
+async fn pandoc_pick_binary(app: AppHandle) -> Result<Option<String>, String> {
+    Ok(pandoc::pick_pandoc_binary(&app).await)
+}
+
+#[tauri::command]
+async fn pandoc_pick_template(app: AppHandle) -> Result<Option<String>, String> {
+    Ok(pandoc::pick_template_file(&app).await)
+}
+
+#[tauri::command]
+async fn export_pick_save_path(
+    app: AppHandle,
+    title: String,
+    filter_name: String,
+    ext: String,
+    suggest: String,
+    default_dir: Option<String>,
+) -> Result<Option<String>, String> {
+    Ok(pandoc::pick_save_path(
+        &app,
+        &title,
+        &filter_name,
+        &ext,
+        &suggest,
+        default_dir.as_deref(),
+    )
+    .await)
+}
+
+#[tauri::command]
+async fn pandoc_import(req: pandoc::PandocImportRequest) -> Result<pandoc::PandocImportResult, String> {
+    tauri::async_runtime::spawn_blocking(move || pandoc::import_document(req))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pandoc_export(req: pandoc::PandocExportRequest) -> Result<pandoc::PandocExportResult, String> {
+    tauri::async_runtime::spawn_blocking(move || pandoc::export_with_pandoc(req))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn export_run_hook(
+    req: export_hooks::ExportHookRequest,
+) -> Result<export_hooks::ExportHookResult, String> {
+    tauri::async_runtime::spawn_blocking(move || export_hooks::run_export_hook(req))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /* ---------------- 系统对话框 ---------------- */
@@ -1263,6 +1375,14 @@ pub fn run() {
             export_png,
             export_docx,
             export_file,
+            pandoc_detect,
+            pandoc_pick_import_file,
+            pandoc_pick_binary,
+            pandoc_pick_template,
+            export_pick_save_path,
+            pandoc_import,
+            pandoc_export,
+            export_run_hook,
             dialog_confirm,
             dialog_info,
             state_dirty,

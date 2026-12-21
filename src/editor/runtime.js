@@ -46,6 +46,9 @@ import {
 } from "./theme.js";
 import { serializeCustomThemeCss, validateImportedThemeCss } from "./custom-theme.js";
 import { openThemeCustomizer } from "./theme-customizer.js";
+import { openThemeSubmitModal } from "./theme-submit.js";
+import { createPandocImport, openPandocMissingModal } from "./pandoc-import.js";
+import { openExportPresetsModal as showExportPresetsModal, openHookTrustConfirmModal } from "./export-presets-ui.js";
 import { blinkLine, setDocBase, setLocalUrlConverter } from "./widgets.js";
 import { useShellStore } from "../stores/shell.js";
 import { isTauri, localFileUrl } from "../platform/studio.js";
@@ -884,6 +887,14 @@ function loadExportCommands() {
       getActiveDoc: activeDocContext,
       flash,
       browserDownload,
+      confirmHookTrust: (preset, mode) => openHookTrustConfirmModal({ openSheet, preset, mode }),
+      onPandocMissing: (status) =>
+        openPandocMissingModal({
+          openSheet,
+          flash,
+          status,
+          onOpenSettings: () => openExportPresetsDialog(),
+        }),
     }),
   ));
 }
@@ -895,6 +906,7 @@ const doExportLatex = async () => (await loadExportCommands()).doExportLatex();
 const doExportEpub = async () => (await loadExportCommands()).doExportEpub();
 const doExportPng = async () => (await loadExportCommands()).doExportPng();
 const doExportPdf = async () => (await loadExportCommands()).doExportPdf();
+const doRunExportPreset = async (id) => (await loadExportCommands()).runExportPreset(id);
 
 /* ---------------- 通用弹层 / 主题商店 / 许可弹窗（已抽离至 settings-modal.js） ---------------- */
 const {
@@ -905,6 +917,7 @@ const {
 } = createSettingsModal({
   onCustomizeTheme: () => openCustomizerModal({ mode: "create" }),
   onEditTheme: (id) => openCustomizerModal({ mode: "edit", initialThemeId: id }),
+  onUploadTheme: (id) => openSubmitThemeModal(id),
   onImportTheme: () => importThemeCss(),
   flash,
 });
@@ -980,12 +993,28 @@ async function importThemeCss() {
   return true;
 }
 
+function openSubmitThemeModal(idOrTheme) {
+  if (typeof idOrTheme === "string") {
+    const meta = getThemeMeta(idOrTheme);
+    if (!meta?.custom) {
+      flash(t("themeSubmit.customOnly"));
+      return;
+    }
+    openThemeSubmitModal({ openSheet, flash, theme: meta });
+    return;
+  }
+  if (idOrTheme && typeof idOrTheme === "object") {
+    openThemeSubmitModal({ openSheet, flash, theme: idOrTheme });
+  }
+}
+
 function openCustomizerModal(options = {}) {
   openThemeCustomizer({
     openSheet,
     flash,
     ...options,
     onExportCss: (id, css) => exportThemeCss(id, css),
+    onUploadTheme: (draftTheme) => openSubmitThemeModal(draftTheme),
   });
 }
 
@@ -1120,6 +1149,33 @@ function bindSidebarSplit() {
   });
 }
 
+/* ---------------- Pandoc 反向导入 & 自定义导出预设弹窗 ---------------- */
+
+function openExportPresetsDialog() {
+  showExportPresetsModal({
+    openSheet,
+    flash,
+    runPreset: (id) => doRunExportPreset(id),
+    onChanged: () => {
+      if (menubar?.isOpen?.() && document.getElementById("menu-pop")?.dataset.menu === "file") {
+        menubar.refresh();
+      }
+    },
+  });
+}
+
+const pandocImport = createPandocImport({
+  state,
+  openSheet,
+  flash,
+  openDiskDoc,
+  loadDoc,
+  tabs,
+  settleCurrentDocument,
+  setDirty,
+  openExportPresetsModal: openExportPresetsDialog,
+});
+
 /* ---------------- 工具栏 / 菜单（命令分发已抽离至 command-runner.js） ---------------- */
 
 const updater = createUpdater({
@@ -1157,11 +1213,15 @@ const { run, commands, openFolder, copyMarkdownSelection } = createCommandRunner
   doExportEpub,
   doExportLatex,
   doExportPng,
+  doImportPandoc: (sourcePath = null) => pandocImport.importWithPandocFile(sourcePath),
+  doRunExportPreset,
+  openExportPresetsModal: openExportPresetsDialog,
   openMenu: (id) => menubar?.open?.(id),
   exportSettings: () => exportSettings(),
   importSettings: () => importSettings(),
   openThemeStore,
   openThemeCustomizer: (opts) => openCustomizerModal(opts),
+  openThemeSubmit: (id) => openSubmitThemeModal(id),
   importThemeCss,
   exportThemeCss,
   showLicense,
@@ -1520,6 +1580,7 @@ bindSidebarSplit();
 /** Tauri 的原生拖放给出真实路径（dragDropEnabled 时 HTML5 drop 不触发）。 */
 async function handleDroppedPaths(paths) {
   if (!paths || !paths.length) return;
+  if (await pandocImport.handleDroppedImportPaths(paths)) return;
   const doc = paths.find((p) => /\.(md|markdown|txt)$/i.test(p));
   if (doc) {
     if (splitStateProxy().path && samePath(doc, splitStateProxy().path)) {

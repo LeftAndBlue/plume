@@ -5,6 +5,7 @@
 import { ACCEL } from './shortcuts.js';
 import { IMAGE_FOLDER_PRESETS } from './extrasText.js';
 import { IMAGE_FOLDER_KEY } from './storage-keys.js';
+import { loadExportPresets } from './export-presets.js';
 import {
   THEMES,
   applyAppearanceCommand,
@@ -113,6 +114,8 @@ export function buildPaletteCommands() {
     { category: t('palette.cat.outline'), label: t('palette.foldAllHeadings'), cmd: 'fold-all-headings', keywords: 'fold all 全部折叠' },
     { category: t('palette.cat.outline'), label: t('palette.unfoldAllHeadings'), cmd: 'unfold-all-headings', keywords: 'unfold all 全部展开' },
     { category: t('palette.cat.file'), label: t('menu.openFolder'), cmd: 'open-folder', accel: ACCEL['open-folder'], keywords: 'folder workspace 打开文件夹 目录' },
+    { category: t('palette.cat.file'), label: t('palette.importPandoc'), cmd: 'import-pandoc', keywords: 'import pandoc docx epub latex tex rst odt rtf html 导入 转换' },
+    { category: t('palette.cat.export'), label: t('palette.manageExportPresets'), cmd: 'export-presets', keywords: 'export preset hook pandoc script 预设 钩子 脚本 配置' },
     { category: t('palette.cat.file'), label: t('palette.draftRecovery'), cmd: 'draft-recovery', keywords: 'draft recovery 草稿 恢复' },
     { category: t('palette.cat.file'), label: t('palette.versionHistory'), cmd: 'version-history', accel: ACCEL['version-history'], keywords: 'history version snapshot 历史 版本 快照 备份' },
     { category: t('palette.cat.file'), label: t('palette.cleanUnusedImages'), cmd: 'clean-unused-images', keywords: 'unused orphan image clean 清理 未引用 图片 冗余' },
@@ -122,6 +125,7 @@ export function buildPaletteCommands() {
     { category: t('palette.cat.theme'), label: t('palette.themeStore'), cmd: 'theme-store', keywords: 'theme store 主题' },
     { category: t('palette.cat.theme'), label: t('palette.themeGallery'), cmd: 'theme-gallery', keywords: 'theme gallery market online 在线 主题库 市场' },
     { category: t('palette.cat.theme'), label: t('palette.themeCustomize'), cmd: 'theme-customize', keywords: 'custom theme create new 新建 自定义 主题 调色' },
+    { category: t('palette.cat.theme'), label: t('palette.themeUpload'), cmd: 'theme-upload', keywords: 'upload submit publish github theme 上传 发布 分享 主题' },
     { category: t('palette.cat.theme'), label: t('palette.themeImport'), cmd: 'theme-import', keywords: 'import theme css 导入 主题' },
     { category: t('palette.cat.theme'), label: t('palette.themeReload'), cmd: 'theme-reload', keywords: 'reload theme css 重载 刷新 主题' },
     { category: t('palette.cat.theme'), label: t('palette.headingNumbering'), cmd: 'appearance:heading-num', keywords: 'heading number 标题 编号 自动编号' },
@@ -135,7 +139,13 @@ export function buildPaletteCommands() {
     cmd: `theme:${th.id}`,
     keywords: `theme 主题 ${th.id} ${th.label}`,
   }));
-  return [...base, ...themeCmds];
+  const presetCmds = loadExportPresets().map((preset) => ({
+    category: t('palette.cat.export'),
+    label: t('palette.runExportPreset', { name: preset.name }),
+    cmd: `export-preset:${preset.id}`,
+    keywords: `export preset pandoc 导出 预设 ${preset.name} ${preset.format} ${preset.ext}`,
+  }));
+  return [...base, ...presetCmds, ...themeCmds];
 }
 
 function makeCard(title, subtitle) {
@@ -333,6 +343,15 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     close();
     run(`theme-edit:${selectedThemeId}`);
   });
+  const curUploadBtn = document.createElement('button');
+  curUploadBtn.type = 'button';
+  curUploadBtn.className = 'menu-btn';
+  curUploadBtn.textContent = t('themeMenu.upload');
+  curUploadBtn.addEventListener('click', () => {
+    closeDropdown();
+    close();
+    run(`theme-upload:${selectedThemeId}`);
+  });
   const curDelBtn = document.createElement('button');
   curDelBtn.type = 'button';
   curDelBtn.className = 'menu-btn is-danger';
@@ -341,7 +360,7 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     closeDropdown();
     run(`theme-delete:${selectedThemeId}`);
   });
-  currentOps.append(curEditBtn, curDelBtn);
+  currentOps.append(curEditBtn, curUploadBtn, curDelBtn);
 
   const buildThemeChip = (th) => {
     const [paper, accent, ink] = th.swatch || ['#ffffff', '#2563eb', '#222222'];
@@ -467,6 +486,16 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
           close();
           run(`theme-edit:${th.id}`);
         });
+        const uploadBtn = document.createElement('button');
+        uploadBtn.type = 'button';
+        uploadBtn.className = 'menu-custom-op-btn';
+        uploadBtn.textContent = t('themeMenu.upload');
+        uploadBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          closeDropdown();
+          close();
+          run(`theme-upload:${th.id}`);
+        });
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
         delBtn.className = 'menu-custom-op-btn is-danger';
@@ -476,7 +505,7 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
           closeDropdown();
           run(`theme-delete:${th.id}`);
         });
-        ops.append(editBtn, delBtn);
+        ops.append(editBtn, uploadBtn, delBtn);
         row.appendChild(ops);
       }
 
@@ -1053,6 +1082,7 @@ export function createMenus({
           { type: 'group', label: t('menuGroup.document') },
           { label: t('menu.new'), cmd: 'new', accel: ACCEL.new },
           { label: t('menu.open'), cmd: 'open', accel: ACCEL.open },
+          { label: t('menu.importPandoc'), cmd: 'import-pandoc' },
           { label: t('menu.openFolder'), cmd: 'open-folder', accel: ACCEL['open-folder'] },
           { label: t('menu.quickOpen'), cmd: 'quick-open', accel: ACCEL['quick-open'] },
           { type: 'sep' },
@@ -1102,6 +1132,17 @@ export function createMenus({
                 radio: true,
                 checked: () => getAppearance().exportTemplate === 'paper',
               },
+              ...(loadExportPresets().length
+                ? [
+                    { type: 'group', label: t('menuGroup.customExportPresets') },
+                    ...loadExportPresets().map((preset) => ({
+                      label: preset.name,
+                      cmd: `export-preset:${preset.id}`,
+                    })),
+                  ]
+                : []),
+              { type: 'sep' },
+              { label: t('menu.manageExportPresets'), cmd: 'export-presets' },
             ],
           },
           { label: t('settings.export'), cmd: 'export-settings' },

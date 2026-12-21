@@ -4,7 +4,6 @@ import { ArrowLeftRight, X } from 'lucide-vue-next';
 import { useShellStore } from './stores/shell.js';
 import TitleBar from './components/TitleBar.vue';
 import Sidebar from './components/Sidebar.vue';
-import DocumentTabs from './components/DocumentTabs.vue';
 import StatusBar from './components/StatusBar.vue';
 import ReadingOverlay from './components/ReadingOverlay.vue';
 import { initRuntime } from './editor/runtime.js';
@@ -26,7 +25,6 @@ onMounted(() => {
     <Sidebar />
     <div id="workspace">
       <TitleBar />
-      <DocumentTabs />
       <div id="editor-area" :class="{ 'is-split': !!shell.splitPath }">
         <main
           id="main"

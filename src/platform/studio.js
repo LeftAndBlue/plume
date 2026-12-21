@@ -130,13 +130,15 @@ function createStudio() {
     uploadImageEasyimage: (absPath, base, token) => invoke('image_upload_easyimage', { absPath, base, token }),
     pingEasyimage: (base) => invoke('image_easyimage_ping', { base }),
 
-    exportHtml: (html, s, docDir) => invoke('export_html', { html, s, docDir }),
-    exportPdf: (html, s, docDir, pageNumbers = false) =>
-      invoke('export_pdf', { html, s, docDir, pageNumbers }),
-    exportPng: (html, s, docDir) => invoke('export_png', { html, s, docDir }),
-    exportDocx: (bytes, s) =>
+    exportHtml: (html, s, docDir, outPath = null) =>
+      invoke('export_html', { html, s, docDir, outPath }),
+    exportPdf: (html, s, docDir, pageNumbers = false, outPath = null) =>
+      invoke('export_pdf', { html, s, docDir, pageNumbers, outPath }),
+    exportPng: (html, s, docDir, outPath = null) =>
+      invoke('export_png', { html, s, docDir, outPath }),
+    exportDocx: (bytes, s, outPath = null) =>
       invoke('export_docx', toUint8(bytes), {
-        headers: { 'x-plume-meta': encodeMetaHeader({ s }) },
+        headers: { 'x-plume-meta': encodeMetaHeader({ s, outPath }) },
       }),
     exportFile: (payload) => {
       if (payload?.bytes) {
@@ -147,6 +149,15 @@ function createStudio() {
       }
       return invoke('export_file', { payload });
     },
+    detectPandoc: (customPath = null) => invoke('pandoc_detect', { customPath }),
+    pickPandocImportFile: () => invoke('pandoc_pick_import_file'),
+    pickPandocBinary: () => invoke('pandoc_pick_binary'),
+    pickExportTemplateFile: () => invoke('pandoc_pick_template'),
+    pickExportSavePath: (title, filterName, ext, suggest, defaultDir = null) =>
+      invoke('export_pick_save_path', { title, filterName, ext, suggest, defaultDir }),
+    importWithPandoc: (req) => invoke('pandoc_import', { req }),
+    exportWithPandoc: (req) => invoke('pandoc_export', { req }),
+    runExportHook: (req) => invoke('export_run_hook', { req }),
 
     confirm: (m) => invoke('dialog_confirm', { m }),
     // 三态「保存/不保存/取消」由应用内面板实现（系统对话框的 YesNoCancel 无法区分后两者）

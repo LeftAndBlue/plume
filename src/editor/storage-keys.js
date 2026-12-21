@@ -28,6 +28,11 @@ export const LOCALE_KEY = "plume.locale";
 export const CUSTOM_THEMES_KEY = "plume.customThemes.v1";
 export const THEME_REGISTRY_URL_KEY = "plume.themeRegistryUrl.v1";
 export const THEME_REGISTRY_CACHE_KEY = "plume.themeRegistryCache.v1";
+export const THEME_SUBMIT_AUTHOR_KEY = "mdstudio.theme.submitAuthor";
+export const PANDOC_PATH_KEY = "plume.pandocPath.v1";
+export const EXPORT_PRESETS_KEY = "plume.exportPresets.v1";
+/** 安全开关：导出脚本钩子默认关闭，且故意不纳入 SETTINGS_KEYS，防止导入设置自动启用命令执行。 */
+export const EXPORT_HOOKS_ENABLED_KEY = "plume.exportHooksEnabled.v1";
 
 /** theme.js 的外观偏好（含主题）。theme.js 内部另有同名常量，改动时两处同步。 */
 export const APPEARANCE_KEY = "markline.appearance.v1";
@@ -51,4 +56,6 @@ export const SETTINGS_KEYS = [
   WORD_GOAL_KEY,
   CUSTOM_THEMES_KEY,
   THEME_REGISTRY_URL_KEY,
+  PANDOC_PATH_KEY,
+  EXPORT_PRESETS_KEY,
 ];

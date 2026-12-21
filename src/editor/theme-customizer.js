@@ -36,6 +36,7 @@ export function openThemeCustomizer({
   onSaved,
   onDeleted,
   onExportCss,
+  onUploadTheme,
 } = {}) {
   if (typeof openSheet !== 'function') return;
 
@@ -323,6 +324,43 @@ export function openThemeCustomizer({
       const footer = createEl('div', 'tc-footer');
       const leftActions = createEl('div', 'tc-footer-group');
       const rightActions = createEl('div', 'tc-footer-group');
+
+      if (onUploadTheme) {
+        const uploadBtn = createEl('button', 'menu-btn', t('customTheme.uploadGithub'));
+        uploadBtn.type = 'button';
+        uploadBtn.addEventListener('click', () => {
+          const cleanLabel = nameInput.value.trim();
+          if (!cleanLabel) {
+            flash?.(t('customTheme.needName'));
+            nameInput.focus();
+            return;
+          }
+          draft.label = cleanLabel;
+          const existingIds = new Set(getAllThemes().map((th) => th.id));
+          const targetId = isEdit ? draft.id : slugifyThemeId(cleanLabel, existingIds);
+          const css = buildDraftCss(targetId);
+          savedOrClosed = true;
+          setThemePreview(null);
+          onUploadTheme({
+            id: targetId,
+            label: cleanLabel,
+            base: draft.base,
+            dark: !!draft.dark,
+            author: sourceMeta?.custom ? (sourceMeta.author || '') : '',
+            version: sourceMeta?.custom ? (sourceMeta.version || '1.0.0') : '1.0.0',
+            description: sourceMeta?.custom ? (sourceMeta.description || '') : '',
+            tags: sourceMeta?.custom ? (sourceMeta.tags || []) : [],
+            license: sourceMeta?.custom ? (sourceMeta.license || 'MIT') : 'MIT',
+            swatch: [
+              colorToHexInput(draft.tokens['--bg'], draft.dark ? '#1e222a' : '#ffffff'),
+              colorToHexInput(draft.tokens['--accent'], '#2563eb'),
+              colorToHexInput(draft.tokens['--text'], draft.dark ? '#d0d7e2' : '#24292f'),
+            ],
+            rawCss: css,
+          });
+        });
+        leftActions.appendChild(uploadBtn);
+      }
 
       if (isEdit) {
         const exportBtn = createEl('button', 'menu-btn', t('customTheme.exportCss'));

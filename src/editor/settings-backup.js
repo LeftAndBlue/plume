@@ -2,7 +2,8 @@
  * 设置备份：把偏好类 localStorage 键导出为 JSON，或从备份导入。
  * 从 runtime.js 抽离；依赖通过工厂注入。不含文档草稿与会话状态。
  */
-import { APPEARANCE_KEY, LOCALE_KEY, SETTINGS_KEYS } from "./storage-keys.js";
+import { APPEARANCE_KEY, EXPORT_PRESETS_KEY, LOCALE_KEY, SETTINGS_KEYS } from "./storage-keys.js";
+import { sanitizeImportedPresetsJson } from "./export-presets.js";
 import { setLocale } from "../i18n.js";
 
 export function createSettingsBackup({ flash, browserDownload, onImported, updateAppearance }) {
@@ -67,8 +68,9 @@ export function createSettingsBackup({ flash, browserDownload, onImported, updat
     for (const key of SETTINGS_KEYS) {
       const v = data.settings[key];
       if (typeof v !== "string") continue;
+      const safeVal = key === EXPORT_PRESETS_KEY ? sanitizeImportedPresetsJson(v) : v;
       try {
-        localStorage.setItem(key, v);
+        localStorage.setItem(key, safeVal);
         count++;
       } catch {
         /* 存储不可用时跳过这一项 */

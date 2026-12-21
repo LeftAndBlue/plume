@@ -235,14 +235,25 @@ pub async fn export_html_file(
     html: &str,
     s: &str,
     doc_dir: Option<&str>,
+    out_path: Option<&str>,
 ) -> Result<String, AnyErr> {
-    let Some(path) = save_dialog(app, "导出为 HTML", "HTML 文档", "html", s).await else {
-        return Err("已取消".into());
+    let path = if let Some(explicit) = out_path.map(str::trim).filter(|p| !p.is_empty()) {
+        PathBuf::from(explicit)
+    } else {
+        let Some(picked) = save_dialog(app, "导出为 HTML", "HTML 文档", "html", s).await else {
+            return Err("已取消".into());
+        };
+        picked
     };
     let fonts = fonts_dir(app);
     let html_owned = html.to_string();
     let doc_dir_owned = doc_dir.map(|d| d.to_string());
     tauri::async_runtime::spawn_blocking(move || -> Result<String, AnyErr> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
         let out = materialize_html(&html_owned, doc_dir_owned.as_deref(), fonts.as_deref());
         fs::write(&path, out)?;
         Ok(pstr(&path))
@@ -251,12 +262,27 @@ pub async fn export_html_file(
     .map_err(|e| -> AnyErr { e.to_string().into() })?
 }
 
-pub async fn export_docx_file(app: &AppHandle, bytes: &[u8], s: &str) -> Result<String, AnyErr> {
-    let Some(path) = save_dialog(app, "导出为 Word", "Word 文档", "docx", s).await else {
-        return Err("已取消".into());
+pub async fn export_docx_file(
+    app: &AppHandle,
+    bytes: &[u8],
+    s: &str,
+    out_path: Option<&str>,
+) -> Result<String, AnyErr> {
+    let path = if let Some(explicit) = out_path.map(str::trim).filter(|p| !p.is_empty()) {
+        PathBuf::from(explicit)
+    } else {
+        let Some(picked) = save_dialog(app, "导出为 Word", "Word 文档", "docx", s).await else {
+            return Err("已取消".into());
+        };
+        picked
     };
     let data = bytes.to_vec();
     tauri::async_runtime::spawn_blocking(move || -> Result<String, AnyErr> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
         fs::write(&path, data)?;
         Ok(pstr(&path))
     })
@@ -274,16 +300,34 @@ pub struct ExportFilePayload {
     /// 自定义扩展名（如设置备份的 json）；不传时沿用 epub/tex 的旧规则。
     #[serde(default)]
     pub ext: Option<String>,
+    /// 指定直写路径（自定义导出预设命中 outputPattern 时跳过保存对话框）。
+    #[serde(default)]
+    pub out_path: Option<String>,
 }
 
 pub async fn export_generic_file(app: &AppHandle, payload: ExportFilePayload) -> Result<String, AnyErr> {
-    let fallback = if payload.kind == "epub" { "epub" } else { "tex" };
-    let ext = payload.ext.as_deref().unwrap_or(fallback);
-    let Some(path) = save_dialog(app, "导出", &payload.kind, ext, &payload.s).await else {
-        return Err("已取消".into());
+    let path = if let Some(explicit) = payload
+        .out_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        PathBuf::from(explicit)
+    } else {
+        let fallback = if payload.kind == "epub" { "epub" } else { "tex" };
+        let ext = payload.ext.as_deref().unwrap_or(fallback);
+        let Some(picked) = save_dialog(app, "导出", &payload.kind, ext, &payload.s).await else {
+            return Err("已取消".into());
+        };
+        picked
     };
     let fonts = fonts_dir(app);
     tauri::async_runtime::spawn_blocking(move || -> Result<String, AnyErr> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
         if let Some(bytes) = payload.bytes {
             fs::write(&path, bytes)?;
         } else {

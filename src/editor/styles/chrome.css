@@ -25,7 +25,7 @@
   --gutter-x: 44px;
   --para-indent: 0em;
   --sidebar-width: 252px;
-  --toolbar-height: 38px;
+  --toolbar-height: 36px;
   --status-height: 30px;
   /* 菜单栏 / 侧栏 / 底栏共用一块克制的浅底，与正文纸面拉开层次又不抢焦点。 */
   --chrome-bg: #f3f5f8;
@@ -140,7 +140,10 @@ body.is-desktop #chrome {
 .window-controls .win-btn,
 #menubar,
 #menu-panel,
-.menu-pop {
+.menu-pop,
+.document-tab,
+.document-tab-nav,
+.document-tab-add {
   -webkit-app-region: no-drag;
 }
 
@@ -150,9 +153,10 @@ body.is-desktop #menu-toggle {
 
 .menu-toggle {
   -webkit-app-region: no-drag;
-  width: 40px;
-  height: 30px;
-  margin-left: 10px;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 28px;
+  margin-left: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -161,6 +165,21 @@ body.is-desktop #menu-toggle {
   background: transparent;
   color: var(--text);
   cursor: pointer;
+}
+
+.chrome-drag-spacer {
+  flex: 1 0 36px;
+  height: 100%;
+  min-width: 36px;
+}
+
+body.menu-open #document-tabs,
+body.menu-open .chrome-drag-spacer {
+  display: none !important;
+}
+
+body.menu-open .chrome-title {
+  display: flex !important;
 }
 
 .menu-bars {
@@ -1109,22 +1128,23 @@ body.alt-mode .mb-mnemonic {
 }
 
 #document-tabs {
-  flex: 0 0 34px;
+  flex: 0 1 auto;
+  height: 100%;
   display: flex;
   align-items: flex-end;
-  gap: 4px;
-  padding: 4px 8px 0;
+  gap: 2px;
+  padding: 4px 4px 0 6px;
   min-width: 0;
-  border-bottom: 1px solid var(--chrome-border);
-  background: var(--chrome-bg);
+  border-bottom: none;
+  background: transparent;
 }
 
 .document-tabs-strip {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   display: flex;
   align-items: flex-end;
-  gap: 4px;
+  gap: 3px;
   overflow-x: auto;
   scrollbar-width: none;
   scroll-behavior: smooth;
@@ -1139,8 +1159,8 @@ body.alt-mode .mb-mnemonic {
   display: flex;
   align-items: center;
   min-width: 96px;
-  max-width: 200px;
-  height: 29px;
+  max-width: 196px;
+  height: 30px;
   border: 1px solid transparent;
   border-bottom: none;
   border-radius: 7px 7px 0 0;
@@ -1175,6 +1195,7 @@ body.alt-mode .mb-mnemonic {
   bottom: -1px;
   height: 1px;
   background: var(--bg);
+  z-index: 2;
 }
 .document-tab.is-split {
   color: var(--text);

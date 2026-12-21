@@ -1,12 +1,15 @@
 <script setup>
+import { computed } from 'vue';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { Minus, Square, X } from 'lucide-vue-next';
 import { useShellStore } from '../stores/shell.js';
 import { isTauri } from '../platform/studio.js';
 import { t } from '../i18n.js';
+import DocumentTabs from './DocumentTabs.vue';
 
 const shell = useShellStore();
 const win = isTauri ? getCurrentWindow() : null;
+const showTabsInBar = computed(() => shell.tabs.length > 0 && shell.tabsVisible);
 
 const minimize = () => win?.minimize();
 const toggleMaximize = () => win?.toggleMaximize();
@@ -16,7 +19,19 @@ const close = () => win?.close();
 // WebView2 不认 -webkit-app-region，拖动改由 JS 调 startDragging 完成。
 // 用 composedPath 判断是否点在三键/菜单上：命中就放行（让按钮自己的 click 生效），
 // 其余区域一律交给系统拖动循环，因此「按住三键拖窗口」不会再发生。
-const NO_DRAG = new Set(['window-controls', 'win-btn', 'menu-toggle', 'menubar', 'menu-panel', 'menu-pop']);
+const NO_DRAG = new Set([
+  'window-controls',
+  'win-btn',
+  'menu-toggle',
+  'menubar',
+  'menu-panel',
+  'menu-pop',
+  'document-tab',
+  'document-tab-open',
+  'document-tab-close',
+  'document-tab-nav',
+  'document-tab-add',
+]);
 
 function onTitleDblClick() {
   if (win) toggleMaximize();
@@ -41,10 +56,13 @@ function onChromeMouseDown(event) {
   <header id="chrome" @mousedown="onChromeMouseDown">
     <!-- 汉堡按钮由 menubar.js 填充并接管（Typora 式菜单页） -->
     <button id="menu-toggle" class="menu-toggle" type="button" :title="t('chrome.menu')" :aria-label="t('chrome.menu')" @mousedown.stop></button>
-    <div class="chrome-title" :title="t('chrome.dragHint')">
+    <DocumentTabs />
+    <!-- 保持 #st-file / #st-dirty 常驻 DOM（selftest 依赖），仅在收起标签栏或打开菜单页时展示 -->
+    <div v-show="!showTabsInBar" class="chrome-title" :title="t('chrome.dragHint')">
       <span id="st-file">{{ shell.activePane === 'split' && shell.splitPath ? shell.splitFileName : shell.fileName }}</span>
       <span id="st-dirty" class="st-dirty">{{ (shell.activePane === 'split' && shell.splitPath ? shell.splitDirty : shell.dirty) ? t('chrome.unsaved') : '' }}</span>
     </div>
+    <div v-if="showTabsInBar" class="chrome-drag-spacer" :title="t('chrome.dragHint')"></div>
     <!-- 菜单栏由 editor/menubar.js 按声明式菜单表渲染（Alt 助记键 / 方向键行为不变） -->
     <nav id="menubar" role="menubar" :aria-label="t('chrome.mainMenu')"></nav>
     <div v-if="isTauri" class="window-controls" @mousedown.stop>
@@ -71,7 +89,7 @@ function onChromeMouseDown(event) {
   flex: 0 0 auto;
 }
 .win-btn {
-  width: 46px;
+  width: 42px;
   border: 0;
   background: transparent;
   color: var(--text);

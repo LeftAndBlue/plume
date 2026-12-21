@@ -13,6 +13,25 @@ import { highlightSelectionMatches, search, SearchQuery } from '@codemirror/sear
 import { htmlToMarkdown, decodeHtmlEntities } from '../src/editor/html-to-markdown.js';
 import { countSearchMatches, formatMatchCount } from '../src/editor/search-panel.js';
 import {
+  EXPORT_HOOKS_ENABLED_KEY,
+  EXPORT_PRESETS_KEY,
+  PANDOC_PATH_KEY,
+} from '../src/editor/storage-keys.js';
+import {
+  buildExportVars,
+  deleteExportPreset,
+  interpolateTemplate,
+  isPandocDropImportablePath,
+  isPandocImportablePath,
+  loadExportPresets,
+  markPresetHooksTrusted,
+  normalizeExportPreset,
+  resolvePresetOutputPath,
+  sanitizeImportedPresetsJson,
+  splitCliArgs,
+  upsertExportPreset,
+} from '../src/editor/export-presets.js';
+import {
   computeRelativeDocPath,
   filterAnchorCandidates,
   filterDocCandidates,
@@ -6023,6 +6042,14 @@ test('Issue #11：多标签禁止压缩宽度，溢出显示左右滑动箭头�
   assert.ok(tabsVue.includes('class="document-tabs-strip"') && tabsVue.includes('scrollTabs(-1)') && tabsVue.includes('scrollTabs(1)'));
   const tabRule = /\.document-tab\s*\{([^}]*)\}/.exec(chromeCss);
   assert.ok(tabRule && /flex:\s*0\s+0\s+auto/.test(tabRule[1]) && !/min-width:\s*0\s*;/.test(tabRule[1]), '标签必须禁止收缩并保留最小可读宽度');
+
+  // 单行合并顶栏：TitleBar 内嵌 DocumentTabs 且保护标签控件不触发窗口拖动，App.vue 不再重复渲染独立标签行
+  const titleBarVue = fs.readFileSync(path.join(srcDir, 'components/TitleBar.vue'), 'utf8');
+  const appVue = fs.readFileSync(path.join(srcDir, 'App.vue'), 'utf8');
+  assert.ok(titleBarVue.includes('<DocumentTabs'), 'TitleBar 应内嵌 DocumentTabs 合并为单行顶栏');
+  assert.ok(titleBarVue.includes("'document-tab'") && titleBarVue.includes("'document-tab-add'"), 'NO_DRAG 应放行标签交互控件');
+  assert.ok(titleBarVue.includes('v-show="!showTabsInBar"'), '收起标签栏时应回显文件名并保持 #st-file / #st-dirty 常驻 DOM');
+  assert.equal(appVue.includes('<DocumentTabs'), false, 'App.vue 不应再渲染第二行独立标签栏');
 });
 
 test('自定义主题引擎：ID 校验、派生色计算、序列化往返、重写与安全转义', () => {
@@ -6460,7 +6487,6 @@ test('方向 1+2+3：标题装饰、代码块圆点/连字、纸张卡片、表�
     assert.equal(count, 2, `i18n.js 应同时在中英文里定义 ${key}（当前出现 ${count} 次）`);
   }
 });
-
 test('版心宽度改用相对百分比（%），并平滑迁移旧版 contentPx 偏好', () => {
   assert.equal(clampContentPct(72), 72);
   assert.equal(clampContentPct(20), 40);
@@ -6566,6 +6592,335 @@ test('主题下拉框与在线主题库悬浮预览闭环契约', async () => {
     'themeGallery.previewing',
     'themeGallery.viewDoc',
     'themeGallery.backToStore',
+  ]) {
+    const count = i18nJs.split(`"${key}"`).length - 1;
+    assert.equal(count, 2, `i18n.js 应同时在中英文里定义 ${key}（当前出现 ${count} 次）`);
+  }
+});
+test('自定义主题上传 GitHub：规范 CSS 组装、CI 校验、URL 长度保护与入口接线', async () => {
+  const {
+    THEME_PR_NEW_FILE_URL,
+    THEME_ISSUES_NEW_URL,
+    REQUIRED_SUBMISSION_CSS_VARS,
+    buildSubmissionCss,
+    validateThemeSubmission,
+    buildGitHubNewThemeUrl,
+    buildGitHubThemeIssueUrl,
+  } = await import('../src/editor/theme-submit.js');
+
+  const rawBody = [
+    '/* @plume-theme',
+    ' * name: 旧名字',
+    ' */',
+    ':root[data-theme="old-id"] {',
+    ...REQUIRED_SUBMISSION_CSS_VARS.map((v) => `  ${v}: #123456;`),
+    '}',
+    '/* @plume-custom-css */',
+    ':root[data-theme="old-id"] .cm-heading-1 { letter-spacing: 0.02em; }',
+  ].join('\n');
+
+  const css = buildSubmissionCss({
+    id: 'mint-dawn',
+    name: '薄荷晨光',
+    nameEn: 'Mint Dawn',
+    author: 'Tester',
+    version: '1.2.0',
+    base: 'white',
+    dark: false,
+    tags: ['Light', 'Fresh', 'fresh'],
+    description: '清爽低饱和浅色薄荷主题',
+    license: 'MIT',
+    rawCss: rawBody,
+  });
+
+  assert.ok(css.includes('* name: 薄荷晨光'));
+  assert.ok(css.includes('* name-en: Mint Dawn'));
+  assert.ok(css.includes('* author: Tester'));
+  assert.ok(css.includes('* version: 1.2.0'));
+  assert.ok(css.includes('* tags: light, fresh'));
+  assert.ok(css.includes(':root[data-theme="mint-dawn"]'));
+  assert.equal(css.includes('old-id'), false, '重写 ID 后不应残留旧选择器');
+  assert.ok(css.includes('/* @plume-custom-css */'));
+
+  const okRes = validateThemeSubmission({
+    id: 'mint-dawn',
+    name: '薄荷晨光',
+    author: 'Tester',
+    version: '1.2.0',
+    base: 'white',
+    dark: false,
+    description: '清爽低饱和浅色薄荷主题',
+    css,
+  });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.errors.length, 0);
+
+  const badRes = validateThemeSubmission({
+    id: 'white',
+    name: '',
+    author: '',
+    version: 'v1',
+    base: 'base',
+    dark: false,
+    description: '',
+    css: ':root[data-theme="other"] { --bg: #fff; }',
+  });
+  assert.equal(badRes.ok, false);
+  const codes = new Set(badRes.errors.map((e) => e.code));
+  for (const code of ['id', 'name', 'author', 'version', 'base', 'description', 'selector', 'vars']) {
+    assert.ok(codes.has(code), `应检出错误码 ${code}`);
+  }
+
+  const shortPr = buildGitHubNewThemeUrl({
+    id: 'mint-dawn',
+    name: '薄荷晨光',
+    author: 'Tester',
+    version: '1.2.0',
+    css,
+  });
+  assert.ok(shortPr.url.startsWith(THEME_PR_NEW_FILE_URL));
+  assert.equal(shortPr.valueIncluded, true);
+  assert.equal(shortPr.filename, 'themes/mint-dawn.css');
+  assert.ok(shortPr.url.includes('filename=themes%2Fmint-dawn.css'));
+
+  const longCss = css + '\n' + '/* pad */'.repeat(1200);
+  const longPr = buildGitHubNewThemeUrl({
+    id: 'mint-dawn',
+    name: '薄荷晨光',
+    author: 'Tester',
+    version: '1.2.0',
+    css: longCss,
+  });
+  assert.equal(longPr.valueIncluded, false, '超长 CSS 应省略 value 参数以避免 URL 截断');
+  assert.equal(longPr.url.includes('value='), false);
+
+  const shortIssue = buildGitHubThemeIssueUrl({
+    id: 'mint-dawn',
+    name: '薄荷晨光',
+    author: 'Tester',
+    version: '1.2.0',
+    dark: false,
+    description: '清爽低饱和浅色薄荷主题',
+    license: 'MIT',
+    css,
+  });
+  assert.ok(shortIssue.url.startsWith(THEME_ISSUES_NEW_URL));
+  assert.equal(shortIssue.cssIncluded, true);
+
+  const longIssue = buildGitHubThemeIssueUrl({
+    id: 'mint-dawn',
+    name: '薄荷晨光',
+    author: 'Tester',
+    version: '1.2.0',
+    dark: false,
+    description: '清爽低饱和浅色薄荷主题',
+    license: 'MIT',
+    css: longCss,
+  });
+  assert.equal(longIssue.cssIncluded, false);
+
+  const menuJs = fs.readFileSync(path.join(ROOT, 'src/editor/menu-config.js'), 'utf8');
+  const modalJs = fs.readFileSync(path.join(ROOT, 'src/editor/settings-modal.js'), 'utf8');
+  const customizerJs = fs.readFileSync(path.join(ROOT, 'src/editor/theme-customizer.js'), 'utf8');
+  const cmdJs = fs.readFileSync(path.join(ROOT, 'src/editor/command-runner.js'), 'utf8');
+  const runtimeJs = fs.readFileSync(path.join(ROOT, 'src/editor/runtime.js'), 'utf8');
+  const i18nJs = fs.readFileSync(path.join(ROOT, 'src/i18n.js'), 'utf8');
+
+  assert.ok(menuJs.includes("cmd: 'theme-upload'"));
+  assert.ok(menuJs.includes('theme-upload:${selectedThemeId}'));
+  assert.ok(menuJs.includes('theme-upload:${th.id}'));
+  assert.ok(modalJs.includes('theme-card-ops') && modalJs.includes('onUploadTheme'));
+  assert.ok(customizerJs.includes('customTheme.uploadGithub') && customizerJs.includes('onUploadTheme'));
+  assert.ok(cmdJs.includes('"theme-upload":') && cmdJs.includes('cmd.startsWith("theme-upload:")'));
+  assert.ok(runtimeJs.includes('openThemeSubmitModal') && runtimeJs.includes('openSubmitThemeModal'));
+
+  for (const key of [
+    'palette.themeUpload',
+    'themeMenu.upload',
+    'customTheme.uploadGithub',
+    'themeSubmit.title',
+    'themeSubmit.customOnly',
+    'themeSubmit.submitPr',
+    'themeSubmit.submitIssue',
+    'themeSubmit.checkPass',
+    'themeSubmit.checkFail',
+    'themeSubmit.notePrefill',
+    'themeSubmit.noteClipboard',
+  ]) {
+    const count = i18nJs.split(`"${key}"`).length - 1;
+    assert.equal(count, 2, `i18n.js 应同时在中英文里定义 ${key}（当前出现 ${count} 次）`);
+  }
+});
+
+test('Pandoc 反向导入路径识别与命令行参数拆分', () => {
+  for (const okPath of [
+    'C:\\docs\\a.docx',
+    '/tmp/book.EPUB',
+    'paper.tex',
+    'paper.latex',
+    'README.rst',
+    'note.odt',
+    'old.rtf',
+    'page.html',
+    'page.htm',
+    'todo.org',
+    'doc.textile',
+  ]) {
+    assert.equal(isPandocImportablePath(okPath), true, `应支持导入 ${okPath}`);
+  }
+  for (const badPath of ['a.md', 'b.txt', 'c.exe', 'd.png', 'noext']) {
+    assert.equal(isPandocImportablePath(badPath), false, `不应识别为 Pandoc 导入 ${badPath}`);
+  }
+  // 拖放自动导入避开 .html，保留 .docx / .epub / .tex / .rst 等文档格式
+  assert.equal(isPandocDropImportablePath('a.docx'), true);
+  assert.equal(isPandocDropImportablePath('a.epub'), true);
+  assert.equal(isPandocDropImportablePath('a.rst'), true);
+  assert.equal(isPandocDropImportablePath('a.html'), false);
+
+  assert.deepEqual(splitCliArgs(''), []);
+  assert.deepEqual(
+    splitCliArgs('--toc --number-sections --reference-doc="C:\\My Docs\\ref.docx"'),
+    ['--toc', '--number-sections', '--reference-doc=C:\\My Docs\\ref.docx'],
+  );
+  assert.deepEqual(
+    splitCliArgs(`-V title='Hello World' --metadata "author=A \\"B\\""`),
+    ['-V', 'title=Hello World', '--metadata', 'author=A "B"'],
+  );
+});
+
+test('自定义导出预设 CRUD、占位符插值、输出路径解析与安全清洗', () => {
+  // 安全红线：全局钩子开关绝不纳入 SETTINGS_KEYS
+  assert.equal(SETTINGS_KEYS.includes(EXPORT_HOOKS_ENABLED_KEY), false);
+  assert.equal(SETTINGS_KEYS.includes(PANDOC_PATH_KEY), true);
+  assert.equal(SETTINGS_KEYS.includes(EXPORT_PRESETS_KEY), true);
+
+  const mem = new Map();
+  const storage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k),
+  };
+
+  const added = upsertExportPreset(
+    {
+      name: 'Pandoc Word',
+      engine: 'pandoc',
+      format: 'docx',
+      extraArgs: '--toc',
+      outputPattern: '${dir}\\dist\\${name}-${date}.${ext}',
+      beforeHook: 'echo pre',
+      afterHook: '',
+      hookTimeoutSec: 999,
+    },
+    storage,
+  );
+  assert.equal(added.hookTimeoutSec, 120, '超时应被钳制在 5..120');
+  assert.equal(added.ext, 'docx');
+  assert.equal(loadExportPresets(storage).length, 1);
+
+  const vars = buildExportVars({
+    input: 'C:\\docs\\report.md',
+    dir: 'C:\\docs',
+    name: 'report',
+    ext: 'docx',
+    now: new Date(2026, 3, 5, 9, 7),
+  });
+  assert.equal(vars.date, '2026-04-05');
+  assert.equal(vars.datetime, '20260405-0907');
+  assert.equal(
+    interpolateTemplate('--metadata date=${date} --keep=${unknown}', vars),
+    '--metadata date=2026-04-05 --keep=${unknown}',
+  );
+  assert.equal(
+    resolvePresetOutputPath(added, vars),
+    'C:\\docs\\dist\\report-2026-04-05.docx',
+  );
+  assert.equal(
+    resolvePresetOutputPath(added, { ...vars, dir: '' }),
+    null,
+    '未保存文档缺少 dir 时应回退到保存对话框',
+  );
+
+  // 导入清洗：带钩子的预设即使源 JSON 写 hooksTrusted: true，也必须强制降为 false
+  const importedJson = JSON.stringify([
+    { name: 'Has Hook', engine: 'pandoc', format: 'docx', afterHook: 'calc.exe', hooksTrusted: true },
+    { name: 'No Hook', engine: 'builtin', format: 'pdf', hooksTrusted: true },
+  ]);
+  const sanitized = JSON.parse(sanitizeImportedPresetsJson(importedJson));
+  assert.equal(sanitized.length, 2);
+  assert.equal(sanitized[0].hooksTrusted, false, '含钩子的导入预设必须强制未信任');
+  assert.equal(sanitized[1].hooksTrusted, true, '无钩子预设保留正常状态');
+  assert.equal(sanitizeImportedPresetsJson('{bad json'), '[]');
+
+  storage.setItem(EXPORT_PRESETS_KEY, JSON.stringify(sanitized));
+  assert.equal(loadExportPresets(storage)[0].hooksTrusted, false);
+  markPresetHooksTrusted(sanitized[0].id, storage);
+  assert.equal(loadExportPresets(storage)[0].hooksTrusted, true);
+
+  assert.equal(deleteExportPreset(sanitized[1].id, storage), true);
+  assert.equal(deleteExportPreset('missing-id', storage), false);
+  assert.equal(loadExportPresets(storage).length, 1);
+
+  const normalized = normalizeExportPreset({ engine: 'invalid', format: 'nope', ext: '.PDF' });
+  assert.equal(normalized.engine, 'pandoc');
+  assert.equal(normalized.ext, 'pdf');
+});
+
+test('菜单、命令面板动态暴露 Pandoc 导入与自定义导出预设，且 i18n 双语成对', () => {
+  const prevLS = globalThis.localStorage;
+  const mem = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k),
+  };
+  try {
+    const preset = upsertExportPreset({
+      name: '学术论文 PDF',
+      engine: 'builtin',
+      format: 'pdf',
+      builtinTemplate: 'paper',
+      pdfPageNumbers: true,
+    });
+
+    const palette = buildPaletteCommands();
+    assert.ok(palette.some((c) => c.cmd === 'import-pandoc'));
+    assert.ok(palette.some((c) => c.cmd === 'export-presets'));
+    assert.ok(palette.some((c) => c.cmd === `export-preset:${preset.id}`));
+
+    const menus = createMenus({
+      readRecent: () => [],
+      sidebarVisible: () => true,
+      sideView: () => 'files',
+      shell: { tabsVisible: true, readMode: false },
+      isSourceMode: () => false,
+      state: { typewriter: false },
+      getImageOps: () => null,
+      flash: () => {},
+    });
+    const fileItems = menus.find((m) => m.id === 'file').items();
+    assert.ok(fileItems.some((it) => it.cmd === 'import-pandoc'));
+    const exportSub = fileItems.find((it) => it.submenu)?.submenu() || [];
+    assert.ok(exportSub.some((it) => it.cmd === `export-preset:${preset.id}`));
+    assert.ok(exportSub.some((it) => it.cmd === 'export-presets'));
+  } finally {
+    globalThis.localStorage = prevLS;
+  }
+
+  const i18nJs = fs.readFileSync(path.join(ROOT, 'src/i18n.js'), 'utf8');
+  for (const key of [
+    'common.cancel',
+    'menu.importPandoc',
+    'menu.manageExportPresets',
+    'menuGroup.customExportPresets',
+    'palette.importPandoc',
+    'palette.manageExportPresets',
+    'palette.runExportPreset',
+    'pandoc.missingTitle',
+    'exportPresets.title',
+    'exportPresets.allowHooks',
+    'exportPresets.hookTrustTitle',
+    'exportPresets.hooksDisabledTitle',
   ]) {
     const count = i18nJs.split(`"${key}"`).length - 1;
     assert.equal(count, 2, `i18n.js 应同时在中英文里定义 ${key}（当前出现 ${count} 次）`);

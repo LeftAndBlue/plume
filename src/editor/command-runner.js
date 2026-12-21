@@ -217,11 +217,15 @@ export function createCommandRunner({
   doExportEpub,
   doExportLatex,
   doExportPng,
+  doImportPandoc = null,
+  doRunExportPreset = null,
+  openExportPresetsModal = null,
   openMenu,
   exportSettings,
   importSettings,
   openThemeStore,
   openThemeCustomizer = null,
+  openThemeSubmit = null,
   importThemeCss = null,
   exportThemeCss = null,
   showLicense,
@@ -453,6 +457,8 @@ export function createCommandRunner({
     "export-epub": doExportEpub,
     "export-latex": doExportLatex,
     "export-png": doExportPng,
+    "import-pandoc": () => doImportPandoc?.(),
+    "export-presets": () => openExportPresetsModal?.(),
     "export-settings": () => exportSettings?.(),
     "import-settings": () => importSettings?.(),
     "clear-recent": () => {
@@ -467,6 +473,7 @@ export function createCommandRunner({
     "theme-store": () => openThemeStore?.({ initialTab: "installed" }),
     "theme-gallery": () => openThemeStore?.({ initialTab: "gallery" }),
     "theme-customize": () => openThemeCustomizer?.({ mode: "create" }),
+    "theme-upload": () => openThemeSubmit?.(currentThemeId()),
     "theme-import": async () => {
       await importThemeCss?.();
     },
@@ -709,6 +716,11 @@ export function createCommandRunner({
       openThemeCustomizer?.({ mode: "edit", initialThemeId: id });
       return;
     }
+    if (cmd.startsWith("theme-upload:")) {
+      const id = cmd.slice("theme-upload:".length);
+      openThemeSubmit?.(id);
+      return;
+    }
     if (cmd.startsWith("theme-export:")) {
       const id = cmd.slice("theme-export:".length);
       Promise.resolve(exportThemeCss?.(id)).catch((err) => {
@@ -747,6 +759,14 @@ export function createCommandRunner({
       const tpl = cmd.slice("export-template:".length);
       updateAppearance({ exportTemplate: tpl });
       flash(`导出模板：${t("settings.exportTemplate." + tpl)}`);
+      return;
+    }
+    if (cmd.startsWith("export-preset:")) {
+      const id = cmd.slice("export-preset:".length);
+      Promise.resolve(doRunExportPreset?.(id)).catch((err) => {
+        logError(`command:${cmd}`, err);
+        flash("操作失败：" + (err?.message || err));
+      });
       return;
     }
     if (cmd.startsWith("locale:")) {

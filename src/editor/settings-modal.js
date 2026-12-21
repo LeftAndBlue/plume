@@ -40,6 +40,7 @@ Copyright (c) 2026 LeftAndBlue. All rights reserved.
 export function createSettingsModal({
   onCustomizeTheme = null,
   onEditTheme = null,
+  onUploadTheme = null,
   onImportTheme = null,
   flash = null,
 } = {}) {
@@ -195,24 +196,48 @@ export function createSettingsModal({
             badge.className = "theme-card-badge";
             badge.textContent = th.version ? `v${th.version}` : t("themeStore.customBadge");
             card.appendChild(badge);
-            if (onEditTheme) {
-              const editBtn = document.createElement("span");
-              editBtn.className = "theme-card-edit";
-              editBtn.role = "button";
-              editBtn.tabIndex = 0;
-              editBtn.textContent = t("themeMenu.edit");
-              editBtn.addEventListener("click", (e) => {
-                e.stopPropagation();
-                onEditTheme(th.id);
-              });
-              editBtn.addEventListener("keydown", (e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
+            if (onEditTheme || onUploadTheme) {
+              const opsWrap = document.createElement("span");
+              opsWrap.className = "theme-card-ops";
+              if (onEditTheme) {
+                const editBtn = document.createElement("span");
+                editBtn.className = "theme-card-edit";
+                editBtn.role = "button";
+                editBtn.tabIndex = 0;
+                editBtn.textContent = t("themeMenu.edit");
+                editBtn.addEventListener("click", (e) => {
                   e.stopPropagation();
                   onEditTheme(th.id);
-                }
-              });
-              card.appendChild(editBtn);
+                });
+                editBtn.addEventListener("keydown", (e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onEditTheme(th.id);
+                  }
+                });
+                opsWrap.appendChild(editBtn);
+              }
+              if (onUploadTheme) {
+                const uploadBtn = document.createElement("span");
+                uploadBtn.className = "theme-card-edit";
+                uploadBtn.role = "button";
+                uploadBtn.tabIndex = 0;
+                uploadBtn.textContent = t("themeMenu.upload");
+                uploadBtn.addEventListener("click", (e) => {
+                  e.stopPropagation();
+                  onUploadTheme(th.id);
+                });
+                uploadBtn.addEventListener("keydown", (e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onUploadTheme(th.id);
+                  }
+                });
+                opsWrap.appendChild(uploadBtn);
+              }
+              card.appendChild(opsWrap);
             }
           }
 
