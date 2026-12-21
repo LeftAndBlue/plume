@@ -295,11 +295,24 @@ export async function deleteCustomTheme(id) {
   return true;
 }
 
+function dispatchThemePreviewChange() {
+  if (typeof document !== 'undefined') {
+    document.dispatchEvent(
+      new CustomEvent('theme-preview-change', { detail: { preview: getThemePreview() } }),
+    );
+  }
+}
+
+export function getThemePreview() {
+  return previewState ? { ...previewState } : null;
+}
+
 export function setThemePreview(preview) {
   if (!preview || !preview.css) {
     previewState = null;
     setStyleText('plume_theme_preview_css', '');
     applyAppearance();
+    dispatchThemePreviewChange();
     return;
   }
   const previewId = preview.id || '__plume_preview__';
@@ -310,9 +323,11 @@ export function setThemePreview(preview) {
   previewState = {
     id: previewId,
     dark: !!preview.dark,
+    source: preview.source || '',
   };
   setStyleText('plume_theme_preview_css', `${baseCss}\n${preview.css}`);
   applyAppearance();
+  dispatchThemePreviewChange();
 }
 
 export async function initTheme() {
@@ -376,6 +391,11 @@ export function updateAppearance(patch) {
 }
 
 export function resetAppearance() {
+  const hadPreview = !!previewState;
+  if (hadPreview) {
+    previewState = null;
+    setStyleText('plume_theme_preview_css', '');
+  }
   currentPrefs = { ...DEFAULT_PREFS };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(currentPrefs));
@@ -384,13 +404,20 @@ export function resetAppearance() {
     /* ignore */
   }
   applyAppearance();
+  if (hadPreview) dispatchThemePreviewChange();
   document.dispatchEvent(new CustomEvent('theme-change', { detail: { id: currentPrefs.theme } }));
   return getAppearance();
 }
 
 export async function applyTheme(id, { silent = false } = {}) {
   if (!hasThemeId(id)) return;
+  const hadPreview = !!previewState;
+  if (hadPreview) {
+    previewState = null;
+    setStyleText('plume_theme_preview_css', '');
+  }
   updateAppearance({ theme: id });
+  if (hadPreview) dispatchThemePreviewChange();
   if (!silent) document.dispatchEvent(new CustomEvent('theme-change', { detail: { id } }));
 }
 

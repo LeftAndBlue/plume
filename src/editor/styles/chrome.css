@@ -1929,6 +1929,200 @@ body[data-side="tags"] #knowledge-panel {
   font-weight: 600;
 }
 
+/* ---------------- 主题下拉选择器 ---------------- */
+.menu-theme-select-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.menu-theme-dropdown {
+  position: relative;
+  flex: 1 1 280px;
+  max-width: 420px;
+  min-width: 220px;
+}
+
+.menu-theme-trigger {
+  width: 100%;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+.menu-theme-trigger:hover {
+  border-color: var(--accent);
+}
+
+.menu-theme-dropdown.is-open .menu-theme-trigger,
+.menu-theme-trigger:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.menu-theme-trigger-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+}
+
+.menu-theme-trigger-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.menu-theme-tag {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.menu-theme-chevron {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-faint);
+  transition: transform 0.16s ease, color 0.14s ease;
+}
+
+.menu-theme-dropdown.is-open .menu-theme-chevron {
+  transform: rotate(180deg);
+  color: var(--accent);
+}
+
+.menu-theme-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  max-height: min(360px, 55vh);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--panel-bg, var(--bg));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+}
+
+.menu-theme-popover[hidden] {
+  display: none !important;
+}
+
+.menu-theme-group-label {
+  padding: 6px 8px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--text-faint);
+}
+
+.menu-theme-group-label:not(:first-child) {
+  margin-top: 6px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+}
+
+.menu-theme-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px;
+  border-radius: 7px;
+  transition: background-color 0.12s ease;
+}
+
+.menu-theme-option.is-focused,
+.menu-theme-option:hover {
+  background: var(--hover-bg);
+}
+
+.menu-theme-option.is-on {
+  background: var(--accent-soft);
+}
+
+.menu-theme-option-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-theme-option.is-on .menu-theme-option-main {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.menu-theme-check {
+  flex: 0 0 14px;
+  margin-left: auto;
+  text-align: right;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.menu-theme-option-ops {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 4px;
+}
+
+.menu-theme-current-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.menu-theme-current-ops[hidden] {
+  display: none !important;
+}
+
+.menu-theme-current-ops .menu-btn {
+  height: 36px;
+  padding: 0 12px;
+}
+
+.menu-theme-actions-bar {
+  margin-top: 12px;
+  margin-bottom: 0;
+}
+
 /* ---------------- 自定义主题菜单卡片 ---------------- */
 .menu-custom-theme-bar {
   display: flex;

@@ -371,6 +371,10 @@ export function createMenubar({ bar, pop, menus, run, backLabel = '返回' }) {
       if (key === 'Escape' || key === 'F10') {
         e.preventDefault();
         e.stopPropagation();
+        if (key === 'Escape' && document.querySelector('.menu-theme-dropdown.is-open')) {
+          document.dispatchEvent(new CustomEvent('menu-theme-dropdown:close'));
+          return;
+        }
         // 子菜单页先退回上一级，栈空才真正关闭
         if (subStack.length) leaveSub();
         else close({ restoreFocus: true });
@@ -380,6 +384,12 @@ export function createMenubar({ bar, pop, menus, run, backLabel = '返回' }) {
       if (typeof byId(openId)?.render === 'function') {
         const tag = document.activeElement?.tagName;
         if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') return;
+        if (
+          document.querySelector('.menu-theme-dropdown.is-open') ||
+          document.activeElement?.closest?.('.menu-theme-dropdown')
+        ) {
+          return;
+        }
         if (key === 'ArrowLeft' || key === 'ArrowRight') {
           e.preventDefault();
           e.stopPropagation();

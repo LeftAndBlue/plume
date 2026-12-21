@@ -7,6 +7,7 @@ import {
   applyTheme,
   deleteCustomTheme,
   getCustomThemes,
+  getThemePreview,
   saveCustomTheme,
   setThemePreview,
 } from './theme.js';
@@ -29,10 +30,143 @@ function el(tag, className, text) {
   return node;
 }
 
-export function renderThemeGalleryTab(container, { flash, onInstalledChange } = {}) {
-  const cssCache = new Map();
+const cssCache = new Map();
+const persistedGalleryView = {
+  query: '',
+  mode: 'all',
+};
+let activeGalleryPreview = null; // { entry, css, baseUrl }
+let previewDockEl = null;
+let previewDockHandlers = { flash: null, onReopenGallery: null };
+let previewChangeBound = false;
+
+function getLocaleEntryName(entry) {
+  return i18n.locale === 'en' ? (entry.nameEn || entry.name) : entry.name;
+}
+
+function bindPreviewChangeListener() {
+  if (previewChangeBound || typeof document === 'undefined') return;
+  previewChangeBound = true;
+  document.addEventListener('theme-preview-change', (e) => {
+    const pv = e?.detail?.preview;
+    if (!pv || pv.source !== 'gallery') {
+      activeGalleryPreview = null;
+      hideGalleryPreviewDock();
+    }
+  });
+}
+
+export function getActiveGalleryPreview() {
+  if (!activeGalleryPreview) return null;
+  if (getThemePreview()?.source !== 'gallery') {
+    activeGalleryPreview = null;
+    return null;
+  }
+  return { ...activeGalleryPreview };
+}
+
+export function hideGalleryPreviewDock() {
+  if (previewDockEl) {
+    previewDockEl.remove();
+    previewDockEl = null;
+  }
+}
+
+export function clearGalleryPreview() {
+  activeGalleryPreview = null;
+  hideGalleryPreviewDock();
+  setThemePreview(null);
+}
+
+export function showGalleryPreviewDock({ flash, onReopenGallery } = {}) {
+  bindPreviewChangeListener();
+  if (typeof flash === 'function') previewDockHandlers.flash = flash;
+  if (typeof onReopenGallery === 'function') previewDockHandlers.onReopenGallery = onReopenGallery;
+  const current = getActiveGalleryPreview();
+  if (!current || typeof document === 'undefined') {
+    hideGalleryPreviewDock();
+    return;
+  }
+
+  const { entry, css } = current;
+  const status = getInstalledThemeStatus(entry, getCustomThemes());
+  const entryName = getLocaleEntryName(entry);
+
+  const dock = el('div', 'tg-preview-dock');
+  dock.id = 'theme-preview-dock';
+  dock.setAttribute('role', 'status');
+  dock.setAttribute('aria-live', 'polite');
+
+  const swatch = el('span', 'tg-dock-swatch');
+  const [paper = '#ffffff', accent = '#2563eb'] = entry.swatch || [];
+  swatch.style.background = paper;
+  const dot = document.createElement('i');
+  dot.style.background = accent;
+  swatch.appendChild(dot);
+
+  const text = el('span', 'tg-pv-text', t('themeGallery.previewing', { name: entryName }));
+  const actions = el('div', 'tg-pv-actions');
+
+  const backBtn = el('button', 'settings-btn tg-btn', t('themeGallery.backToStore'));
+  backBtn.type = 'button';
+  backBtn.addEventListener('click', () => {
+    hideGalleryPreviewDock();
+    previewDockHandlers.onReopenGallery?.();
+  });
+
+  if (status === 'installed') {
+    const useBtn = el('button', 'settings-btn is-primary tg-btn', t('themeGallery.use'));
+    useBtn.type = 'button';
+    useBtn.addEventListener('click', () => {
+      applyTheme(entry.id);
+      previewDockHandlers.flash?.(t('themeGallery.appliedMsg', { name: entryName }));
+    });
+    actions.append(backBtn, useBtn);
+  } else {
+    const primaryLabel =
+      status === 'updatable'
+        ? t('themeGallery.update', { v: entry.version })
+        : t('themeGallery.installNow');
+    const installBtn = el('button', 'settings-btn is-primary tg-btn', primaryLabel);
+    installBtn.type = 'button';
+    installBtn.addEventListener('click', async () => {
+      installBtn.disabled = true;
+      try {
+        await saveCustomTheme({ id: entry.id, css, activate: true });
+        entry.downloads = (Number(entry.downloads) || 0) + 1;
+        clearGalleryPreview();
+        previewDockHandlers.flash?.(t('themeGallery.installedMsg', { name: entryName }));
+      } catch (err) {
+        installBtn.disabled = false;
+        previewDockHandlers.flash?.(t('themeGallery.installFail', { err: err?.message || err }));
+      }
+    });
+    actions.append(backBtn, installBtn);
+  }
+
+  const exitBtn = el('button', 'settings-btn tg-btn', t('themeGallery.exitPreview'));
+  exitBtn.type = 'button';
+  exitBtn.addEventListener('click', () => clearGalleryPreview());
+  actions.appendChild(exitBtn);
+
+  dock.append(swatch, text, actions);
+
+  hideGalleryPreviewDock();
+  previewDockEl = dock;
+  document.body.appendChild(dock);
+}
+
+export function renderThemeGalleryTab(
+  container,
+  { flash, onInstalledChange, onMinimizeForPreview, onReopenGallery } = {},
+) {
+  bindPreviewChangeListener();
+  hideGalleryPreviewDock();
+  if (typeof flash === 'function') previewDockHandlers.flash = flash;
+  if (typeof onReopenGallery === 'function') previewDockHandlers.onReopenGallery = onReopenGallery;
   let disposed = false;
 
+  const existingPreview = getActiveGalleryPreview();
   const state = {
     loading: false,
     error: '',
@@ -40,11 +174,10 @@ export function renderThemeGalleryTab(container, { flash, onInstalledChange } = 
     galleryUrl: DEFAULT_THEME_GALLERY_WEB_URL,
     themes: [],
     fromCache: false,
-    query: '',
-    mode: 'all',
-    tag: 'all',
+    query: persistedGalleryView.query,
+    mode: persistedGalleryView.mode,
     showSourceBar: false,
-    previewingId: null,
+    previewingId: existingPreview ? existingPreview.entry.id : null,
     busyId: null,
   };
 
@@ -60,12 +193,11 @@ export function renderThemeGalleryTab(container, { flash, onInstalledChange } = 
   const toolbar = el('div', 'tg-toolbar');
   const sourcePanel = el('div', 'tg-source-panel');
   sourcePanel.hidden = true;
-  const tagBar = el('div', 'tg-tag-bar');
   const previewBanner = el('div', 'tg-preview-banner');
   previewBanner.hidden = true;
   const contentArea = el('div', 'tg-content');
 
-  root.append(toolbar, sourcePanel, tagBar, previewBanner, contentArea);
+  root.append(toolbar, sourcePanel, previewBanner, contentArea);
   container.appendChild(root);
 
   const getLocaleName = (entry) => (i18n.locale === 'en' ? (entry.nameEn || entry.name) : entry.name);
@@ -80,7 +212,7 @@ export function renderThemeGalleryTab(container, { flash, onInstalledChange } = 
 
   function clearPreview() {
     state.previewingId = null;
-    setThemePreview(null);
+    clearGalleryPreview();
     renderPreviewBanner();
     renderCards();
   }
@@ -96,13 +228,19 @@ export function renderThemeGalleryTab(container, { flash, onInstalledChange } = 
       const css = await ensureCss(entry);
       if (disposed) return;
       state.previewingId = entry.id;
+      activeGalleryPreview = { entry, css, baseUrl: state.baseUrl };
       setThemePreview({
         id: entry.id,
         base: entry.base,
         dark: !!entry.dark,
         css,
+        source: 'gallery',
       });
       renderPreviewBanner();
+      if (typeof onMinimizeForPreview === 'function') {
+        onMinimizeForPreview(entry);
+        return;
+      }
     } catch (err) {
       flash?.(t('themeGallery.previewFail', { err: err?.message || err }));
     } finally {
@@ -121,7 +259,7 @@ export function renderThemeGalleryTab(container, { flash, onInstalledChange } = 
       const css = await ensureCss(entry);
       if (disposed) return;
       state.previewingId = null;
-      setThemePreview(null);
+      clearGalleryPreview();
       await saveCustomTheme({ id: entry.id, css, activate: true });
       entry.downloads = (Number(entry.downloads) || 0) + 1;
       flash?.(t('themeGallery.installedMsg', { name: getLocaleName(entry) }));
@@ -168,7 +306,6 @@ export function renderThemeGalleryTab(container, { flash, onInstalledChange } = 
       state.themes = res.data.themes || [];
       state.fromCache = !!res.fromCache;
       if (forceRefresh) cssCache.clear();
-      renderTags();
       renderSourcePanel();
     } catch (err) {
       if (disposed) return;
@@ -187,8 +324,10 @@ export function renderThemeGalleryTab(container, { flash, onInstalledChange } = 
   searchInput.type = 'search';
   searchInput.className = 'tg-search';
   searchInput.placeholder = t('themeGallery.searchPh');
+  searchInput.value = state.query;
   searchInput.addEventListener('input', () => {
     state.query = searchInput.value;
+    persistedGalleryView.query = state.query;
     renderCards();
   });
 
@@ -204,6 +343,7 @@ export function renderThemeGalleryTab(container, { flash, onInstalledChange } = 
     b.type = 'button';
     b.addEventListener('click', () => {
       state.mode = id;
+      persistedGalleryView.mode = id;
       for (const [k, btn] of modeBtns) btn.classList.toggle('is-on', k === id);
       renderCards();
     });
@@ -278,54 +418,60 @@ export function renderThemeGalleryTab(container, { flash, onInstalledChange } = 
     sourcePanel.append(row, meta);
   }
 
-  function renderTags() {
-    tagBar.replaceChildren();
-    const counts = new Map();
-    for (const th of state.themes) {
-      for (const tag of th.tags || []) counts.set(tag, (counts.get(tag) || 0) + 1);
-    }
-    const tags = [...counts.keys()].sort((a, b) => a.localeCompare(b));
-    if (!tags.length) return;
-
-    const addPill = (tag, label) => {
-      const b = el('button', `tg-tag-pill${state.tag === tag ? ' is-on' : ''}`, label);
-      b.type = 'button';
-      b.addEventListener('click', () => {
-        state.tag = tag;
-        renderTags();
-        renderCards();
-      });
-      tagBar.appendChild(b);
-    };
-    addPill('all', t('themeGallery.tagAll'));
-    for (const tag of tags) addPill(tag, `#${tag}`);
-  }
-
   function renderPreviewBanner() {
     if (!state.previewingId) {
       previewBanner.hidden = true;
       previewBanner.replaceChildren();
       return;
     }
-    const entry = state.themes.find((x) => x.id === state.previewingId);
+    const entry =
+      state.themes.find((x) => x.id === state.previewingId) ||
+      (activeGalleryPreview?.entry?.id === state.previewingId ? activeGalleryPreview.entry : null);
     if (!entry) {
       previewBanner.hidden = true;
+      previewBanner.replaceChildren();
       return;
     }
     previewBanner.hidden = false;
     previewBanner.replaceChildren();
     const txt = el('span', 'tg-pv-text', t('themeGallery.previewing', { name: getLocaleName(entry) }));
     const btns = el('div', 'tg-pv-actions');
-    const installBtn = el('button', 'settings-btn is-primary tg-btn', t('themeGallery.installNow'));
-    installBtn.type = 'button';
-    installBtn.disabled = state.busyId === entry.id;
-    installBtn.addEventListener('click', () => installOrUpdate(entry));
+
+    if (typeof onMinimizeForPreview === 'function') {
+      const viewDocBtn = el('button', 'settings-btn tg-btn', t('themeGallery.viewDoc'));
+      viewDocBtn.type = 'button';
+      viewDocBtn.addEventListener('click', () => onMinimizeForPreview(entry));
+      btns.appendChild(viewDocBtn);
+    }
+
+    const status = getInstalledThemeStatus(entry, getCustomThemes());
+    if (status === 'installed') {
+      const useBtn = el('button', 'settings-btn is-primary tg-btn', t('themeGallery.use'));
+      useBtn.type = 'button';
+      useBtn.disabled = state.busyId === entry.id;
+      useBtn.addEventListener('click', () => {
+        clearPreview();
+        applyTheme(entry.id);
+        flash?.(t('themeGallery.appliedMsg', { name: getLocaleName(entry) }));
+      });
+      btns.appendChild(useBtn);
+    } else {
+      const installLabel =
+        status === 'updatable'
+          ? t('themeGallery.update', { v: entry.version })
+          : t('themeGallery.installNow');
+      const installBtn = el('button', 'settings-btn is-primary tg-btn', installLabel);
+      installBtn.type = 'button';
+      installBtn.disabled = state.busyId === entry.id;
+      installBtn.addEventListener('click', () => installOrUpdate(entry));
+      btns.appendChild(installBtn);
+    }
 
     const exitBtn = el('button', 'settings-btn tg-btn', t('themeGallery.exitPreview'));
     exitBtn.type = 'button';
     exitBtn.addEventListener('click', clearPreview);
 
-    btns.append(installBtn, exitBtn);
+    btns.appendChild(exitBtn);
     previewBanner.append(txt, btns);
   }
 
@@ -415,7 +561,7 @@ export function renderThemeGalleryTab(container, { flash, onInstalledChange } = 
     const filtered = filterRegistryThemes(state.themes, {
       query: state.query,
       mode: state.mode,
-      tag: state.tag,
+      tag: 'all',
       customThemes,
     });
 
@@ -498,14 +644,13 @@ export function renderThemeGalleryTab(container, { flash, onInstalledChange } = 
     contentArea.appendChild(grid);
   }
 
-  renderTags();
+  renderPreviewBanner();
   renderCards();
   loadRegistry(false);
 
   return {
     destroy() {
       disposed = true;
-      if (state.previewingId) setThemePreview(null);
     },
   };
 }

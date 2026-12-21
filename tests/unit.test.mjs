@@ -6482,3 +6482,92 @@ test('版心宽度改用相对百分比（%），并平滑迁移旧版 contentPx
   assert.ok(menuJs.includes("suffix: '%'"), '主题菜单版心滑块单位应为 %');
   assert.equal(menuJs.includes("suffix: 'px',\n"), false);
 });
+
+test('主题下拉框与在线主题库悬浮预览闭环契约', async () => {
+  const { setThemePreview, getThemePreview, applyTheme, resetAppearance } = await import('../src/editor/theme.js');
+
+  const events = [];
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const styleMap = new Map();
+  globalThis.window = {};
+  globalThis.document = {
+    documentElement: {
+      dataset: {},
+      style: { colorScheme: '', setProperty() {}, removeProperty() {} },
+    },
+    body: { dataset: {} },
+    head: { appendChild() {} },
+    getElementById(id) {
+      if (!styleMap.has(id)) {
+        styleMap.set(id, { id, textContent: '', parentNode: null, disabled: false, removeAttribute() {} });
+      }
+      return styleMap.get(id);
+    },
+    createElement() {
+      return { id: '', textContent: '', parentNode: null, disabled: false, removeAttribute() {} };
+    },
+    dispatchEvent(evt) {
+      events.push({ type: evt.type, detail: evt.detail });
+    },
+  };
+  try {
+    setThemePreview({ id: 'online-demo', base: 'white', dark: false, css: ':root { --bg: #fafafa; }', source: 'gallery' });
+    assert.deepEqual(getThemePreview(), { id: 'online-demo', dark: false, source: 'gallery' });
+    assert.equal(events.at(-1)?.type, 'theme-preview-change');
+    assert.equal(events.at(-1)?.detail?.preview?.source, 'gallery');
+
+    await applyTheme('drake');
+    assert.equal(getThemePreview(), null, '手动应用真实主题时应自动清除预览态');
+    assert.equal(
+      events.some((e) => e.type === 'theme-preview-change' && e.detail?.preview === null),
+      true,
+    );
+
+    setThemePreview({ id: 'online-demo-2', base: 'night', dark: true, css: ':root { --bg: #111; }', source: 'gallery' });
+    assert.equal(getThemePreview()?.id, 'online-demo-2');
+    resetAppearance();
+    assert.equal(getThemePreview(), null, '重置外观时应自动清除预览态');
+  } finally {
+    setThemePreview(null);
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
+
+  const menuJs = fs.readFileSync(path.join(ROOT, 'src/editor/menu-config.js'), 'utf8');
+  const menubarJs = fs.readFileSync(path.join(ROOT, 'src/editor/menubar.js'), 'utf8');
+  const modalJs = fs.readFileSync(path.join(ROOT, 'src/editor/settings-modal.js'), 'utf8');
+  const galleryJs = fs.readFileSync(path.join(ROOT, 'src/editor/theme-gallery.js'), 'utf8');
+  const chromeCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/chrome.css'), 'utf8');
+  const overlaysCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/overlays.css'), 'utf8');
+  const i18nJs = fs.readFileSync(path.join(ROOT, 'src/i18n.js'), 'utf8');
+
+  assert.ok(menuJs.includes('menu-theme-dropdown'), '主题菜单应使用统一分组下拉框');
+  assert.ok(menuJs.includes('menu-theme-popover'), '主题下拉框应包含浮层选项列表');
+  assert.equal(menuJs.includes('menu-theme-grid'), false, '主题菜单不应再平铺主题网格');
+  assert.ok(menubarJs.includes('.menu-theme-dropdown.is-open'), 'menubar Esc 与方向键应保护打开中的主题下拉框');
+  assert.ok(chromeCss.includes('.menu-theme-trigger') && chromeCss.includes('.menu-theme-popover'));
+
+  assert.equal(modalJs.includes('setThemePreview(null)'), false, '关闭主题商店弹窗不应误清在线预览');
+  assert.ok(modalJs.includes('onMinimizeForPreview: () => closeSettings()'));
+  assert.ok(modalJs.includes('showGalleryPreviewDock('));
+  assert.ok(galleryJs.includes("source: 'gallery'"));
+  assert.ok(galleryJs.includes('theme-preview-dock'));
+  assert.equal(galleryJs.includes('tg-tag-bar'), false, '在线主题库不应渲染标签筛选栏');
+  assert.ok(overlaysCss.includes('.tg-preview-banner[hidden]'), '未预览时预览横幅必须受 [hidden] 隐藏');
+  assert.ok(overlaysCss.includes('.tg-preview-dock'));
+
+  for (const key of [
+    'themeMenu.builtinGroup',
+    'themeMenu.customGroup',
+    'themeMenu.selectAria',
+    'themeGallery.previewing',
+    'themeGallery.viewDoc',
+    'themeGallery.backToStore',
+  ]) {
+    const count = i18nJs.split(`"${key}"`).length - 1;
+    assert.equal(count, 2, `i18n.js 应同时在中英文里定义 ${key}（当前出现 ${count} 次）`);
+  }
+});

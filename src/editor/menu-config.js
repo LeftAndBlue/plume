@@ -281,16 +281,70 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
   presetCard.appendChild(presetGrid);
   page.appendChild(presetCard);
 
-  // 2. 主题色卡网格卡片（内置 + 自定义）
+  // 2. 主题选择卡片（内置 + 自定义合并为统一分组下拉框）
   const customThemes = getCustomThemes();
-  const swatchCard = makeCard(t('settings.theme'), `${THEMES.length} ${t('menuGroup.themesCount')}`);
-  const swatchGrid = document.createElement('div');
-  swatchGrid.className = 'menu-theme-grid';
-  for (const th of THEMES) {
-    const [paper, accent, ink] = th.swatch;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'menu-theme-swatch-btn' + (th.id === prefs.theme ? ' is-on' : '');
+  const allThemes = getAllThemes();
+  let selectedThemeId = allThemes.some((th) => th.id === prefs.theme) ? prefs.theme : THEMES[0].id;
+  const themeSubtitle = customThemes.length
+    ? `${THEMES.length} ${t('menuGroup.themesCount')} · ${t('themeMenu.customCount', { n: customThemes.length })}`
+    : `${THEMES.length} ${t('menuGroup.themesCount')}`;
+  const swatchCard = makeCard(t('settings.theme'), themeSubtitle);
+
+  const selectRow = document.createElement('div');
+  selectRow.className = 'menu-theme-select-row';
+
+  const dropdown = document.createElement('div');
+  dropdown.className = 'menu-theme-dropdown';
+
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'menu-theme-trigger';
+  trigger.setAttribute('aria-haspopup', 'listbox');
+  trigger.setAttribute('aria-expanded', 'false');
+  trigger.setAttribute('aria-label', t('themeMenu.selectAria'));
+
+  const triggerChipHost = document.createElement('span');
+  triggerChipHost.className = 'menu-theme-trigger-chip';
+  const triggerName = document.createElement('span');
+  triggerName.className = 'menu-theme-trigger-name';
+  const triggerTag = document.createElement('span');
+  triggerTag.className = 'menu-theme-tag';
+  triggerTag.hidden = true;
+  const triggerChevron = document.createElement('span');
+  triggerChevron.className = 'menu-theme-chevron';
+  triggerChevron.setAttribute('aria-hidden', 'true');
+  triggerChevron.innerHTML =
+    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
+  trigger.append(triggerChipHost, triggerName, triggerTag, triggerChevron);
+
+  const popover = document.createElement('div');
+  popover.className = 'menu-theme-popover';
+  popover.setAttribute('role', 'listbox');
+  popover.hidden = true;
+
+  const currentOps = document.createElement('div');
+  currentOps.className = 'menu-theme-current-ops';
+  const curEditBtn = document.createElement('button');
+  curEditBtn.type = 'button';
+  curEditBtn.className = 'menu-btn';
+  curEditBtn.textContent = t('themeMenu.edit');
+  curEditBtn.addEventListener('click', () => {
+    closeDropdown();
+    close();
+    run(`theme-edit:${selectedThemeId}`);
+  });
+  const curDelBtn = document.createElement('button');
+  curDelBtn.type = 'button';
+  curDelBtn.className = 'menu-btn is-danger';
+  curDelBtn.textContent = t('themeMenu.delete');
+  curDelBtn.addEventListener('click', () => {
+    closeDropdown();
+    run(`theme-delete:${selectedThemeId}`);
+  });
+  currentOps.append(curEditBtn, curDelBtn);
+
+  const buildThemeChip = (th) => {
+    const [paper, accent, ink] = th.swatch || ['#ffffff', '#2563eb', '#222222'];
     const chip = document.createElement('span');
     chip.className = 'menu-theme-chip';
     chip.style.background = paper;
@@ -298,27 +352,214 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     const dot = document.createElement('i');
     dot.style.background = accent;
     chip.append(dot, document.createTextNode('Aa'));
-    const name = document.createElement('span');
-    name.className = 'menu-theme-name';
-    name.textContent = th.label;
-    btn.append(chip, name);
-    btn.addEventListener('click', () => {
-      applyTheme(th.id);
-      page.querySelectorAll('.menu-theme-swatch-btn').forEach((el) => el.classList.remove('is-on'));
-      btn.classList.add('is-on');
-    });
-    swatchGrid.appendChild(btn);
-  }
-  swatchCard.appendChild(swatchGrid);
-  page.appendChild(swatchCard);
+    return chip;
+  };
 
-  // 2b. 自定义主题卡片
-  const customCard = makeCard(
-    t('themeMenu.customTitle'),
-    customThemes.length ? t('themeMenu.customCount', { n: customThemes.length }) : undefined,
-  );
+  let isOpen = false;
+  let focusedIdx = -1;
+  const optionEntries = [];
+
+  const paintFocused = () => {
+    optionEntries.forEach((entry, idx) => {
+      entry.row.classList.toggle('is-focused', idx === focusedIdx);
+    });
+    if (focusedIdx >= 0 && optionEntries[focusedIdx]) {
+      optionEntries[focusedIdx].row.scrollIntoView?.({ block: 'nearest' });
+    }
+  };
+
+  const syncSelectionUi = (id) => {
+    selectedThemeId = id;
+    const meta = allThemes.find((th) => th.id === id) || THEMES[0];
+    triggerChipHost.replaceChildren(buildThemeChip(meta));
+    triggerName.textContent = meta.label;
+    if (meta.custom) {
+      triggerTag.hidden = false;
+      triggerTag.textContent = meta.version ? `v${meta.version}` : t('themeStore.customBadge');
+    } else {
+      triggerTag.hidden = true;
+      triggerTag.textContent = '';
+    }
+    currentOps.hidden = !meta.custom;
+    for (const entry of optionEntries) {
+      const on = entry.theme.id === meta.id;
+      entry.row.classList.toggle('is-on', on);
+      entry.main.setAttribute('aria-selected', on ? 'true' : 'false');
+      entry.check.textContent = on ? '✓' : '';
+    }
+  };
+
+  const closeDropdown = ({ restoreFocus = false } = {}) => {
+    if (!isOpen) return;
+    isOpen = false;
+    focusedIdx = -1;
+    dropdown.classList.remove('is-open');
+    popover.hidden = true;
+    trigger.setAttribute('aria-expanded', 'false');
+    paintFocused();
+    if (restoreFocus) trigger.focus();
+  };
+
+  const openDropdown = () => {
+    if (isOpen) return;
+    isOpen = true;
+    dropdown.classList.add('is-open');
+    popover.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    focusedIdx = Math.max(0, optionEntries.findIndex((it) => it.theme.id === selectedThemeId));
+    paintFocused();
+  };
+
+  const chooseTheme = (th) => {
+    applyTheme(th.id);
+    syncSelectionUi(th.id);
+    closeDropdown({ restoreFocus: true });
+  };
+
+  const appendThemeGroup = (label, list, isCustomGroup) => {
+    if (!list.length) return;
+    const groupLabel = document.createElement('div');
+    groupLabel.className = 'menu-theme-group-label';
+    groupLabel.textContent = label;
+    popover.appendChild(groupLabel);
+
+    for (const th of list) {
+      const row = document.createElement('div');
+      row.className = 'menu-theme-option';
+      row.dataset.themeId = th.id;
+
+      const main = document.createElement('button');
+      main.type = 'button';
+      main.className = 'menu-theme-option-main';
+      main.setAttribute('role', 'option');
+      main.setAttribute('aria-selected', 'false');
+
+      const name = document.createElement('span');
+      name.className = 'menu-theme-name';
+      name.textContent = th.label;
+
+      const check = document.createElement('span');
+      check.className = 'menu-theme-check';
+      check.setAttribute('aria-hidden', 'true');
+
+      main.append(buildThemeChip(th), name);
+      if (isCustomGroup && th.version) {
+        const ver = document.createElement('span');
+        ver.className = 'menu-theme-tag';
+        ver.textContent = `v${th.version}`;
+        main.appendChild(ver);
+      }
+      main.appendChild(check);
+      main.addEventListener('click', () => chooseTheme(th));
+
+      row.appendChild(main);
+
+      if (isCustomGroup) {
+        const ops = document.createElement('div');
+        ops.className = 'menu-theme-option-ops';
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'menu-custom-op-btn';
+        editBtn.textContent = t('themeMenu.edit');
+        editBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          closeDropdown();
+          close();
+          run(`theme-edit:${th.id}`);
+        });
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'menu-custom-op-btn is-danger';
+        delBtn.textContent = t('themeMenu.delete');
+        delBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          closeDropdown();
+          run(`theme-delete:${th.id}`);
+        });
+        ops.append(editBtn, delBtn);
+        row.appendChild(ops);
+      }
+
+      const idx = optionEntries.length;
+      row.addEventListener('mouseenter', () => {
+        if (!isOpen) return;
+        focusedIdx = idx;
+        paintFocused();
+      });
+
+      optionEntries.push({ theme: th, row, main, check });
+      popover.appendChild(row);
+    }
+  };
+
+  appendThemeGroup(t('themeMenu.builtinGroup'), THEMES, false);
+  if (customThemes.length) {
+    appendThemeGroup(t('themeMenu.customGroup'), customThemes, true);
+  }
+
+  trigger.addEventListener('click', () => {
+    if (isOpen) closeDropdown();
+    else openDropdown();
+  });
+
+  dropdown.addEventListener('keydown', (e) => {
+    if (!isOpen) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        e.stopPropagation();
+        openDropdown();
+      }
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!optionEntries.length) return;
+      const delta = e.key === 'ArrowDown' ? 1 : -1;
+      focusedIdx = (focusedIdx + delta + optionEntries.length) % optionEntries.length;
+      paintFocused();
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      if (document.activeElement?.closest('.menu-theme-option-ops')) return;
+      if (focusedIdx >= 0 && optionEntries[focusedIdx]) {
+        e.preventDefault();
+        e.stopPropagation();
+        chooseTheme(optionEntries[focusedIdx].theme);
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeDropdown({ restoreFocus: true });
+    }
+  });
+
+  if (typeof document !== 'undefined') {
+    const abortCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const listenerOpts = abortCtrl ? { signal: abortCtrl.signal } : undefined;
+    const onOutsideMouseDown = (e) => {
+      if (!dropdown.isConnected) {
+        abortCtrl?.abort();
+        return;
+      }
+      if (isOpen && !dropdown.contains(e.target)) closeDropdown();
+    };
+    const onCloseEvent = () => {
+      if (!dropdown.isConnected) {
+        abortCtrl?.abort();
+        return;
+      }
+      if (isOpen) closeDropdown({ restoreFocus: true });
+    };
+    document.addEventListener('mousedown', onOutsideMouseDown, listenerOpts);
+    document.addEventListener('menu-theme-dropdown:close', onCloseEvent, listenerOpts);
+  }
+
+  dropdown.append(trigger, popover);
+  syncSelectionUi(selectedThemeId);
+  selectRow.append(dropdown, currentOps);
+  swatchCard.appendChild(selectRow);
+
   const customToolbar = document.createElement('div');
-  customToolbar.className = 'menu-custom-theme-bar';
+  customToolbar.className = 'menu-custom-theme-bar menu-theme-actions-bar';
   const galleryBtn = document.createElement('button');
   galleryBtn.type = 'button';
   galleryBtn.className = 'menu-btn is-primary';
@@ -351,65 +592,15 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     run(`theme-export:${getAppearance().theme}`);
   });
   customToolbar.append(galleryBtn, newCustomBtn, importCssBtn, exportCurBtn);
-  customCard.appendChild(customToolbar);
+  swatchCard.appendChild(customToolbar);
 
-  if (customThemes.length) {
-    const customGrid = document.createElement('div');
-    customGrid.className = 'menu-theme-grid menu-custom-theme-grid';
-    for (const th of customThemes) {
-      const [paper, accent, ink] = th.swatch;
-      const item = document.createElement('div');
-      item.className = 'menu-custom-theme-item';
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'menu-theme-swatch-btn menu-custom-swatch-btn' + (th.id === prefs.theme ? ' is-on' : '');
-      const chip = document.createElement('span');
-      chip.className = 'menu-theme-chip';
-      chip.style.background = paper;
-      chip.style.color = ink;
-      const dot = document.createElement('i');
-      dot.style.background = accent;
-      chip.append(dot, document.createTextNode('Aa'));
-      const name = document.createElement('span');
-      name.className = 'menu-theme-name';
-      name.textContent = th.label;
-      btn.append(chip, name);
-      btn.addEventListener('click', () => {
-        applyTheme(th.id);
-        page.querySelectorAll('.menu-theme-swatch-btn').forEach((el) => el.classList.remove('is-on'));
-        btn.classList.add('is-on');
-      });
-
-      const ops = document.createElement('div');
-      ops.className = 'menu-custom-theme-ops';
-      const editBtn = document.createElement('button');
-      editBtn.type = 'button';
-      editBtn.className = 'menu-custom-op-btn';
-      editBtn.textContent = t('themeMenu.edit');
-      editBtn.addEventListener('click', () => {
-        close();
-        run(`theme-edit:${th.id}`);
-      });
-      const delBtn = document.createElement('button');
-      delBtn.type = 'button';
-      delBtn.className = 'menu-custom-op-btn is-danger';
-      delBtn.textContent = t('themeMenu.delete');
-      delBtn.addEventListener('click', () => {
-        run(`theme-delete:${th.id}`);
-      });
-      ops.append(editBtn, delBtn);
-
-      item.append(btn, ops);
-      customGrid.appendChild(item);
-    }
-    customCard.appendChild(customGrid);
-  } else {
+  if (!customThemes.length) {
     const emptyNote = document.createElement('p');
     emptyNote.className = 'menu-card-note';
     emptyNote.textContent = t('themeMenu.customEmpty');
-    customCard.appendChild(emptyNote);
+    swatchCard.appendChild(emptyNote);
   }
-  page.appendChild(customCard);
+  page.appendChild(swatchCard);
 
   // 3. 字体与版面卡片
   const typoCard = makeCard(t('menuGroup.typography'));

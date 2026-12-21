@@ -2,8 +2,13 @@
  * 通用弹层底座（openSheet / closeSettings）、主题商店与许可弹窗（从 runtime.js 抽离）。
  * 原独立「设置」页与「图床设置」弹窗已拆分整合进功能菜单（文件 / 视图 / 图片 / 主题）。
  */
-import { applyTheme, currentThemeId, getAllThemes, reloadCustomThemes, setThemePreview } from './theme.js';
-import { renderThemeGalleryTab } from './theme-gallery.js';
+import { applyTheme, currentThemeId, getAllThemes, reloadCustomThemes } from './theme.js';
+import {
+  getActiveGalleryPreview,
+  hideGalleryPreviewDock,
+  renderThemeGalleryTab,
+  showGalleryPreviewDock,
+} from './theme-gallery.js';
 import { t } from '../i18n.js';
 
 const LICENSE_TEXT = [
@@ -126,13 +131,13 @@ export function createSettingsModal({
   function openThemeStore({ initialTab = "installed" } = {}) {
     let activeTab = initialTab === "gallery" ? "gallery" : "installed";
     let galleryHandle = null;
+    hideGalleryPreviewDock();
 
     const cleanupGallery = () => {
       if (galleryHandle) {
         galleryHandle.destroy();
         galleryHandle = null;
       }
-      setThemePreview(null);
     };
 
     const renderBody = (body) => {
@@ -278,6 +283,8 @@ export function createSettingsModal({
         galleryHandle = renderThemeGalleryTab(panelHost, {
           flash,
           onInstalledChange: () => updateTabLabels(),
+          onMinimizeForPreview: () => closeSettings(),
+          onReopenGallery: () => openThemeStore({ initialTab: "gallery" }),
         });
       };
 
@@ -301,7 +308,15 @@ export function createSettingsModal({
 
     openSheet(t("themeStore.title"), renderBody, {
       wide: true,
-      onClose: cleanupGallery,
+      onClose: () => {
+        cleanupGallery();
+        if (getActiveGalleryPreview()) {
+          showGalleryPreviewDock({
+            flash,
+            onReopenGallery: () => openThemeStore({ initialTab: "gallery" }),
+          });
+        }
+      },
     });
   }
 
