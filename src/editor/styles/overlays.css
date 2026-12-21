@@ -2073,9 +2073,14 @@ body[data-mode="dark"] .settings-btn.is-primary {
 }
 
 .tg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: 32px;
+  margin-top: 0;
   padding: 0 11px;
   font-size: 12px;
+  line-height: 1;
 }
 
 .tg-btn.is-active {
@@ -2175,7 +2180,6 @@ body[data-mode="dark"] .settings-btn.is-primary {
 }
 
 .tg-preview-dock .tg-btn {
-  margin-top: 0;
   height: 28px;
   padding: 0 10px;
   font-size: 12px;
