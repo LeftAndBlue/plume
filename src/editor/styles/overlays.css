@@ -2061,6 +2061,8 @@ body[data-mode="dark"] .settings-btn.is-primary {
 
 .tg-segmented {
   display: inline-flex;
+  align-items: center;
+  height: 32px;
   padding: 2px;
   border-radius: 8px;
   border: 1px solid var(--border);
@@ -2085,6 +2087,7 @@ body[data-mode="dark"] .settings-btn.is-primary {
   font-weight: 600;
 }
 
+.settings-btn.tg-btn,
 .tg-btn {
   display: inline-flex;
   align-items: center;
@@ -2092,6 +2095,7 @@ body[data-mode="dark"] .settings-btn.is-primary {
   height: 32px;
   margin-top: 0;
   padding: 0 11px;
+  border-radius: 8px;
   font-size: 12px;
   line-height: 1;
 }
@@ -2429,6 +2433,7 @@ body[data-mode="dark"] .settings-btn.is-primary {
 .tg-card-actions .tg-btn {
   height: 26px;
   padding: 0 9px;
+  border-radius: 6px;
   font-size: 11.5px;
   white-space: nowrap;
 }
