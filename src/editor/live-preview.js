@@ -147,12 +147,27 @@ function orderedNumber(doc, lineNo, width, depth = 0) {
   let n = 1;
   for (let k = lineNo - 1; k >= 1; k--) {
     const t = doc.line(k).text;
-    if (!t.trim()) break; // 空行 = 列表断开（宽松写法另有实现，这里按严格列表算）
+    if (!t.trim()) break; // 空行 = 列表断开（兜底逻辑按严格列表算；正常路径由 AST 缓存处理宽松列表）
     const info = listLineInfo(t);
-    if (!info) break; // 不是列表项：上一行是段落/标题/围栏，列表到此为止
+    if (!info) {
+      // 非列表标记行：若处于同一引用层且缩进更深，视为当前列表项的续行继续向上找
+      const quote = /^[ \t]{0,3}((?:>[ \t]?)+)/.exec(t);
+      let lineDepth = 0;
+      if (quote) for (const c of quote[1]) if (c === '>') lineDepth++;
+      if (lineDepth !== depth) break;
+      const contentStart = quote ? quote[0].length : 0;
+      const lead = /^[ \t]*/.exec(t.slice(contentStart))[0];
+      let leadWidth = 0;
+      for (const c of lead) leadWidth += c === '\t' ? 4 : 1;
+      if (leadWidth > width && t.slice(contentStart).trim()) continue;
+      break;
+    }
     if (info.depth !== depth) break; // 引用内外、不同引用层级不能混成同一组编号
     if (info.width < width) break; // 撞到上一级 → 本列表从这一项开始
-    if (info.width === width && info.ordered) n++; // 只数同级的数字项；子项与无序项不计
+    if (info.width === width) {
+      if (info.ordered) n++; // 只数同级的数字项；子项不计
+      else break; // 同级无序列表打断有序列表编号
+    }
   }
   return n;
 }
@@ -367,6 +382,28 @@ export function buildInline(view, screenWindow = null) {
   const treeImages = [];
   // 语法树已经隐藏过 `>` 标记的行号：避免长文档末尾未解析区域漏藏，也避免重复添加 replace 区间
   const quoteMarkLines = new Set();
+  // 已处理过续行缩进的列表续行行号：防止跨 visibleRanges 重复装饰
+  const listContLines = new Set();
+  // 按 OrderedList AST 节点缓存直接子 ListItem 的 1-based 序号（兼容续行、空行与嵌套子块）
+  const orderedListIndexCache = new Map();
+  const getOrderedListIndex = (listItemNode) => {
+    const ol = listItemNode?.parent;
+    if (!ol || ol.name !== 'OrderedList') return 0;
+    const key = `${ol.from}:${ol.to}`;
+    let map = orderedListIndexCache.get(key);
+    if (!map) {
+      map = new Map();
+      let idx = 0;
+      for (let child = ol.firstChild; child; child = child.nextSibling) {
+        if (child.name === 'ListItem') {
+          idx++;
+          map.set(child.from, idx);
+        }
+      }
+      orderedListIndexCache.set(key, map);
+    }
+    return map.get(listItemNode.from) || 0;
+  };
 
   /* 专注模式：除当前段落外整体淡出（按真实可视区判定，光标离屏时自动聚焦屏幕中央段落） */
   const codeFences = getCodeFences(state);
@@ -486,6 +523,35 @@ export function buildInline(view, screenWindow = null) {
             const nextNo = endLine.number + 1;
             const nextIsBlank = nextNo <= doc.lines && !doc.line(nextNo).text.trim();
             if (!isQuoteLast && !nextIsBlank) addLine(endLine.number, 'cm-para-last');
+          } else if (parent && parent.name === 'ListItem') {
+            // 列表项续行与所属列表项正文左缘对齐（普通列表与引用块内列表共用 --list-indent）
+            const itemStartLine = doc.lineAt(parent.from);
+            if (!bareMarkLine(itemStartLine)) {
+              const itemInfo = listLineInfo(itemStartLine.text);
+              const indentEm = ((itemInfo ? itemInfo.width : 0) * 0.75 + 1.5).toFixed(2);
+              const endLineNo = doc.lineAt(to > from ? to - 1 : from).number;
+              const startLineNo = Math.max(doc.lineAt(from).number, itemStartLine.number + 1);
+              for (let ln = startLineNo; ln <= endLineNo; ln++) {
+                if (listContLines.has(ln) || tableLines.has(ln)) continue;
+                const cl = doc.line(ln);
+                if (cl.from < range.from || cl.from > range.to) continue;
+                const qPrefix = /^[ \t]{0,3}((?:>[ \t]?)+)/.exec(cl.text);
+                const cStart = qPrefix ? qPrefix[0].length : 0;
+                const rest = cl.text.slice(cStart);
+                if (!rest.trim()) continue;
+                listContLines.add(ln);
+                addLine(ln, 'cm-li-cont');
+                deco.push(
+                  Decoration.line({
+                    attributes: {
+                      style: `--list-indent:${indentEm}em;padding-left:calc(var(--gutter-x, 40px) + ${indentEm}em)`,
+                    },
+                  }).range(cl.from)
+                );
+                const lead = /^[ \t]+/.exec(rest);
+                if (lead) hide(cl.from + cStart, cl.from + cStart + lead[0].length);
+              }
+            }
           }
         }
 
@@ -744,7 +810,8 @@ export function buildInline(view, screenWindow = null) {
             return;
           }
           if (/^\d/.test(t)) {
-            const shown = orderedNumber(doc, line.number, w, depth) + t.slice(-1);
+            const astIdx = getOrderedListIndex(node.parent);
+            const shown = (astIdx > 0 ? astIdx : orderedNumber(doc, line.number, w, depth)) + t.slice(-1);
             deco.push(Decoration.replace({ widget: new TextWidget(shown, 'cm-ordered-num') }).range(from, to));
             return;
           }

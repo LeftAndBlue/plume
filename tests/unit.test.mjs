@@ -6927,3 +6927,95 @@ test('菜单、命令面板动态暴露 Pandoc 导入与自定义导出预设，
     assert.equal(count, 2, `i18n.js 应同时在中英文里定义 ${key}（当前出现 ${count} 次）`);
   }
 });
+
+test('有序列表实时预览：缩进续行、宽松空行、嵌套子列表、无序打断与引用内续行编号准确', () => {
+  const collectOrdered = (doc) => {
+    const st = EditorState.create({
+      doc,
+      selection: { anchor: 0 },
+      extensions: [markdown({ base: markdownLanguage })],
+    });
+    const r = buildInline({ state: st, visibleRanges: [{ from: 0, to: doc.length }] });
+    const nums = [];
+    const lineStyles = new Map();
+    const hides = [];
+    const it = r.deco.iter();
+    while (it.value) {
+      const spec = it.value.spec;
+      const ln = st.doc.lineAt(it.from).number;
+      if (spec.widget && spec.widget.cls === 'cm-ordered-num') {
+        nums.push({ line: ln, text: spec.widget.text });
+      }
+      if (spec.attributes && spec.attributes.style) {
+        lineStyles.set(ln, (lineStyles.get(ln) || '') + spec.attributes.style);
+      }
+      if (!spec.widget && !spec.class && !spec.attributes && it.to > it.from) {
+        hides.push({ line: ln, text: st.doc.sliceString(it.from, it.to) });
+      }
+      it.next();
+    }
+    return { nums, lineStyles, hides };
+  };
+
+  // 1. 带缩进续行的有序列表（复现截图样例）
+  const wrapped = [
+    '1. **异步解耦**',
+    '   用户下单后，订单服务只需向 RabbitMQ 发送一条 `order.created` 消息即可立即返回响应。',
+    '2. **削峰填谷**',
+    '   秒杀、抢购、大促等突发流量涌入时，先将请求快速写入队列缓冲。',
+    '3. **系统间事件广播与最终一致性**',
+    '   借助 Fanout / Topic 交换机将领域事件一次发布、多方订阅。',
+  ].join('\n');
+  const r1 = collectOrdered(wrapped);
+  assert.deepEqual(
+    r1.nums.map((x) => x.text),
+    ['1.', '2.', '3.'],
+    '带缩进续行的有序列表必须连续编号为 1. / 2. / 3.',
+  );
+  for (const contLn of [2, 4, 6]) {
+    assert.ok(
+      (r1.lineStyles.get(contLn) || '').includes('--list-indent:1.50em'),
+      `第 ${contLn} 行续行必须与列表正文左缘对齐`,
+    );
+    assert.ok(
+      r1.hides.some((h) => h.line === contLn && /^[ \t]+$/.test(h.text)),
+      `第 ${contLn} 行续行应隐藏前导缩进空白`,
+    );
+  }
+
+  // 2. 宽松有序列表（项间有空行）
+  const loose = '1. 第一项\n\n2. 第二项\n\n3. 第三项';
+  const r2 = collectOrdered(loose);
+  assert.deepEqual(r2.nums.map((x) => x.text), ['1.', '2.', '3.']);
+
+  // 3. 嵌套子列表（外层有序 + 内层有序且源码首项写 4.）
+  const nested = '1. 外层一\n   4. 内层一\n   9. 内层二\n   - 无序子项\n2. 外层二';
+  const r3 = collectOrdered(nested);
+  assert.deepEqual(r3.nums.map((x) => x.text), ['1.', '1.', '2.', '2.']);
+
+  // 4. 同级无序列表打断有序列表
+  const broken = '1. A\n- B\n1. C';
+  const r4 = collectOrdered(broken);
+  assert.deepEqual(r4.nums.map((x) => x.text), ['1.', '1.']);
+
+  // 5. 引用块内带续行的有序列表
+  const quoted = '> 1. A\n>    续行\n> 2. B';
+  const r5 = collectOrdered(quoted);
+  assert.deepEqual(r5.nums.map((x) => x.text), ['1.', '2.']);
+});
+
+test('Windows NSIS 安装程序与卸载程序图标已配置且文件存在', () => {
+  const confPath = path.join(ROOT, 'src-tauri/tauri.conf.json');
+  const conf = JSON.parse(fs.readFileSync(confPath, 'utf8'));
+  const nsis = conf?.bundle?.windows?.nsis;
+  assert.ok(nsis?.installerIcon, 'bundle.windows.nsis.installerIcon 必须显式配置');
+  assert.ok(nsis?.uninstallerIcon, 'bundle.windows.nsis.uninstallerIcon 必须显式配置');
+  assert.ok(
+    fs.existsSync(path.join(ROOT, 'src-tauri', nsis.installerIcon)),
+    `installerIcon 文件不存在: ${nsis.installerIcon}`,
+  );
+  assert.ok(
+    fs.existsSync(path.join(ROOT, 'src-tauri', nsis.uninstallerIcon)),
+    `uninstallerIcon 文件不存在: ${nsis.uninstallerIcon}`,
+  );
+});
