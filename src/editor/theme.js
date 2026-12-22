@@ -44,6 +44,7 @@ const DEFAULT_PREFS = {
   exportTemplate: 'doc',
 };
 
+const FONT_STYLE_SET = new Set(['theme', 'sans', 'serif', 'custom']);
 const HEADING_STYLE_SET = new Set(['default', 'underline', 'bar', 'pill', 'editorial']);
 const TABLE_STYLE_SET = new Set(['default', 'minimal', 'academic']);
 const HR_STYLE_SET = new Set(['default', 'gradient', 'dots']);
@@ -357,6 +358,12 @@ function loadAppearance() {
     currentPrefs = { ...DEFAULT_PREFS };
   }
   if (!hasThemeId(currentPrefs.theme)) currentPrefs.theme = 'white';
+  if (
+    !FONT_STYLE_SET.has(currentPrefs.fontStyle) ||
+    (currentPrefs.fontStyle === 'custom' && !String(currentPrefs.fontFamily || '').trim())
+  ) {
+    currentPrefs.fontStyle = 'theme';
+  }
   if (!saved || saved.lineHeight == null) {
     const density = DENSITY_MAP[currentPrefs.density] || DENSITY_MAP.comfortable;
     currentPrefs.lineHeight = Number(density.lineHeight);
@@ -416,7 +423,9 @@ export async function applyTheme(id, { silent = false } = {}) {
     previewState = null;
     setStyleText('plume_theme_preview_css', '');
   }
-  updateAppearance({ theme: id });
+  const keepCustomFont =
+    currentPrefs.fontStyle === 'custom' && !!String(currentPrefs.fontFamily || '').trim();
+  updateAppearance(keepCustomFont ? { theme: id } : { theme: id, fontStyle: 'theme' });
   if (hadPreview) dispatchThemePreviewChange();
   if (!silent) document.dispatchEvent(new CustomEvent('theme-change', { detail: { id } }));
 }

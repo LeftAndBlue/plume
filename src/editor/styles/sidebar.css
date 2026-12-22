@@ -328,7 +328,7 @@
 }
 
 .ft-row.is-split {
-  background: var(--hover-bg, rgba(128, 128, 128, 0.08));
+  background: var(--chrome-hover);
   box-shadow: inset 2px 0 0 var(--accent);
 }
 

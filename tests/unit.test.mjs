@@ -6366,6 +6366,27 @@ test('方向 4：Mermaid 主题色板引擎与编辑器/导出隔离初始化', 
     }
   }
 
+  assert.notEqual(resolved.fontFamily, 'inherit');
+  assert.equal(resolved.fontFamily, resolved.themeVariables.fontFamily);
+  assert.equal(resolved.fontFamily.includes('var('), false);
+
+  const serifCfg = buildMermaidThemeConfig({
+    themeId: 'alpha-test',
+    dark: false,
+    vars: {
+      '--bg': '#ffffff',
+      '--bg-soft': '#f2f4f8',
+      '--quote-bg': 'var(--bg-soft)',
+      '--border': 'rgba(0, 0, 0, 0.12)',
+      '--accent': '#4870ac',
+      '--font-body': 'var(--font-serif)',
+      '--font-serif': '"Georgia", serif',
+    },
+  });
+  assert.equal(serifCfg.fontFamily, '"Georgia", serif');
+  assert.equal(serifCfg.themeVariables.fontFamily, '"Georgia", serif');
+  assert.notEqual(serifCfg.key, resolved.key, '字体变化必须更新缓存 key');
+
   // 编辑器（深色）与 PDF 导出（浅色）交替调用必须重新 initialize，不能互相污染
   const calls = [];
   const fakeMermaid = { initialize: (opts) => calls.push(opts) };
@@ -6377,6 +6398,9 @@ test('方向 4：Mermaid 主题色板引擎与编辑器/导出隔离初始化', 
   assert.equal(calls[0].themeVariables.darkMode, true);
   assert.equal(calls[1].themeVariables.darkMode, false);
   assert.equal(calls[2].themeVariables.darkMode, true);
+  assert.equal(calls[0].fontFamily, calls[0].themeVariables.fontFamily);
+  assert.equal(calls[1].fontFamily, calls[1].themeVariables.fontFamily);
+  assert.equal(calls[2].fontFamily, calls[2].themeVariables.fontFamily);
 });
 
 test('方向 3：图片自动图注判定与导出 <figure><figcaption> 转换', () => {

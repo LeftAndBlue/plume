@@ -1,5 +1,5 @@
 import { EditorView, WidgetType } from '@codemirror/view';
-import { applyMermaidThemeConfig, readCurrentMermaidThemeConfig } from './mermaid-theme.js';
+import { applyMermaidThemeConfig, readCurrentMermaidThemeConfig, waitForDocumentFontsReady } from './mermaid-theme.js';
 import { footnoteDef } from './rich-doc.js';
 import { mountInteractiveMermaid } from './widgets/mermaid-viewer.js';
 import { blinkLine } from './widgets/widget-utils.js';
@@ -10,7 +10,7 @@ function loadMermaid() {
   if (!mermaidPromise) {
     mermaidPromise = import('mermaid').then((mod) => {
       const mermaid = mod.default;
-      mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', fontFamily: 'inherit' });
+      mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' });
       return mermaid;
     });
   }
@@ -77,6 +77,7 @@ function enqueueMermaidRender(code, config) {
     const hit = mermaidSvgCache.get(cacheKey);
     if (hit) return hit;
     const mermaid = await loadMermaid();
+    await waitForDocumentFontsReady();
     applyMermaidThemeConfig(mermaid, cfg, {
       scope: 'editor',
       extra: {
@@ -94,7 +95,8 @@ function enqueueMermaidRender(code, config) {
     // 表现为滚动经过流程图时状态栏上移、窗口底部多出一块空白。
     const scratch = document.createElement('div');
     scratch.style.cssText =
-      'position:fixed;left:-10000px;top:0;width:1200px;visibility:hidden;pointer-events:none;';
+      'position:fixed;left:-10000px;top:0;width:1200px;visibility:hidden;pointer-events:none;font-size:16px;line-height:1.4;letter-spacing:0;';
+    scratch.style.fontFamily = cfg.fontFamily;
     document.body.appendChild(scratch);
     try {
       const id = 'mmd-' + ++mermaidSeq;

@@ -1136,6 +1136,9 @@ body > div[id^="dmermaid"] {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  font-size: 16px;
+  line-height: 1.4;
+  letter-spacing: 0;
   cursor: grab;
   user-select: none;
   -webkit-user-select: none;
@@ -2044,7 +2047,8 @@ body[data-mode="dark"] .settings-btn.is-primary {
 }
 
 .tg-search {
-  flex: 1 1 200px;
+  flex: 1 1 150px;
+  min-width: 120px;
   height: 32px;
   padding: 0 10px;
   border: 1px solid var(--border);
@@ -2060,6 +2064,7 @@ body[data-mode="dark"] .settings-btn.is-primary {
 }
 
 .tg-segmented {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   height: 32px;
@@ -2089,6 +2094,7 @@ body[data-mode="dark"] .settings-btn.is-primary {
 
 .settings-btn.tg-btn,
 .tg-btn {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2098,6 +2104,7 @@ body[data-mode="dark"] .settings-btn.is-primary {
   border-radius: 8px;
   font-size: 12px;
   line-height: 1;
+  white-space: nowrap;
 }
 
 .tg-btn.is-active {
@@ -2436,6 +2443,22 @@ body[data-mode="dark"] .settings-btn.is-primary {
   border-radius: 6px;
   font-size: 11.5px;
   white-space: nowrap;
+}
+
+.tg-card-actions .settings-btn.is-primary.tg-btn {
+  background: transparent;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.tg-card-actions .settings-btn.is-primary.tg-btn:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+body[data-mode="dark"] .tg-card-actions .settings-btn.is-primary.tg-btn:hover:not(:disabled) {
+  color: var(--bg);
 }
 
 .tg-card-actions .tg-btn-del {

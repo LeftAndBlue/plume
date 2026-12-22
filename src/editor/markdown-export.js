@@ -8,6 +8,7 @@ import {
   applyMermaidThemeConfig,
   buildMermaidThemeConfig,
   resolveMermaidThemeConfigFromCss,
+  waitForDocumentFontsReady,
 } from './mermaid-theme.js';
 import { applyHeadingNumbersToHtml } from './outline.js';
 import { DARK_THEME_IDS } from './theme-catalog.js';
@@ -143,8 +144,23 @@ export async function exportHtmlReady(markdown, options = {}) {
         exportMermaidPromise = import('mermaid').then((mod) => mod.default);
       }
       const mermaid = await exportMermaidPromise;
+      await waitForDocumentFontsReady();
       applyMermaidThemeConfig(mermaid, cfg, { scope: 'export' });
-      const { svg } = await mermaid.render('markline-export-' + ++exportMermaidSeq, code);
+      const id = 'markline-export-' + ++exportMermaidSeq;
+      if (typeof document !== 'undefined' && document.body) {
+        const scratch = document.createElement('div');
+        scratch.style.cssText =
+          'position:fixed;left:-10000px;top:0;width:1200px;visibility:hidden;pointer-events:none;font-size:16px;line-height:1.4;letter-spacing:0;';
+        scratch.style.fontFamily = cfg.fontFamily;
+        document.body.appendChild(scratch);
+        try {
+          const { svg } = await mermaid.render(id, code, scratch);
+          return svg;
+        } finally {
+          scratch.remove();
+        }
+      }
+      const { svg } = await mermaid.render(id, code);
       return svg;
     });
   for (const block of blocks) {

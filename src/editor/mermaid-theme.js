@@ -48,11 +48,39 @@ function normalizeColor(val, fallback, bgHex = '#ffffff', vars = null) {
   return fallback;
 }
 
+const DEFAULT_MERMAID_FONT_FAMILY =
+  '-apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", sans-serif';
+
+export function resolveMermaidFontFamily(vars = {}, explicitFont = '') {
+  const candidates = [explicitFont, vars?.['--font-body'], vars?.['--font-ui']];
+  for (const raw of candidates) {
+    const resolved = resolveVarRef(raw, vars).trim();
+    if (!resolved) continue;
+    if (/^inherit$/i.test(resolved)) continue;
+    if (resolved.includes('var(')) continue;
+    return resolved;
+  }
+  return DEFAULT_MERMAID_FONT_FAMILY;
+}
+
+export async function waitForDocumentFontsReady(timeoutMs = 2000) {
+  if (typeof document === 'undefined' || !document.fonts?.ready) return;
+  try {
+    await Promise.race([
+      document.fonts.ready,
+      new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
+  } catch {
+    /* ignore */
+  }
+}
+
 /**
  * 纯函数：根据主题元信息与 CSS 变量构造 Mermaid 初始化配置和缓存指纹。
  */
-export function buildMermaidThemeConfig({ themeId = 'white', dark = false, vars = {} } = {}) {
+export function buildMermaidThemeConfig({ themeId = 'white', dark = false, vars = {}, fontFamily = '' } = {}) {
   const isDark = !!dark;
+  const resolvedFont = resolveMermaidFontFamily(vars, fontFamily);
   const fallbackBg = isDark ? '#1c2028' : '#ffffff';
   const bg = normalizeColor(vars['--bg'], fallbackBg, fallbackBg, vars);
   const bgSoft = normalizeColor(vars['--bg-soft'], isDark ? '#161920' : '#f4f6f8', bg, vars);
@@ -77,7 +105,7 @@ export function buildMermaidThemeConfig({ themeId = 'white', dark = false, vars 
   const themeVariables = {
     darkMode: isDark,
     background: bg,
-    fontFamily: 'inherit',
+    fontFamily: resolvedFont,
     primaryColor: nodeBg,
     primaryTextColor: heading,
     primaryBorderColor: accentBorder,
@@ -129,12 +157,13 @@ export function buildMermaidThemeConfig({ themeId = 'white', dark = false, vars 
     cScale3: mixHex(bg, synFunc, isDark ? 0.18 : 0.1, bgSoft),
   };
 
-  const key = `${themeId}:${isDark ? 'dark' : 'light'}:${bg}:${accent}:${text}:${border}`;
+  const key = `${themeId}:${isDark ? 'dark' : 'light'}:${bg}:${accent}:${text}:${border}:${resolvedFont}`;
 
   return {
     key,
     dark: isDark,
     theme: 'base',
+    fontFamily: resolvedFont,
     themeVariables,
   };
 }
@@ -152,6 +181,10 @@ const MERMAID_VAR_NAMES = [
   '--syn-func',
   '--syn-string',
   '--syn-const',
+  '--font-body',
+  '--font-sans',
+  '--font-serif',
+  '--font-ui',
 ];
 
 /** 从当前文档 DOM 读取计算后的主题变量，生成实时 Mermaid 配置。 */
@@ -191,7 +224,7 @@ export function applyMermaidThemeConfig(mermaid, cfg, { scope = 'editor', extra 
     securityLevel: 'strict',
     theme: resolved.theme,
     themeVariables: resolved.themeVariables,
-    fontFamily: 'inherit',
+    fontFamily: resolved.fontFamily || DEFAULT_MERMAID_FONT_FAMILY,
     ...extra,
   });
   lastAppliedMermaidSig = sig;

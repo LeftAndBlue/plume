@@ -58,7 +58,7 @@ const APPEARANCE_PRESETS = [
     labelKey: 'preset.tech',
     subKey: 'preset.techSub',
     patch: {
-      fontStyle: 'sans',
+      fontStyle: 'theme',
       fontSize: 15,
       density: 'compact',
       lineHeight: 1.65,
@@ -148,14 +148,14 @@ export function buildPaletteCommands() {
   return [...base, ...presetCmds, ...themeCmds];
 }
 
-function makeCard(title, subtitle) {
-  const card = document.createElement('section');
-  card.className = 'menu-card';
+function addSectionCard(host, title, subtitle) {
+  const section = document.createElement('section');
+  section.className = 'menu-section';
   if (title) {
     const head = document.createElement('div');
-    head.className = 'menu-card-head';
+    head.className = 'menu-section-head';
     const h = document.createElement('h3');
-    h.className = 'menu-card-title';
+    h.className = 'menu-group-label';
     h.textContent = title;
     head.appendChild(h);
     if (subtitle) {
@@ -164,9 +164,41 @@ function makeCard(title, subtitle) {
       sub.textContent = subtitle;
       head.appendChild(sub);
     }
-    card.appendChild(head);
+    section.appendChild(head);
   }
+  const card = document.createElement('div');
+  card.className = 'menu-card';
+  section.appendChild(card);
+  host.appendChild(section);
   return card;
+}
+
+function makeHelpTip(detailText) {
+  const tip = document.createElement('span');
+  tip.className = 'menu-help-tip';
+  tip.tabIndex = 0;
+  tip.setAttribute('role', 'button');
+  tip.setAttribute('aria-label', t('images.helpAria'));
+  tip.textContent = '?';
+  const pop = document.createElement('span');
+  pop.className = 'menu-help-pop';
+  pop.setAttribute('role', 'tooltip');
+  pop.textContent = detailText;
+  tip.appendChild(pop);
+  tip.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  return tip;
+}
+
+function attachHelpTip(row, detailText) {
+  const label = row.querySelector('.menu-form-label');
+  if (!label || !detailText) return;
+  const wrap = document.createElement('span');
+  wrap.className = 'menu-form-label-wrap';
+  label.replaceWith(wrap);
+  wrap.append(label, makeHelpTip(detailText));
 }
 
 function makeSelectRow(label, options, current, onPick) {
@@ -210,13 +242,20 @@ function makeRangeRow(label, { value, min, max, step, suffix = '', format }, onI
   input.max = String(max);
   input.step = String(step);
   input.value = String(value);
+  const syncPct = (v) => {
+    const span = max - min;
+    const pct = span > 0 ? Math.min(100, Math.max(0, ((Number(v) - min) / span) * 100)) : 0;
+    input.style.setProperty('--range-pct', `${pct}%`);
+  };
+  syncPct(value);
   input.addEventListener('input', () => {
     const num = Number(input.value);
     readout.textContent = fmt(num);
+    syncPct(num);
     onInput(num);
   });
   row.append(top, input);
-  return { row, input, readout };
+  return { row, input, readout, syncPct };
 }
 
 function makeToggleRow(label, checked, onChange) {
@@ -263,7 +302,7 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
   page.className = 'menu-page-stack';
 
   // 1. 排版预设卡片
-  const presetCard = makeCard(t('menuGroup.presets'));
+  const presetCard = addSectionCard(page, t('menuGroup.presets'));
   const presetGrid = document.createElement('div');
   presetGrid.className = 'menu-preset-grid';
   for (const preset of APPEARANCE_PRESETS) {
@@ -289,7 +328,6 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     presetGrid.appendChild(btn);
   }
   presetCard.appendChild(presetGrid);
-  page.appendChild(presetCard);
 
   // 2. 主题选择卡片（内置 + 自定义合并为统一分组下拉框）
   const customThemes = getCustomThemes();
@@ -298,7 +336,7 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
   const themeSubtitle = customThemes.length
     ? `${THEMES.length} ${t('menuGroup.themesCount')} · ${t('themeMenu.customCount', { n: customThemes.length })}`
     : `${THEMES.length} ${t('menuGroup.themesCount')}`;
-  const swatchCard = makeCard(t('settings.theme'), themeSubtitle);
+  const swatchCard = addSectionCard(page, t('settings.theme'), themeSubtitle);
 
   const selectRow = document.createElement('div');
   selectRow.className = 'menu-theme-select-row';
@@ -629,10 +667,9 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     emptyNote.textContent = t('themeMenu.customEmpty');
     swatchCard.appendChild(emptyNote);
   }
-  page.appendChild(swatchCard);
 
   // 3. 字体与版面卡片
-  const typoCard = makeCard(t('menuGroup.typography'));
+  const typoCard = addSectionCard(page, t('menuGroup.typography'));
   const typoGrid = document.createElement('div');
   typoGrid.className = 'menu-grid-2';
 
@@ -664,7 +701,9 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     t('settings.fontFamily'),
     { value: prefs.fontFamily || '', placeholder: t('settings.fontFamilyPh') },
     (v) => {
-      const nextStyle = v ? 'custom' : getAppearance().fontStyle;
+      const trimmed = String(v || '').trim();
+      const cur = getAppearance().fontStyle;
+      const nextStyle = trimmed ? 'custom' : cur === 'custom' ? 'theme' : cur;
       updateAppearance({ fontFamily: v, fontStyle: nextStyle });
       fontStyleRow.select.value = nextStyle;
     },
@@ -709,6 +748,7 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     const displayVal = checked ? 100 : savedPct;
     contentWidthRow.input.value = String(displayVal);
     contentWidthRow.readout.textContent = `${displayVal}%`;
+    contentWidthRow.syncPct(displayVal);
     updateAppearance({ pageWidth: checked ? 'full' : 'custom', contentPct: savedPct });
   });
 
@@ -722,10 +762,9 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     pageFullRow.row,
   );
   typoCard.appendChild(typoGrid);
-  page.appendChild(typoCard);
 
   // 3b. 元素与纸面风格卡片（标题装饰、表格样式、分割线、代码块圆点/连字、纸张卡片、自动图注）
-  const styleCard = makeCard(t('menuGroup.elementStyles'));
+  const styleCard = addSectionCard(page, t('menuGroup.elementStyles'));
   const styleGrid = document.createElement('div');
   styleGrid.className = 'menu-grid-2';
 
@@ -784,10 +823,9 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     imageCaptionsRow.row,
   );
   styleCard.appendChild(styleGrid);
-  page.appendChild(styleCard);
 
   // 4. 间距与细节卡片
-  const spacingCard = makeCard(t('menuGroup.spacing'));
+  const spacingCard = addSectionCard(page, t('menuGroup.spacing'));
   const spacingGrid = document.createElement('div');
   spacingGrid.className = 'menu-grid-2';
   const lineHeightRow = makeRangeRow(
@@ -832,7 +870,6 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     pdfPageNumRow.row,
   );
   spacingCard.appendChild(spacingGrid);
-  page.appendChild(spacingCard);
 
   // 5. 底部操作栏
   const actions = document.createElement('div');
@@ -876,7 +913,7 @@ export function renderImageMenuPage(host, { run, close, getImageOps, flash }) {
   page.className = 'menu-page-stack';
 
   // 1. 常用操作卡片
-  const actionCard = makeCard(t('menuGroup.imageActions'));
+  const actionCard = addSectionCard(page, t('menuGroup.imageActions'));
   const actionRow = document.createElement('div');
   actionRow.className = 'menu-action-pills';
   const quickBtns = [
@@ -900,16 +937,17 @@ export function renderImageMenuPage(host, { run, close, getImageOps, flash }) {
     actionRow.appendChild(btn);
   }
   actionCard.appendChild(actionRow);
-  page.appendChild(actionCard);
 
   // 2. 本地图片目录卡片
-  const localCard = makeCard(t('settings.images'));
+  const localCard = addSectionCard(page, t('settings.images'));
   const rawTpl = ops?.rawImageFolderTemplate?.() || ops?.currentImageFolder?.() || '${filename}.assets';
   const preview = document.createElement('p');
-  preview.className = 'menu-card-note';
+  preview.className = 'menu-card-note menu-note-inline';
+  const previewText = document.createElement('span');
+  preview.append(previewText, makeHelpTip(t('settings.imageNote')));
   const updatePreview = () => {
     const cur = ops?.currentImageFolder?.() || 'assets';
-    preview.textContent = `${t('settings.imageNote')} → ${cur}/`;
+    previewText.textContent = `${t('images.localShort')} ${cur}/`;
   };
   const presetBtns = [];
   const syncPresetActive = (val) => {
@@ -955,10 +993,9 @@ export function renderImageMenuPage(host, { run, close, getImageOps, flash }) {
   syncPresetActive(rawTpl);
   updatePreview();
   localCard.append(folderRow.row, presetRow, preview);
-  page.appendChild(localCard);
 
   // 3. 图床与自动上传卡片
-  const hostCard = makeCard(t('images.providerGroup'));
+  const hostCard = addSectionCard(page, t('images.providerGroup'));
   const modeRow = makeSelectRow(
     t('settings.imageUploadMode'),
     [
@@ -969,9 +1006,7 @@ export function renderImageMenuPage(host, { run, close, getImageOps, flash }) {
     ops?.imageUploadMode?.() || 'off',
     (v) => ops?.saveImageSetting?.('imageUploadMode', v),
   );
-  const modeNote = document.createElement('p');
-  modeNote.className = 'menu-card-note';
-  modeNote.textContent = t('images.modeNote');
+  attachHelpTip(modeRow.row, t('images.modeNote'));
 
   const providerBox = document.createElement('div');
   providerBox.className = 'menu-provider-fields';
@@ -981,10 +1016,8 @@ export function renderImageMenuPage(host, { run, close, getImageOps, flash }) {
     { value: ops?.picgoUrl?.() || '', placeholder: DEFAULT_PICGO_URL },
     (v) => ops?.saveImageSetting?.('picgoUrl', v),
   );
-  const picgoNote = document.createElement('p');
-  picgoNote.className = 'menu-card-note';
-  picgoNote.textContent = t('images.picgoNote');
-  picgoWrap.append(picgoRow.row, picgoNote);
+  attachHelpTip(picgoRow.row, t('images.picgoNote'));
+  picgoWrap.append(picgoRow.row);
 
   const easyWrap = document.createElement('div');
   const easyUrlRow = makeTextRow(
@@ -992,15 +1025,17 @@ export function renderImageMenuPage(host, { run, close, getImageOps, flash }) {
     { value: ops?.easyimageUrl?.() || '', placeholder: 'https://img.example.com' },
     (v) => ops?.saveImageSetting?.('easyimageUrl', v),
   );
+  attachHelpTip(easyUrlRow.row, t('images.easyimageNote'));
   const easyTokenRow = makeTextRow(
     t('settings.easyimageToken'),
     { value: ops?.easyimageToken?.() || '', placeholder: t('settings.easyimageTokenPh'), type: 'password' },
     (v) => ops?.saveImageSetting?.('easyimageToken', v),
   );
-  const easyNote = document.createElement('p');
-  easyNote.className = 'menu-card-note';
-  easyNote.textContent = t('images.easyimageNote');
-  easyWrap.append(easyUrlRow.row, easyTokenRow.row, easyNote);
+  easyWrap.append(easyUrlRow.row, easyTokenRow.row);
+
+  const hostShortNote = document.createElement('p');
+  hostShortNote.className = 'menu-card-note';
+  hostShortNote.textContent = t('images.hostShort');
 
   const testState = document.createElement('span');
   testState.className = 'menu-test-state';
@@ -1051,8 +1086,7 @@ export function renderImageMenuPage(host, { run, close, getImageOps, flash }) {
   });
   testRow.append(testBtn, testState);
 
-  hostCard.append(modeRow.row, modeNote, providerRow.row, providerBox, testRow);
-  page.appendChild(hostCard);
+  hostCard.append(modeRow.row, providerRow.row, providerBox, hostShortNote, testRow);
 
   host.appendChild(page);
 }

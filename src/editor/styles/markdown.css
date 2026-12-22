@@ -66,8 +66,8 @@
   font-weight: 700;
   letter-spacing: -0.012em;
   line-height: 1.3;
-  padding-top: 1.15em;
-  padding-bottom: 0.26em;
+  padding-top: 0.95em;
+  padding-bottom: 0.34em;
 }
 
 /* 仅 H1 保留正文栏细分隔线，H2 靠字号与上方大留白建立章节层次，长文更透气。 */
@@ -84,30 +84,32 @@
 .cm-editor .cm-line.cm-h3 {
   font-size: 1.5em;
   line-height: 1.38;
-  padding-top: 0.95em;
-  padding-bottom: 0.2em;
+  padding-top: 0.72em;
+  padding-bottom: 0.36em;
 }
 .cm-editor .cm-line.cm-h4 {
   font-size: 1.25em;
   line-height: 1.45;
-  padding-top: 0.7em;
-  padding-bottom: 0.14em;
+  padding-top: 0.6em;
+  padding-bottom: 0.28em;
 }
 .cm-editor .cm-line.cm-h5 {
   font-size: 1em;
   line-height: 1.5;
-  padding-top: 0.6em;
-  padding-bottom: 0.1em;
+  padding-top: 0.5em;
+  padding-bottom: 0.22em;
 }
 .cm-editor .cm-line.cm-h6 {
   font-size: 1em;
   line-height: 1.5;
-  padding-top: 0.6em;
-  padding-bottom: 0.1em;
+  padding-top: 0.5em;
+  padding-bottom: 0.22em;
   color: var(--text-muted);
 }
 
-.cm-content > .cm-line:first-child.cm-h1 {
+.cm-content > .cm-line:first-child.cm-h1,
+.cm-content > .cm-line:first-child.cm-h2,
+.cm-content > .cm-line:first-child.cm-h3 {
   padding-top: 0.1em;
 }
 
@@ -125,13 +127,13 @@
   );
 }
 :root[data-heading-style="underline"] .cm-editor .cm-line.cm-h2 {
-  padding-bottom: 0.36em;
+  padding-bottom: 0.42em;
 }
 :root[data-heading-style="underline"] .cm-editor .cm-line.cm-h2::after {
   content: "";
   position: absolute;
   left: var(--gutter-x);
-  bottom: 0.04em;
+  bottom: 0.08em;
   width: 44px;
   height: 2.5px;
   border-radius: 2px;
@@ -139,13 +141,13 @@
   pointer-events: none;
 }
 :root[data-heading-style="underline"] .cm-editor .cm-line.cm-h3 {
-  padding-bottom: 0.28em;
+  padding-bottom: 0.42em;
 }
 :root[data-heading-style="underline"] .cm-editor .cm-line.cm-h3::after {
   content: "";
   position: absolute;
   left: var(--gutter-x);
-  bottom: 0.04em;
+  bottom: 0.1em;
   width: 24px;
   height: 2px;
   border-radius: 2px;
@@ -178,8 +180,8 @@
   content: "";
   position: absolute;
   left: var(--gutter-x);
-  top: 1.24em;
-  bottom: 0.3em;
+  top: 1.04em;
+  bottom: 0.38em;
   width: 3.5px;
   border-radius: 2px;
   background: var(--accent);
@@ -195,12 +197,15 @@
   content: "";
   position: absolute;
   left: var(--gutter-x);
-  top: 1.05em;
-  bottom: 0.24em;
+  top: 0.82em;
+  bottom: 0.4em;
   width: 2.5px;
   border-radius: 2px;
   background: color-mix(in srgb, var(--accent) 68%, transparent);
   pointer-events: none;
+}
+:root[data-heading-style="bar"] .cm-content > .cm-line:first-child.cm-h3::after {
+  top: 0.18em;
 }
 
 /* 3. 色块徽章（公众号 / 卡片章节风格，z-index: 0 隔离叠放上下文，保证在纸卡与选区之间） */
@@ -220,8 +225,8 @@
 }
 :root[data-heading-style="pill"] .cm-editor .cm-line.cm-h2 {
   z-index: 0;
-  padding-top: 1.25em;
-  padding-bottom: 0.32em;
+  padding-top: 1.05em;
+  padding-bottom: 0.38em;
   padding-left: calc(var(--gutter-x) + 14px);
   padding-right: calc(var(--gutter-x) + 14px);
 }
@@ -231,8 +236,8 @@
   z-index: -1;
   left: var(--gutter-x);
   right: var(--gutter-x);
-  top: 1.02em;
-  bottom: 0.06em;
+  top: 0.84em;
+  bottom: 0.1em;
   border-left: 3.5px solid var(--accent);
   border-radius: 6px;
   background: var(--accent-soft);
@@ -1173,6 +1178,9 @@
 .cm-mermaid {
   position: relative;
   overflow: hidden;
+  font-size: 16px;
+  line-height: 1.4;
+  letter-spacing: 0;
 }
 
 .cm-mermaid.is-ready {
