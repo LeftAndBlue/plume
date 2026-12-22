@@ -20,6 +20,7 @@ import {
   saveCustomTheme,
   setThemePreview,
 } from './theme.js';
+import { hideThemePreviewDock, showThemePreviewDock } from './theme-preview-dock.js';
 
 function createEl(tag, className, text) {
   const el = document.createElement(tag);
@@ -30,6 +31,10 @@ function createEl(tag, className, text) {
 
 export function openThemeCustomizer({
   openSheet,
+  suspendSheet,
+  resumeSheet,
+  run,
+  isSourceMode,
   flash,
   initialThemeId,
   mode = 'create',
@@ -42,7 +47,7 @@ export function openThemeCustomizer({
 
   const sourceId = initialThemeId || currentThemeId();
   const sourceMeta = getThemeMeta(sourceId) || THEMES[0];
-  const isEdit = mode === 'edit' && !!sourceMeta?.custom;
+  let editing = mode === 'edit' && !!sourceMeta?.custom;
 
   const initialBase = sourceMeta?.custom
     ? (sourceMeta.base || (sourceMeta.dark ? 'night' : 'white'))
@@ -53,23 +58,24 @@ export function openThemeCustomizer({
     : { ...initialBaseVars };
 
   const draft = {
-    id: isEdit ? sourceMeta.id : '',
-    label: isEdit ? sourceMeta.label : `${sourceMeta.label.replace(/（.*?）|\(.*?\)/g, '').trim()} 自定义`,
+    id: editing ? sourceMeta.id : '',
+    label: editing ? sourceMeta.label : `${sourceMeta.label.replace(/（.*?）|\(.*?\)/g, '').trim()} 自定义`,
     base: initialBase,
     dark: !!sourceMeta.dark,
     fontStyle: sourceMeta.fontStyle || 'theme',
     h1Align: sourceMeta.h1Align === 'center' ? 'center' : 'left',
     tokens: { ...initialTokens },
-    extraCss: isEdit ? (sourceMeta.extraCss || '') : '',
+    extraCss: editing ? (sourceMeta.extraCss || '') : '',
     liveApply: true,
   };
 
   const explicitKeys = new Set();
-  if (isEdit && sourceMeta?.vars) {
+  if (editing && sourceMeta?.vars) {
     for (const key of Object.keys(sourceMeta.vars)) explicitKeys.add(key);
   }
 
-  let savedOrClosed = false;
+  let hasUnsavedPreview = false;
+  let saveFeedbackTimer = 0;
 
   const buildDraftCss = (targetId) => {
     const baseVars = getBuiltinThemeVars(draft.base);
@@ -90,7 +96,7 @@ export function openThemeCustomizer({
   };
 
   openSheet(
-    isEdit ? t('customTheme.editTitle') : t('customTheme.createTitle'),
+    editing ? t('customTheme.editTitle') : t('customTheme.createTitle'),
     (body, close) => {
       const root = createEl('div', 'tc-root');
 
@@ -175,10 +181,9 @@ export function openThemeCustomizer({
       metaGrid.append(nameField, baseField, modeField, fontField, alignField);
       root.appendChild(metaGrid);
 
-      // 2. 主体左右分栏
+      // 2. 配色编辑区
       const workspace = createEl('div', 'tc-workspace');
       const editorCol = createEl('div', 'tc-editor-col');
-      const previewCol = createEl('div', 'tc-preview-col');
 
       const varBinders = new Map();
 
@@ -197,11 +202,13 @@ export function openThemeCustomizer({
         textInput.type = 'text';
         textInput.className = 'tc-hex-input';
         textInput.spellcheck = false;
+        if (item.optional) textInput.placeholder = t('customTheme.followBgPh');
 
         const syncControls = (val) => {
           const v = String(val || '').trim();
           textInput.value = v;
-          colorPicker.value = colorToHexInput(v, draft.dark ? '#1c2028' : '#ffffff');
+          const fallbackBg = item.optional ? (draft.tokens['--bg'] || (draft.dark ? '#1c2028' : '#ffffff')) : (draft.dark ? '#1c2028' : '#ffffff');
+          colorPicker.value = colorToHexInput(v || fallbackBg, draft.dark ? '#1c2028' : '#ffffff');
         };
         syncControls(draft.tokens[item.name] || '');
 
@@ -214,12 +221,19 @@ export function openThemeCustomizer({
             draft.dark = isColorDark(next);
             modeSelect.value = draft.dark ? 'dark' : 'light';
           }
-          recomputeAndPreview();
+          recomputeAndPreview({ markDirty: true });
         });
 
         textInput.addEventListener('input', () => {
           const next = textInput.value.trim();
-          if (!next) return;
+          if (!next) {
+            if (item.optional) {
+              explicitKeys.delete(item.name);
+              draft.tokens[item.name] = '';
+              recomputeAndPreview({ markDirty: true });
+            }
+            return;
+          }
           explicitKeys.add(item.name);
           draft.tokens[item.name] = next;
           colorPicker.value = colorToHexInput(next, colorPicker.value);
@@ -227,7 +241,7 @@ export function openThemeCustomizer({
             draft.dark = isColorDark(next);
             modeSelect.value = draft.dark ? 'dark' : 'light';
           }
-          recomputeAndPreview();
+          recomputeAndPreview({ markDirty: true });
         });
 
         varBinders.set(item.name, syncControls);
@@ -267,57 +281,7 @@ export function openThemeCustomizer({
       cssSec.appendChild(cssInput);
       editorCol.appendChild(cssSec);
 
-      // 右侧粘性实时预览卡
-      const previewHead = createEl('div', 'tc-preview-head');
-      previewHead.appendChild(createEl('span', 'tc-group-title', t('customTheme.previewTitle')));
-      const swatchBar = createEl('span', 'tc-preview-swatch');
-      const swPaper = createEl('i', '');
-      const swAccent = createEl('i', '');
-      const swText = createEl('i', '');
-      swatchBar.append(swPaper, swAccent, swText);
-      previewHead.appendChild(swatchBar);
-
-      const previewStage = createEl('div', 'tc-preview-stage');
-      const pvH1 = createEl('h1', 'tc-pv-h1', 'Plume Theme Preview');
-      const pvP = createEl('p', 'tc-pv-p');
-      pvP.append(
-        document.createTextNode('Markdown '),
-        createEl('strong', 'tc-pv-strong', 'Bold'),
-        document.createTextNode(' · '),
-        createEl('a', 'tc-pv-link', 'Accent Link'),
-        document.createTextNode(' · '),
-        createEl('mark', 'tc-pv-mark', 'Highlight'),
-        document.createTextNode(' · '),
-        createEl('code', 'tc-pv-inline-code', 'inline()'),
-      );
-      const pvQuote = createEl('blockquote', 'tc-pv-quote', 'Quote block preview with balanced contrast.');
-      const pvCode = createEl('pre', 'tc-pv-code');
-      const pvCodeLine = createEl('code', '');
-      const spKw = createEl('span', '', 'const ');
-      const spFn = createEl('span', '', 'render');
-      const spOp = createEl('span', '', ' = () => ');
-      const spStr = createEl('span', '', '"Plume"');
-      const spCm = createEl('span', '', ' // ok');
-      pvCodeLine.append(spKw, spFn, spOp, spStr, spCm);
-      pvCode.appendChild(pvCodeLine);
-
-      const pvTable = createEl('table', 'tc-pv-table');
-      const pvTr1 = createEl('tr', '');
-      pvTr1.append(createEl('th', '', 'Token'), createEl('th', '', 'Sample'));
-      const pvTr2 = createEl('tr', '');
-      pvTr2.append(createEl('td', '', 'Heading'), createEl('td', '', 'Typography'));
-      pvTable.append(pvTr1, pvTr2);
-
-      previewStage.append(pvH1, pvP, pvQuote, pvCode, pvTable);
-
-      const liveToggleWrap = createEl('label', 'tc-live-toggle');
-      const liveCheckbox = document.createElement('input');
-      liveCheckbox.type = 'checkbox';
-      liveCheckbox.checked = draft.liveApply;
-      liveToggleWrap.append(liveCheckbox, createEl('span', '', t('customTheme.liveApply')));
-
-      previewCol.append(previewHead, previewStage, liveToggleWrap);
-      workspace.append(editorCol, previewCol);
+      workspace.appendChild(editorCol);
       root.appendChild(workspace);
 
       // 3. 底部按钮区
@@ -337,9 +301,9 @@ export function openThemeCustomizer({
           }
           draft.label = cleanLabel;
           const existingIds = new Set(getAllThemes().map((th) => th.id));
-          const targetId = isEdit ? draft.id : slugifyThemeId(cleanLabel, existingIds);
+          const targetId = editing ? draft.id : slugifyThemeId(cleanLabel, existingIds);
           const css = buildDraftCss(targetId);
-          savedOrClosed = true;
+          hasUnsavedPreview = false;
           setThemePreview(null);
           onUploadTheme({
             id: targetId,
@@ -362,125 +326,166 @@ export function openThemeCustomizer({
         leftActions.appendChild(uploadBtn);
       }
 
-      if (isEdit) {
-        const exportBtn = createEl('button', 'menu-btn', t('customTheme.exportCss'));
-        exportBtn.type = 'button';
-        exportBtn.addEventListener('click', () => {
-          onExportCss?.(draft.id, buildDraftCss(draft.id));
-        });
-        const delBtn = createEl('button', 'menu-btn is-danger', t('customTheme.delete'));
-        delBtn.type = 'button';
-        delBtn.addEventListener('click', async () => {
-          const msg = t('customTheme.confirmDelete', { name: draft.label || draft.id });
-          const ok = window.studio?.confirm ? await window.studio.confirm(msg) : window.confirm(msg);
-          if (!ok) return;
-          savedOrClosed = true;
-          setThemePreview(null);
-          await deleteCustomTheme(draft.id);
-          close();
-          flash?.(t('customTheme.deleted', { name: draft.label || draft.id }));
-          onDeleted?.(draft.id);
-        });
-        leftActions.append(exportBtn, delBtn);
-      }
-
-      const cancelBtn = createEl('button', 'menu-btn is-subtle', t('customTheme.cancel'));
-      cancelBtn.type = 'button';
-      cancelBtn.addEventListener('click', () => {
+      const exportBtn = createEl('button', 'menu-btn', t('customTheme.exportCss'));
+      exportBtn.type = 'button';
+      exportBtn.hidden = !editing;
+      exportBtn.addEventListener('click', () => {
+        onExportCss?.(draft.id, buildDraftCss(draft.id));
+      });
+      const delBtn = createEl('button', 'menu-btn is-danger', t('customTheme.delete'));
+      delBtn.type = 'button';
+      delBtn.hidden = !editing;
+      delBtn.addEventListener('click', async () => {
+        const msg = t('customTheme.confirmDelete', { name: draft.label || draft.id });
+        const ok = window.studio?.confirm ? await window.studio.confirm(msg) : window.confirm(msg);
+        if (!ok) return;
+        hasUnsavedPreview = false;
+        hideThemePreviewDock('customizer');
         setThemePreview(null);
+        await deleteCustomTheme(draft.id);
+        close();
+        flash?.(t('customTheme.deleted', { name: draft.label || draft.id }));
+        onDeleted?.(draft.id);
+      });
+      leftActions.append(exportBtn, delBtn);
+
+      const saveDraft = async ({ keepOpen = true } = {}) => {
+        const cleanLabel = nameInput.value.trim();
+        if (!cleanLabel) {
+          flash?.(t('customTheme.needName'));
+          resumeSheet?.();
+          nameInput.focus();
+          return false;
+        }
+        draft.label = cleanLabel;
+        const existingIds = new Set(getAllThemes().map((th) => th.id));
+        const targetId = editing ? draft.id : slugifyThemeId(cleanLabel, existingIds);
+        const css = buildDraftCss(targetId);
+        hasUnsavedPreview = false;
+        setThemePreview(null);
+        await saveCustomTheme({ id: targetId, css, activate: true });
+        editing = true;
+        draft.id = targetId;
+        const headingEl = document.getElementById('settings-title');
+        if (headingEl) headingEl.textContent = t('customTheme.editTitle');
+        exportBtn.hidden = false;
+        delBtn.hidden = false;
+        flash?.(t('customTheme.saved', { name: cleanLabel }));
+        onSaved?.(targetId);
+        if (keepOpen) {
+          clearTimeout(saveFeedbackTimer);
+          saveBtn.textContent = t('customTheme.savedBtn');
+          saveFeedbackTimer = setTimeout(() => {
+            if (saveBtn.isConnected) saveBtn.textContent = t('customTheme.saveApply');
+          }, 1400);
+        } else {
+          hideThemePreviewDock('customizer');
+          close();
+        }
+        return true;
+      };
+
+      const previewDocBtn = createEl('button', 'menu-btn', t('customTheme.previewDoc'));
+      previewDocBtn.type = 'button';
+      previewDocBtn.addEventListener('click', () => {
+        const previewId = draft.id || '__plume_preview__';
+        setThemePreview({
+          id: previewId,
+          base: draft.base,
+          dark: draft.dark,
+          css: buildDraftCss(previewId),
+          source: 'customizer',
+        });
+        hasUnsavedPreview = true;
+        const hidden = suspendSheet?.();
+        if (!hidden) return;
+        const getSwitchLabel = () =>
+          isSourceMode?.() ? t('themeMenu.switchToView') : t('themeMenu.switchToSource');
+        showThemePreviewDock({
+          source: 'customizer',
+          swatch: [
+            colorToHexInput(draft.tokens['--bg'], draft.dark ? '#1e222a' : '#ffffff'),
+            colorToHexInput(draft.tokens['--accent'], '#2563eb'),
+          ],
+          text: t('themeGallery.previewing', { name: nameInput.value.trim() || previewId }),
+          autoHideOnPreviewClear: true,
+          actions: [
+            {
+              key: 'back',
+              label: t('customTheme.backToEditor'),
+              primary: true,
+              onClick: () => {
+                hideThemePreviewDock('customizer');
+                resumeSheet?.();
+                recomputeAndPreview();
+              },
+            },
+            ...(run
+              ? [
+                  {
+                    key: 'toggleMode',
+                    label: getSwitchLabel(),
+                    onClick: (_e, _btn, dockHandle) => {
+                      run('source-mode');
+                      dockHandle.setActionLabel('toggleMode', getSwitchLabel());
+                    },
+                  },
+                ]
+              : []),
+            {
+              key: 'save',
+              label: t('customTheme.saveApply'),
+              onClick: () => {
+                saveDraft({ keepOpen: false });
+              },
+            },
+            {
+              key: 'exit',
+              label: t('themeGallery.exitPreview'),
+              onClick: () => {
+                hasUnsavedPreview = false;
+                hideThemePreviewDock('customizer');
+                setThemePreview(null);
+                close();
+              },
+            },
+          ],
+        });
+      });
+
+      const closeBtn = createEl('button', 'menu-btn is-subtle', t('customTheme.close'));
+      closeBtn.type = 'button';
+      closeBtn.addEventListener('click', () => {
+        if (hasUnsavedPreview) setThemePreview(null);
+        hasUnsavedPreview = false;
+        hideThemePreviewDock('customizer');
         close();
       });
 
       const saveBtn = createEl('button', 'menu-btn is-primary', t('customTheme.saveApply'));
       saveBtn.type = 'button';
-      saveBtn.addEventListener('click', async () => {
-        const cleanLabel = nameInput.value.trim();
-        if (!cleanLabel) {
-          flash?.(t('customTheme.needName'));
-          nameInput.focus();
-          return;
-        }
-        draft.label = cleanLabel;
-        const existingIds = new Set(getAllThemes().map((th) => th.id));
-        const targetId = isEdit ? draft.id : slugifyThemeId(cleanLabel, existingIds);
-        const css = buildDraftCss(targetId);
-        savedOrClosed = true;
-        setThemePreview(null);
-        await saveCustomTheme({ id: targetId, css, activate: true });
-        close();
-        flash?.(t('customTheme.saved', { name: cleanLabel }));
-        onSaved?.(targetId);
+      saveBtn.addEventListener('click', () => {
+        saveDraft({ keepOpen: true });
       });
 
-      rightActions.append(cancelBtn, saveBtn);
+      rightActions.append(previewDocBtn, closeBtn, saveBtn);
       footer.append(leftActions, rightActions);
       root.appendChild(footer);
       body.appendChild(root);
 
-      function paintPreviewCard(merged) {
-        const bg = merged['--bg'] || '#ffffff';
-        const text = merged['--text'] || '#24292f';
-        const accent = merged['--accent'] || '#2563eb';
-        swPaper.style.background = bg;
-        swAccent.style.background = accent;
-        swText.style.background = text;
-
-        previewStage.style.background = bg;
-        previewStage.style.color = text;
-        previewStage.style.borderColor = merged['--border'] || '#e4e9f0';
-        previewStage.style.fontFamily =
-          draft.fontStyle === 'serif'
-            ? 'var(--font-serif)'
-            : draft.fontStyle === 'sans'
-              ? 'var(--font-sans)'
-              : merged['--font-body'] || 'var(--font-sans)';
-
-        pvH1.style.color = merged['--heading'] || text;
-        pvH1.style.textAlign = draft.h1Align;
-        pvP.querySelector('.tc-pv-strong').style.color = merged['--strong'] || text;
-        pvP.querySelector('.tc-pv-link').style.color = accent;
-        pvP.querySelector('.tc-pv-mark').style.background = merged['--mark-bg'] || '#fff3a8';
-        pvP.querySelector('.tc-pv-mark').style.color = text;
-        const inlineCode = pvP.querySelector('.tc-pv-inline-code');
-        inlineCode.style.background = merged['--code-bg'] || '#f5f7fa';
-        inlineCode.style.color = merged['--code-text'] || '#9e2a62';
-        inlineCode.style.borderColor = merged['--code-border'] || merged['--border'] || '#e7eaf0';
-
-        pvQuote.style.borderLeftColor = merged['--quote-bar'] || accent;
-        pvQuote.style.background = merged['--quote-bg'] || merged['--bg-soft'] || '#fafbfd';
-        pvQuote.style.color = merged['--quote-text'] || merged['--text-muted'] || text;
-
-        pvCode.style.background = merged['--fence-bg'] || merged['--code-bg'] || '#f5f7fa';
-        pvCode.style.borderColor = merged['--fence-border'] || merged['--code-border'] || merged['--border'] || '#e7eaf0';
-        pvCode.style.color = merged['--fence-text'] || merged['--syn-name'] || text;
-        spKw.style.color = merged['--syn-keyword'] || '#a626a4';
-        spFn.style.color = merged['--syn-func'] || '#4078f2';
-        spOp.style.color = merged['--syn-op'] || '#0184bc';
-        spStr.style.color = merged['--syn-string'] || '#50a14f';
-        spCm.style.color = merged['--syn-comment'] || '#8c959f';
-
-        pvTable.style.borderColor = merged['--border'] || '#e4e9f0';
-        pvTable.querySelectorAll('th').forEach((th) => {
-          th.style.background = merged['--table-head-bg'] || merged['--bg-soft'] || '#f7f9fb';
-          th.style.borderColor = merged['--border'] || '#e4e9f0';
-        });
-        pvTable.querySelectorAll('td').forEach((td) => {
-          td.style.borderColor = merged['--border'] || '#e4e9f0';
-        });
-      }
-
-      function recomputeAndPreview() {
+      function recomputeAndPreview({ markDirty = false } = {}) {
         const baseVars = getBuiltinThemeVars(draft.base);
         const merged = deriveCompanionTokens(draft.tokens, baseVars, draft.dark, explicitKeys);
         draft.tokens = merged;
-        paintPreviewCard(merged);
-        if (draft.liveApply && !savedOrClosed) {
+        if (markDirty) hasUnsavedPreview = true;
+        if (draft.liveApply && hasUnsavedPreview) {
           const previewId = draft.id || '__plume_preview__';
           setThemePreview({
             id: previewId,
             base: draft.base,
             dark: draft.dark,
             css: buildDraftCss(previewId),
+            source: 'customizer',
           });
         } else if (!draft.liveApply) {
           setThemePreview(null);
@@ -502,27 +507,23 @@ export function openThemeCustomizer({
         explicitKeys.clear();
         draft.tokens = { ...getBuiltinThemeVars(meta.id) };
         for (const [key, sync] of varBinders) sync(draft.tokens[key] || '');
-        recomputeAndPreview();
+        recomputeAndPreview({ markDirty: true });
       });
       modeSelect.addEventListener('change', () => {
         draft.dark = modeSelect.value === 'dark';
-        recomputeAndPreview();
+        recomputeAndPreview({ markDirty: true });
       });
       fontSelect.addEventListener('change', () => {
         draft.fontStyle = fontSelect.value;
-        recomputeAndPreview();
+        recomputeAndPreview({ markDirty: true });
       });
       alignSelect.addEventListener('change', () => {
         draft.h1Align = alignSelect.value;
-        recomputeAndPreview();
+        recomputeAndPreview({ markDirty: true });
       });
       cssInput.addEventListener('input', () => {
         draft.extraCss = cssInput.value;
-        recomputeAndPreview();
-      });
-      liveCheckbox.addEventListener('change', () => {
-        draft.liveApply = liveCheckbox.checked;
-        recomputeAndPreview();
+        recomputeAndPreview({ markDirty: true });
       });
 
       recomputeAndPreview();
@@ -530,7 +531,10 @@ export function openThemeCustomizer({
     {
       wide: true,
       onClose: () => {
-        if (!savedOrClosed) setThemePreview(null);
+        clearTimeout(saveFeedbackTimer);
+        hideThemePreviewDock('customizer');
+        if (hasUnsavedPreview) setThemePreview(null);
+        hasUnsavedPreview = false;
       },
     },
   );

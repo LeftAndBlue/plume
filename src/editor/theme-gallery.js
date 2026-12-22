@@ -21,6 +21,7 @@ import {
   readCachedRegistry,
   setCustomRegistryUrl,
 } from './theme-registry.js';
+import { hideThemePreviewDock, showThemePreviewDock } from './theme-preview-dock.js';
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -35,7 +36,6 @@ const persistedGalleryView = {
   mode: 'all',
 };
 let activeGalleryPreview = null; // { entry, css, baseUrl }
-let previewDockEl = null;
 let previewDockHandlers = { flash: null, onReopenGallery: null };
 let previewChangeBound = false;
 
@@ -65,10 +65,7 @@ export function getActiveGalleryPreview() {
 }
 
 export function hideGalleryPreviewDock() {
-  if (previewDockEl) {
-    previewDockEl.remove();
-    previewDockEl = null;
-  }
+  hideThemePreviewDock('gallery');
 }
 
 export function clearGalleryPreview() {
@@ -91,68 +88,67 @@ export function showGalleryPreviewDock({ flash, onReopenGallery } = {}) {
   const status = getInstalledThemeStatus(entry, getCustomThemes());
   const entryName = getLocaleEntryName(entry);
 
-  const dock = el('div', 'tg-preview-dock');
-  dock.id = 'theme-preview-dock';
-  dock.setAttribute('role', 'status');
-  dock.setAttribute('aria-live', 'polite');
-
-  const swatch = el('span', 'tg-dock-swatch');
-  const [paper = '#ffffff', accent = '#2563eb'] = entry.swatch || [];
-  swatch.style.background = paper;
-  const dot = document.createElement('i');
-  dot.style.background = accent;
-  swatch.appendChild(dot);
-
-  const text = el('span', 'tg-pv-text', t('themeGallery.previewing', { name: entryName }));
-  const actions = el('div', 'tg-pv-actions');
-
-  const backBtn = el('button', 'settings-btn tg-btn', t('themeGallery.backToStore'));
-  backBtn.type = 'button';
-  backBtn.addEventListener('click', () => {
-    hideGalleryPreviewDock();
-    previewDockHandlers.onReopenGallery?.();
-  });
+  const actions = [
+    {
+      key: 'back',
+      label: t('themeGallery.backToStore'),
+      onClick: () => {
+        hideGalleryPreviewDock();
+        previewDockHandlers.onReopenGallery?.();
+      },
+    },
+  ];
 
   if (status === 'installed') {
-    const useBtn = el('button', 'settings-btn is-primary tg-btn', t('themeGallery.use'));
-    useBtn.type = 'button';
-    useBtn.addEventListener('click', () => {
-      applyTheme(entry.id);
-      previewDockHandlers.flash?.(t('themeGallery.appliedMsg', { name: entryName }));
+    actions.push({
+      key: 'use',
+      label: t('themeGallery.use'),
+      primary: true,
+      onClick: () => {
+        applyTheme(entry.id);
+        previewDockHandlers.flash?.(t('themeGallery.appliedMsg', { name: entryName }));
+      },
     });
-    actions.append(backBtn, useBtn);
   } else {
     const primaryLabel =
       status === 'updatable'
         ? t('themeGallery.update', { v: entry.version })
         : t('themeGallery.installNow');
-    const installBtn = el('button', 'settings-btn is-primary tg-btn', primaryLabel);
-    installBtn.type = 'button';
-    installBtn.addEventListener('click', async () => {
-      installBtn.disabled = true;
-      try {
-        await saveCustomTheme({ id: entry.id, css, activate: true });
-        entry.downloads = (Number(entry.downloads) || 0) + 1;
-        clearGalleryPreview();
-        previewDockHandlers.flash?.(t('themeGallery.installedMsg', { name: entryName }));
-      } catch (err) {
-        installBtn.disabled = false;
-        previewDockHandlers.flash?.(t('themeGallery.installFail', { err: err?.message || err }));
-      }
+    actions.push({
+      key: 'install',
+      label: primaryLabel,
+      primary: true,
+      onClick: async (_e, btn) => {
+        btn.disabled = true;
+        try {
+          await saveCustomTheme({ id: entry.id, css, activate: true });
+          entry.downloads = (Number(entry.downloads) || 0) + 1;
+          clearGalleryPreview();
+          previewDockHandlers.flash?.(t('themeGallery.installedMsg', { name: entryName }));
+        } catch (err) {
+          btn.disabled = false;
+          previewDockHandlers.flash?.(t('themeGallery.installFail', { err: err?.message || err }));
+        }
+      },
     });
-    actions.append(backBtn, installBtn);
   }
 
-  const exitBtn = el('button', 'settings-btn tg-btn', t('themeGallery.exitPreview'));
-  exitBtn.type = 'button';
-  exitBtn.addEventListener('click', () => clearGalleryPreview());
-  actions.appendChild(exitBtn);
+  actions.push({
+    key: 'exit',
+    label: t('themeGallery.exitPreview'),
+    onClick: () => clearGalleryPreview(),
+  });
 
-  dock.append(swatch, text, actions);
-
-  hideGalleryPreviewDock();
-  previewDockEl = dock;
-  document.body.appendChild(dock);
+  showThemePreviewDock({
+    source: 'gallery',
+    swatch: entry.swatch || ['#ffffff', '#2563eb'],
+    text: t('themeGallery.previewing', { name: entryName }),
+    actions,
+    autoHideOnPreviewClear: true,
+    onDismiss: () => {
+      activeGalleryPreview = null;
+    },
+  });
 }
 
 export function renderThemeGalleryTab(

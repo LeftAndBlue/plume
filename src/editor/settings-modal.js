@@ -46,6 +46,7 @@ export function createSettingsModal({
 } = {}) {
   let sheetOnClose = null;
   let sheetClosable = true;
+  let sheetSuspended = false;
   let lastFocusedEl = null;
   let sheetKeyHandler = null;
 
@@ -91,6 +92,7 @@ export function createSettingsModal({
     // 若当前已有未关闭的询问弹窗被新弹窗覆盖，先结算旧 onClose，避免 Promise 永挂死锁。
     const prevHook = sheetOnClose;
     sheetOnClose = null;
+    sheetSuspended = false;
     if (prevHook) prevHook();
     if (panel.hidden) {
       lastFocusedEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -345,12 +347,35 @@ export function createSettingsModal({
     });
   }
 
+  function suspendSheet() {
+    const panel = document.getElementById("settings");
+    if (!panel || panel.hidden) return false;
+    sheetSuspended = true;
+    if (sheetKeyHandler) {
+      document.removeEventListener("keydown", sheetKeyHandler, true);
+      sheetKeyHandler = null;
+    }
+    panel.hidden = true;
+    document.querySelector("#editor-host .cm-content")?.focus({ preventScroll: true });
+    return true;
+  }
+
+  function resumeSheet() {
+    const panel = document.getElementById("settings");
+    if (!panel || !sheetSuspended) return false;
+    sheetSuspended = false;
+    panel.hidden = false;
+    bindSheetKeys(panel);
+    return true;
+  }
+
   function closeSettings({ force = false } = {}) {
     if (!force && !sheetClosable) return;
     const panel = document.getElementById("settings");
     const hook = sheetOnClose;
     sheetOnClose = null;
     sheetClosable = true;
+    sheetSuspended = false;
     const closeBtn = panel?.querySelector("#settings-close");
     if (closeBtn) closeBtn.disabled = false;
     if (sheetKeyHandler) {
@@ -371,6 +396,8 @@ export function createSettingsModal({
   return {
     openSheet,
     closeSettings,
+    suspendSheet,
+    resumeSheet,
     showLicense,
     openThemeStore,
   };

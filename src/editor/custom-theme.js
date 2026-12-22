@@ -13,6 +13,7 @@ export const CUSTOM_THEME_VAR_GROUPS = [
     titleKey: 'customTheme.group.core',
     vars: [
       { name: '--bg', labelKey: 'customTheme.var.bg' },
+      { name: '--source-bg', labelKey: 'customTheme.var.sourceBg', optional: true },
       { name: '--bg-soft', labelKey: 'customTheme.var.bgSoft' },
       { name: '--chrome-bg', labelKey: 'customTheme.var.chromeBg' },
       { name: '--chrome-text', labelKey: 'customTheme.var.chromeText' },
@@ -71,6 +72,7 @@ const ALL_BUILTIN_VAR_KEYS = [
   '--font-heading',
   '--h1-align',
   '--bg',
+  '--source-bg',
   '--bg-soft',
   '--chrome-bg',
   '--chrome-hover',
@@ -273,8 +275,24 @@ export function parseCssVars(cssText) {
   return { ...anyVars, ...rootVars };
 }
 
+export function normalizeModeBg(raw) {
+  const clean = (val) => {
+    const s = String(val || '').trim();
+    return s && parseCssColorToRgb(s) ? s : '';
+  };
+  const light = raw && typeof raw === 'object' && raw.light && typeof raw.light === 'object' ? raw.light : {};
+  const dark = raw && typeof raw === 'object' && raw.dark && typeof raw.dark === 'object' ? raw.dark : {};
+  return {
+    light: { view: clean(light.view), source: clean(light.source) },
+    dark: { view: clean(dark.view), source: clean(dark.source) },
+  };
+}
+
 export function deriveCompanionTokens(editedTokens = {}, baseVars = {}, dark = false, explicitKeys = new Set()) {
   const out = { ...baseVars, ...editedTokens };
+  if (Object.prototype.hasOwnProperty.call(editedTokens, '--source-bg') && String(editedTokens['--source-bg'] ?? '').trim() === '') {
+    out['--source-bg'] = '';
+  }
   const changed = (k) => explicitKeys.has(k) || (editedTokens[k] != null && editedTokens[k] !== baseVars[k]);
 
   if (changed('--accent')) {

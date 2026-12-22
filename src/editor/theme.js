@@ -5,6 +5,7 @@ import { THEMES } from './theme-catalog.js';
 import { BUILTIN_THEME_CSS } from './builtin-theme-css.js';
 import {
   isValidCustomThemeId,
+  normalizeModeBg,
   parseCssVars,
   parseCustomThemeCss,
   rewriteBaseThemeCssForId,
@@ -42,6 +43,11 @@ const DEFAULT_PREFS = {
   spellcheck: false,
   /** 导出排版模板：doc（文档）/ book（书籍）/ paper（论文），见 export-style.js */
   exportTemplate: 'doc',
+  /** 按明/暗模式分槽的查看（非源码）与源码模式独立背景色覆盖；空串表示跟随主题 */
+  modeBg: {
+    light: { view: '', source: '' },
+    dark: { view: '', source: '' },
+  },
 };
 
 const FONT_STYLE_SET = new Set(['theme', 'sans', 'serif', 'custom']);
@@ -65,7 +71,7 @@ const WIDTH_MAP = {
 const SANS = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Open Sans", "HarmonyOS Sans SC", "PingFang SC", "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif';
 const SERIF = '"Charter", Georgia, Cambria, "Times New Roman", "LXGW WenKai", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", SimSun, serif';
 
-let currentPrefs = { ...DEFAULT_PREFS };
+let currentPrefs = { ...DEFAULT_PREFS, modeBg: normalizeModeBg(DEFAULT_PREFS.modeBg) };
 const editorViewRefs = new Set();
 
 let customThemes = [];
@@ -145,7 +151,7 @@ export function unbindThemeEditorView(view) {
 }
 
 export function getAppearance() {
-  return { ...currentPrefs };
+  return { ...currentPrefs, modeBg: normalizeModeBg(currentPrefs.modeBg) };
 }
 
 export function currentThemeId() {
@@ -380,13 +386,25 @@ function loadAppearance() {
   } else {
     currentPrefs.contentPct = clampContentPct(saved.contentPct, 72);
   }
+  currentPrefs.modeBg = normalizeModeBg(currentPrefs.modeBg);
   delete currentPrefs.contentPx;
   applyAppearance();
   return getAppearance();
 }
 
 export function updateAppearance(patch) {
-  currentPrefs = { ...currentPrefs, ...patch };
+  const safePatch = patch && typeof patch === 'object' ? patch : {};
+  const next = { ...currentPrefs, ...safePatch };
+  if (safePatch.modeBg && typeof safePatch.modeBg === 'object') {
+    const cur = normalizeModeBg(currentPrefs.modeBg);
+    next.modeBg = normalizeModeBg({
+      light: { ...cur.light, ...(safePatch.modeBg.light || {}) },
+      dark: { ...cur.dark, ...(safePatch.modeBg.dark || {}) },
+    });
+  } else {
+    next.modeBg = normalizeModeBg(next.modeBg);
+  }
+  currentPrefs = next;
   if (!hasThemeId(currentPrefs.theme)) currentPrefs.theme = 'white';
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(currentPrefs));
@@ -403,7 +421,7 @@ export function resetAppearance() {
     previewState = null;
     setStyleText('plume_theme_preview_css', '');
   }
-  currentPrefs = { ...DEFAULT_PREFS };
+  currentPrefs = { ...DEFAULT_PREFS, modeBg: normalizeModeBg(DEFAULT_PREFS.modeBg) };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(currentPrefs));
     localStorage.setItem(LEGACY_KEY, currentPrefs.theme);
@@ -505,6 +523,12 @@ function applyAppearance() {
   else if (p.fontStyle === 'sans') root.style.setProperty('--font-body', SANS);
   else if (p.fontStyle === 'custom' && p.fontFamily) root.style.setProperty('--font-body', p.fontFamily);
   else root.style.removeProperty('--font-body');
+
+  const modeBgSlot = normalizeModeBg(p.modeBg)[mode];
+  if (modeBgSlot.view) root.style.setProperty('--view-bg-override', modeBgSlot.view);
+  else root.style.removeProperty('--view-bg-override');
+  if (modeBgSlot.source) root.style.setProperty('--source-bg-override', modeBgSlot.source);
+  else root.style.removeProperty('--source-bg-override');
 
   disableLegacyUserCssLinks();
   if (previewState) {

@@ -1709,15 +1709,9 @@ body[data-mode="dark"] .settings-btn.is-primary {
 
 .tc-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(250px, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   align-items: start;
-}
-
-@media (max-width: 720px) {
-  .tc-workspace {
-    grid-template-columns: 1fr;
-  }
 }
 
 .tc-editor-col {
@@ -1826,117 +1820,6 @@ body[data-mode="dark"] .settings-btn.is-primary {
 .tc-css-textarea:focus {
   outline: none;
   border-color: var(--accent);
-}
-
-.tc-preview-col {
-  position: sticky;
-  top: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-soft);
-}
-
-.tc-preview-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.tc-preview-head .tc-group-title {
-  margin: 0;
-}
-
-.tc-preview-swatch {
-  display: inline-flex;
-  gap: 4px;
-}
-
-.tc-preview-swatch i {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  border: 1px solid rgba(128, 128, 128, 0.35);
-}
-
-.tc-preview-stage {
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  font-size: 12.5px;
-  line-height: 1.6;
-}
-
-.tc-pv-h1 {
-  margin: 0 0 6px;
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.tc-pv-p {
-  margin: 0 0 8px;
-}
-
-.tc-pv-link {
-  text-decoration: underline;
-  cursor: default;
-}
-
-.tc-pv-mark {
-  padding: 1px 3px;
-  border-radius: 3px;
-}
-
-.tc-pv-inline-code {
-  padding: 1px 5px;
-  border: 1px solid;
-  border-radius: 4px;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-}
-
-.tc-pv-quote {
-  margin: 0 0 8px;
-  padding: 5px 9px;
-  border-left: 3px solid;
-  border-radius: 0 5px 5px 0;
-  font-size: 12px;
-}
-
-.tc-pv-code {
-  margin: 0 0 8px;
-  padding: 7px 9px;
-  border: 1px solid;
-  border-radius: 6px;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  overflow-x: auto;
-}
-
-.tc-pv-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 11.5px;
-}
-
-.tc-pv-table th,
-.tc-pv-table td {
-  padding: 4px 7px;
-  border: 1px solid;
-  text-align: left;
-}
-
-.tc-live-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12px;
-  color: var(--text);
-  cursor: pointer;
-  user-select: none;
 }
 
 .tc-footer {

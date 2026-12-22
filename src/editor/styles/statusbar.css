@@ -221,16 +221,38 @@ body[data-mode="light"] #statusbar {
   caret-color: var(--caret);
 }
 
+/* ---------------- 双模式背景区分（源码 / 非源码查看） ---------------- */
+
+body {
+  --editor-active-bg: var(--view-bg-override, var(--view-bg, var(--bg)));
+}
+
+body.source-mode {
+  --editor-active-bg: var(--source-bg-override, var(--source-bg, var(--bg)));
+}
+
+#editor-area,
+#main,
+#split-pane {
+  background: var(--editor-active-bg, var(--bg));
+}
+
+body.motion-ready #editor-area,
+body.motion-ready #main,
+body.motion-ready #split-pane {
+  transition: background-color 0.16s ease;
+}
+
 /* 居中纸张卡片模式（不改变 .cm-content 的纵向 padding/margin，零干扰 CM6 行高模型） */
 :root[data-page-card="1"] #editor-host > .cm-editor > .cm-scroller,
 :root[data-page-card="1"] #split-editor-host > .cm-editor > .cm-scroller {
-  background: color-mix(in srgb, var(--chrome-bg, var(--bg-soft)) 68%, var(--bg));
+  background: color-mix(in srgb, var(--chrome-bg, var(--bg-soft)) 68%, var(--editor-active-bg, var(--bg)));
 }
 
 :root[data-page-card="1"] #editor-host > .cm-editor > .cm-scroller > .cm-content,
 :root[data-page-card="1"] #split-editor-host > .cm-editor > .cm-scroller > .cm-content {
   min-height: 100%;
-  background: var(--bg);
+  background: var(--editor-active-bg, var(--bg));
   border-left: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   border-right: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   box-shadow: 0 0 28px rgba(0, 0, 0, 0.06);

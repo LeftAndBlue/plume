@@ -912,6 +912,8 @@ const doRunExportPreset = async (id) => (await loadExportCommands()).runExportPr
 const {
   openSheet,
   closeSettings,
+  suspendSheet,
+  resumeSheet,
   showLicense,
   openThemeStore,
 } = createSettingsModal({
@@ -1011,6 +1013,10 @@ function openSubmitThemeModal(idOrTheme) {
 function openCustomizerModal(options = {}) {
   openThemeCustomizer({
     openSheet,
+    suspendSheet,
+    resumeSheet,
+    run: (cmd) => run(cmd),
+    isSourceMode,
     flash,
     ...options,
     onExportCss: (id, css) => exportThemeCss(id, css),

@@ -12,10 +12,13 @@ import {
   applyTheme,
   getAllThemes,
   getAppearance,
+  getBuiltinThemeVars,
   getCustomThemes,
+  getThemeMeta,
   resetAppearance,
   updateAppearance,
 } from './theme.js';
+import { colorToHexInput, isColorDark, parseCssColorToRgb } from './custom-theme.js';
 import { LOCALES, i18n, t } from '../i18n.js';
 
 const DEFAULT_PICGO_URL = 'http://127.0.0.1:36677';
@@ -446,6 +449,8 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     }
   };
 
+  let syncModeBgUi = () => {};
+
   const closeDropdown = ({ restoreFocus = false } = {}) => {
     if (!isOpen) return;
     isOpen = false;
@@ -470,6 +475,7 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
   const chooseTheme = (th) => {
     applyTheme(th.id);
     syncSelectionUi(th.id);
+    syncModeBgUi();
     closeDropdown({ restoreFocus: true });
   };
 
@@ -667,6 +673,133 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     emptyNote.textContent = t('themeMenu.customEmpty');
     swatchCard.appendChild(emptyNote);
   }
+
+  // 2b. 模式背景区分卡片（按当前主题明暗分槽）
+  const modeBgCard = addSectionCard(page, t('themeMenu.modeBgTitle'), '');
+  const modeBgSubEl = modeBgCard.parentElement?.querySelector('.menu-card-sub') || null;
+  const modeBgGrid = document.createElement('div');
+  modeBgGrid.className = 'menu-mode-bg-grid';
+
+  const LIGHT_BG_PRESETS = ['#f4f6f9', '#f7f3eb', '#eef5f0', '#f5f2f7'];
+  const DARK_BG_PRESETS = ['#141820', '#1c1917', '#141e1b', '#1b1824'];
+
+  const getCurrentThemeInfo = () => {
+    const ap = getAppearance();
+    const meta = getThemeMeta(ap.theme) || THEMES[0];
+    const mode = meta.dark ? 'dark' : 'light';
+    const baseVars = meta.custom
+      ? { ...getBuiltinThemeVars(meta.base || (meta.dark ? 'night' : 'white')), ...(meta.tokens || {}) }
+      : getBuiltinThemeVars(meta.id);
+    return { ap, meta, mode, dark: !!meta.dark, baseVars };
+  };
+
+  const buildModeBgItem = (slotKey, labelText) => {
+    const item = document.createElement('div');
+    item.className = 'menu-mode-bg-item';
+    const head = document.createElement('div');
+    head.className = 'menu-mode-bg-head';
+    const label = document.createElement('span');
+    label.className = 'menu-mode-bg-label';
+    label.textContent = labelText;
+    head.appendChild(label);
+
+    const controls = document.createElement('div');
+    controls.className = 'menu-mode-bg-controls';
+    const picker = document.createElement('input');
+    picker.type = 'color';
+    picker.className = 'menu-mode-bg-picker';
+    picker.setAttribute('aria-label', labelText);
+    const hexInput = document.createElement('input');
+    hexInput.type = 'text';
+    hexInput.className = 'menu-mode-bg-hex';
+    hexInput.spellcheck = false;
+    hexInput.placeholder = t('themeMenu.followTheme');
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'menu-mode-bg-reset';
+    resetBtn.textContent = t('themeMenu.resetBg');
+    controls.append(picker, hexInput, resetBtn);
+
+    const presetsWrap = document.createElement('div');
+    presetsWrap.className = 'menu-mode-bg-presets';
+    const warnEl = document.createElement('p');
+    warnEl.className = 'menu-mode-bg-warn';
+    warnEl.hidden = true;
+    warnEl.textContent = t('themeMenu.contrastWarn');
+
+    const applySlotColor = (rawVal) => {
+      const { mode } = getCurrentThemeInfo();
+      const val = String(rawVal || '').trim();
+      if (val && !parseCssColorToRgb(val)) return;
+      updateAppearance({ modeBg: { [mode]: { [slotKey]: val } } });
+      syncModeBgUi();
+    };
+
+    picker.addEventListener('input', () => applySlotColor(picker.value));
+    hexInput.addEventListener('input', () => {
+      const trimmed = hexInput.value.trim();
+      if (!trimmed) {
+        const { mode } = getCurrentThemeInfo();
+        updateAppearance({ modeBg: { [mode]: { [slotKey]: '' } } });
+        syncWarnAndDots();
+        return;
+      }
+      if (parseCssColorToRgb(trimmed)) {
+        applySlotColor(trimmed);
+      }
+    });
+    resetBtn.addEventListener('click', () => applySlotColor(''));
+
+    const syncWarnAndDots = () => {
+      const { ap, mode, dark, baseVars } = getCurrentThemeInfo();
+      const currentVal = ap.modeBg?.[mode]?.[slotKey] || '';
+      const fallbackBg =
+        slotKey === 'source'
+          ? baseVars['--source-bg'] || baseVars['--bg'] || (dark ? '#1c2028' : '#ffffff')
+          : baseVars['--bg'] || (dark ? '#1c2028' : '#ffffff');
+      picker.value = colorToHexInput(currentVal || fallbackBg, dark ? '#1c2028' : '#ffffff');
+      resetBtn.disabled = !currentVal;
+      const presets = dark ? DARK_BG_PRESETS : LIGHT_BG_PRESETS;
+      presetsWrap.replaceChildren();
+      for (const color of presets) {
+        const dot = document.createElement('button');
+        dot.type = 'button';
+        dot.className = 'menu-mode-bg-dot' + (currentVal.toLowerCase() === color.toLowerCase() ? ' is-on' : '');
+        dot.style.background = color;
+        dot.title = color;
+        dot.setAttribute('aria-label', color);
+        dot.addEventListener('click', () => applySlotColor(color));
+        presetsWrap.appendChild(dot);
+      }
+      warnEl.hidden = !currentVal || isColorDark(currentVal) === dark;
+    };
+
+    const sync = () => {
+      const { ap, mode } = getCurrentThemeInfo();
+      const currentVal = ap.modeBg?.[mode]?.[slotKey] || '';
+      if (document.activeElement !== hexInput) hexInput.value = currentVal;
+      syncWarnAndDots();
+    };
+
+    item.append(head, controls, presetsWrap, warnEl);
+    return { item, sync };
+  };
+
+  const viewBgCtl = buildModeBgItem('view', t('themeMenu.viewBgLabel'));
+  const sourceBgCtl = buildModeBgItem('source', t('themeMenu.sourceBgLabel'));
+  modeBgGrid.append(viewBgCtl.item, sourceBgCtl.item);
+  modeBgCard.appendChild(modeBgGrid);
+
+  syncModeBgUi = () => {
+    const { dark } = getCurrentThemeInfo();
+    if (modeBgSubEl) {
+      modeBgSubEl.textContent = dark ? t('themeMenu.modeBgDarkSub') : t('themeMenu.modeBgLightSub');
+    }
+    viewBgCtl.sync();
+    sourceBgCtl.sync();
+  };
+
+  syncModeBgUi();
 
   // 3. 字体与版面卡片
   const typoCard = addSectionCard(page, t('menuGroup.typography'));

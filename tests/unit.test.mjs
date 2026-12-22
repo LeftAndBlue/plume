@@ -78,6 +78,7 @@ import {
   escapeStyleTagCss,
   isColorDark,
   isValidCustomThemeId,
+  normalizeModeBg,
   parseCssVars,
   parseCustomThemeCss,
   rewriteBaseThemeCssForId,
@@ -6267,6 +6268,56 @@ test('custom-theme 支持可选扩展元信息头往返', () => {
   const plain = serializeCustomThemeCss({ id: 'plain-demo', label: 'Plain', base: 'white', dark: false }, baseVars);
   assert.equal(plain.includes('author:'), false);
   assert.equal(plain.includes('version:'), false);
+});
+
+test('normalizeModeBg 清洗非法颜色并补全双槽结构', () => {
+  assert.deepEqual(normalizeModeBg(null), {
+    light: { view: '', source: '' },
+    dark: { view: '', source: '' },
+  });
+  assert.deepEqual(
+    normalizeModeBg({
+      light: { view: ' #f7f3eb ', source: 'url(evil)' },
+      dark: { view: 'rgb(20, 24, 32)', source: 'not-a-color' },
+    }),
+    {
+      light: { view: '#f7f3eb', source: '' },
+      dark: { view: 'rgb(20, 24, 32)', source: '' },
+    },
+  );
+  assert.deepEqual(normalizeModeBg({ light: { source: '#eef5f0' } }), {
+    light: { view: '', source: '#eef5f0' },
+    dark: { view: '', source: '' },
+  });
+});
+
+test('custom-theme 可选变量 --source-bg 序列化与清空行为', () => {
+  const baseVars = { '--bg': '#ffffff', '--text': '#2c3440', '--accent': '#2563eb' };
+  const withSource = serializeCustomThemeCss(
+    {
+      id: 'source-bg-demo',
+      label: 'Source Bg Demo',
+      base: 'white',
+      dark: false,
+      tokens: { ...baseVars, '--source-bg': '#f4f6f9' },
+    },
+    baseVars,
+  );
+  assert.ok(withSource.includes('--source-bg: #f4f6f9;'));
+  const parsed = parseCustomThemeCss('source-bg-demo', withSource, { white: baseVars });
+  assert.equal(parsed.tokens['--source-bg'], '#f4f6f9');
+
+  const cleared = serializeCustomThemeCss(
+    {
+      id: 'source-bg-clear',
+      label: 'Source Bg Clear',
+      base: 'white',
+      dark: false,
+      tokens: { ...baseVars, '--source-bg': '' },
+    },
+    { ...baseVars, '--source-bg': '#eeeeee' },
+  );
+  assert.equal(cleared.includes('--source-bg:'), false, '清空 --source-bg 时不应输出或回填 baseVars');
 });
 
 test('进阶主题令牌：--fence-* / --chrome-text* / --callout-* 与元信息块契约', () => {
