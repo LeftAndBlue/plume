@@ -16,7 +16,6 @@ import {
   fetchOnlineRegistry,
   fetchOnlineThemeCss,
   filterRegistryThemes,
-  formatDownloadCount,
   getCustomRegistryUrl,
   getInstalledThemeStatus,
   readCachedRegistry,
@@ -475,55 +474,67 @@ export function renderThemeGalleryTab(
     previewBanner.append(txt, btns);
   }
 
-  function buildMiniPreview(entry) {
+  function buildMiniPreview(entry, isPv) {
     const p = entry.preview || {};
     const shot = el('div', 'tg-mini');
     shot.style.background = p.bg || entry.swatch[0];
     shot.style.color = p.text || entry.swatch[2];
+    shot.title = isPv ? t('themeGallery.stopPreview') : t('themeGallery.preview');
 
     const bar = el('div', 'tg-mini-bar');
     bar.style.background = p.chromeBg || p.bgSoft;
     bar.style.borderBottomColor = p.border;
-    bar.style.color = p.chromeText || p.textMuted;
     const dots = el('span', 'tg-mini-dots');
     for (const c of [p.accent, p.synFunc, p.synString]) {
       const d = document.createElement('i');
       d.style.background = c || '#888';
       dots.appendChild(d);
     }
-    bar.append(dots, el('span', '', entry.dark ? t('themeGallery.darkShort') : t('themeGallery.lightShort')));
+    bar.appendChild(dots);
 
     const body = el('div', 'tg-mini-body');
-    const h = el('div', 'tg-mini-h1', getLocaleName(entry));
-    h.style.color = p.heading || p.text;
 
-    const line = el('div', 'tg-mini-line');
-    const linkSpan = el('span', '', 'link');
-    linkSpan.style.color = p.accent;
-    const codeSpan = el('code', '', 'fn()');
-    codeSpan.style.background = p.codeBg;
-    codeSpan.style.color = p.codeText;
-    line.append(document.createTextNode('Markdown · '), linkSpan, document.createTextNode(' · '), codeSpan);
+    const top = el('div', 'tg-mini-top');
+    const aa = el('span', 'tg-mini-aa', 'Aa');
+    aa.style.color = p.heading || p.text;
+    const accentBar = el('i', 'tg-mini-accent-bar');
+    accentBar.style.background = p.accent;
+    top.append(aa, accentBar);
 
-    const quote = el('div', 'tg-mini-quote', 'Quote block preview');
+    const skel1 = el('div', 'tg-mini-skel');
+    skel1.style.background = p.text;
+    const skel2 = el('div', 'tg-mini-skel is-short');
+    skel2.style.background = p.text;
+
+    const quote = el('div', 'tg-mini-quote-bar');
     quote.style.borderLeftColor = p.quoteBar;
     quote.style.background = p.quoteBg;
-    quote.style.color = p.textMuted;
+    const qLine = el('i', 'tg-mini-skel is-quote');
+    qLine.style.background = p.textMuted || p.text;
+    quote.appendChild(qLine);
 
-    const code = el('div', 'tg-mini-code');
+    const code = el('div', 'tg-mini-code-bar');
     code.style.background = p.fenceBg || p.codeBg;
     code.style.borderColor = p.fenceBorder || p.border;
-    code.style.color = p.fenceText || p.text;
-    const kw = el('span', '', 'const ');
-    kw.style.color = p.synKeyword;
-    const fn = el('span', '', 'theme');
-    fn.style.color = p.synFunc;
-    const str = el('span', '', ` = "${entry.id}"`);
-    str.style.color = p.synString;
-    code.append(kw, fn, str);
+    for (const [color, w] of [
+      [p.synKeyword, '22%'],
+      [p.synFunc, '18%'],
+      [p.synString, '32%'],
+    ]) {
+      const tok = el('i', 'tg-mini-tok');
+      tok.style.background = color || p.fenceText || p.text;
+      tok.style.width = w;
+      code.appendChild(tok);
+    }
 
-    body.append(h, line, quote, code);
-    shot.append(bar, body);
+    const hint = el(
+      'span',
+      'tg-mini-pv-hint',
+      isPv ? t('themeGallery.stopPreview') : t('themeGallery.preview'),
+    );
+
+    body.append(top, skel1, skel2, quote, code);
+    shot.append(bar, body, hint);
     shot.addEventListener('click', () => togglePreview(entry));
     return shot;
   }
@@ -577,38 +588,19 @@ export function renderThemeGalleryTab(
       const isBusy = state.busyId === entry.id;
 
       const card = el('article', `tg-card${isPv ? ' is-previewing' : ''}`);
-      card.appendChild(buildMiniPreview(entry));
+      card.appendChild(buildMiniPreview(entry, isPv));
+
+      const foot = el('div', 'tg-card-foot');
 
       const info = el('div', 'tg-card-info');
-      const head = el('div', 'tg-card-head');
-      head.appendChild(el('h4', 'tg-card-title', getLocaleName(entry)));
-      const sw = el('span', 'tg-swatches');
-      for (const c of entry.swatch || []) {
-        const dot = document.createElement('i');
-        dot.style.background = c;
-        sw.appendChild(dot);
-      }
-      head.appendChild(sw);
-
-      const desc = el('p', 'tg-card-desc', getLocaleDesc(entry));
-      const meta = el('div', 'tg-card-meta');
-      meta.appendChild(el('span', '', `v${entry.version}`));
-      meta.appendChild(el('span', '', '·'));
-      meta.appendChild(el('span', '', entry.author));
-      meta.appendChild(el('span', '', '·'));
-      meta.appendChild(el('span', '', `↓ ${formatDownloadCount(entry.downloads)}`));
-      if (status === 'installed') meta.appendChild(el('span', 'tg-badge is-ok', t('themeGallery.installedBadge')));
-      else if (status === 'updatable') meta.appendChild(el('span', 'tg-badge is-upd', t('themeGallery.updatableBadge')));
-
-      info.append(head, desc, meta);
+      const titleName = getLocaleName(entry);
+      const descText = getLocaleDesc(entry);
+      info.title = descText ? `${titleName}\n${descText}` : titleName;
+      const titleEl = el('h4', 'tg-card-title', titleName);
+      const meta = el('div', 'tg-card-meta', entry.author);
+      info.append(titleEl, meta);
 
       const actions = el('div', 'tg-card-actions');
-      const pvBtn = el('button', `settings-btn tg-btn${isPv ? ' is-active' : ''}`, isPv ? t('themeGallery.stopPreview') : t('themeGallery.preview'));
-      pvBtn.type = 'button';
-      pvBtn.disabled = isBusy;
-      pvBtn.addEventListener('click', () => togglePreview(entry));
-      actions.appendChild(pvBtn);
-
       if (status === 'not_installed') {
         const instBtn = el('button', 'settings-btn is-primary tg-btn', isBusy ? '…' : t('themeGallery.install'));
         instBtn.type = 'button';
@@ -619,6 +611,7 @@ export function renderThemeGalleryTab(
         const updBtn = el('button', 'settings-btn is-primary tg-btn', isBusy ? '…' : t('themeGallery.update', { v: entry.version }));
         updBtn.type = 'button';
         updBtn.disabled = isBusy;
+        updBtn.title = `v${entry.version}`;
         updBtn.addEventListener('click', () => installOrUpdate(entry));
         actions.appendChild(updBtn);
       } else {
@@ -628,16 +621,19 @@ export function renderThemeGalleryTab(
         useBtn.addEventListener('click', () => {
           clearPreview();
           applyTheme(entry.id);
-          flash?.(t('themeGallery.appliedMsg', { name: getLocaleName(entry) }));
+          flash?.(t('themeGallery.appliedMsg', { name: titleName }));
         });
-        const delBtn = el('button', 'settings-btn is-danger tg-btn tg-btn-icon', t('themeGallery.uninstall'));
+        const delBtn = el('button', 'settings-btn is-danger tg-btn tg-btn-del', '×');
         delBtn.type = 'button';
         delBtn.disabled = isBusy;
+        delBtn.title = t('themeGallery.uninstall');
+        delBtn.setAttribute('aria-label', t('themeGallery.uninstall'));
         delBtn.addEventListener('click', () => uninstallTheme(entry));
         actions.append(useBtn, delBtn);
       }
 
-      card.append(info, actions);
+      foot.append(info, actions);
+      card.appendChild(foot);
       grid.appendChild(card);
     }
 

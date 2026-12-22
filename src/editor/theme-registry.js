@@ -6,8 +6,8 @@ import { MAX_THEME_CSS_BYTES, isValidCustomThemeId } from './custom-theme.js';
 import { THEME_REGISTRY_CACHE_KEY, THEME_REGISTRY_URL_KEY } from './storage-keys.js';
 
 export const DEFAULT_THEME_REGISTRY_URLS = [
-  'https://cdn.jsdelivr.net/gh/LeftAndBlue/plume-themes@main',
   'https://leftandblue.github.io/plume-themes',
+  'https://cdn.jsdelivr.net/gh/LeftAndBlue/plume-themes@main',
   'https://raw.githubusercontent.com/LeftAndBlue/plume-themes/main',
 ];
 

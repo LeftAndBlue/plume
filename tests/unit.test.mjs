@@ -6164,6 +6164,7 @@ test('在线主题库纯逻辑：URL 规范化、安全路径校验、镜像排�
   assert.throws(() => normalizeRegistryBaseUrl('http://example.com/themes'), /HTTPS/);
   assert.throws(() => normalizeRegistryBaseUrl('file:///C:/themes'), /不支持/);
 
+  assert.equal(DEFAULT_THEME_REGISTRY_URLS[0], 'https://leftandblue.github.io/plume-themes');
   const candidates = buildRegistryCandidateUrls('http://127.0.0.1:4173');
   assert.equal(candidates[0], 'http://127.0.0.1:4173');
   assert.equal(candidates[1], DEFAULT_THEME_REGISTRY_URLS[0]);

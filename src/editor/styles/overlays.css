@@ -1455,14 +1455,17 @@ body > div[id^="dmermaid"] {
   padding-top: 4px;
 }
 
-.menu-btn.is-danger {
-  background: #dc2626;
-  border-color: #dc2626;
+.unused-img-foot .menu-btn.is-danger {
+  background: var(--danger, #dc2626);
+  border-color: var(--danger, #dc2626);
   color: #fff;
 }
 
-.menu-btn.is-danger:hover:not(:disabled) {
-  background: #b91c1c;
+.unused-img-foot .menu-btn.is-danger:hover:not(:disabled) {
+  background: var(--danger, #dc2626);
+  border-color: var(--danger, #dc2626);
+  color: #fff;
+  filter: brightness(0.92);
 }
 
 /* ---------------- GitHub 反馈引导弹窗 ---------------- */
@@ -1950,13 +1953,15 @@ body[data-mode="dark"] .settings-btn.is-primary {
 }
 
 .menu-btn.is-danger {
-  color: var(--danger);
+  background: var(--bg);
+  border-color: color-mix(in srgb, var(--danger, #dc2626) 45%, var(--border-strong));
+  color: var(--danger, #dc2626);
 }
 
 .menu-btn.is-danger:hover:not(:disabled) {
-  border-color: var(--danger);
-  background: var(--danger-soft);
-  color: var(--danger);
+  border-color: var(--danger, #dc2626);
+  background: var(--danger-soft, rgba(220, 38, 38, 0.1));
+  color: var(--danger, #dc2626);
 }
 
 /* ---------------- 主题商店标签页 & 在线主题库 ---------------- */
@@ -2097,13 +2102,16 @@ body[data-mode="dark"] .settings-btn.is-primary {
   color: var(--accent);
 }
 
-.tg-btn.is-danger {
-  color: var(--danger);
+.settings-btn.tg-btn.is-danger {
+  background: var(--bg);
+  border-color: var(--border-strong);
+  color: var(--danger, #dc2626);
 }
 
-.tg-btn.is-danger:hover:not(:disabled) {
-  border-color: var(--danger);
-  background: var(--danger-soft);
+.settings-btn.tg-btn.is-danger:hover:not(:disabled) {
+  border-color: var(--danger, #dc2626);
+  background: var(--danger-soft, rgba(220, 38, 38, 0.1));
+  color: var(--danger, #dc2626);
 }
 
 .tg-btn-icon {
@@ -2242,6 +2250,7 @@ body[data-mode="dark"] .settings-btn.is-primary {
 }
 
 .tg-mini {
+  position: relative;
   cursor: pointer;
   border-bottom: 1px solid var(--border);
 }
@@ -2249,11 +2258,9 @@ body[data-mode="dark"] .settings-btn.is-primary {
 .tg-mini-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  height: 20px;
+  height: 16px;
   padding: 0 8px;
   border-bottom: 1px solid transparent;
-  font-size: 9.5px;
 }
 
 .tg-mini-dots {
@@ -2268,107 +2275,131 @@ body[data-mode="dark"] .settings-btn.is-primary {
 }
 
 .tg-mini-body {
-  padding: 9px 11px;
+  padding: 10px 12px 11px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  font-size: 10px;
+  gap: 6px;
 }
 
-.tg-mini-h1 {
-  font-size: 13px;
+.tg-mini-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tg-mini-aa {
+  font-size: 16px;
   font-weight: 700;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1;
+  letter-spacing: -0.02em;
 }
 
-.tg-mini-line {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.tg-mini-accent-bar {
+  height: 3px;
+  width: 36px;
+  border-radius: 999px;
+  opacity: 0.9;
 }
 
-.tg-mini-line code {
-  padding: 0 3px;
-  border-radius: 3px;
-  font-size: 9.5px;
+.tg-mini-skel {
+  height: 4px;
+  width: 82%;
+  border-radius: 999px;
+  opacity: 0.24;
 }
 
-.tg-mini-quote {
-  padding: 2px 6px;
+.tg-mini-skel.is-short {
+  width: 56%;
+  opacity: 0.16;
+}
+
+.tg-mini-quote-bar {
+  display: flex;
+  align-items: center;
+  padding: 5px 8px;
   border-left: 2.5px solid transparent;
   border-radius: 0 3px 3px 0;
-  font-size: 9.5px;
 }
 
-.tg-mini-code {
-  padding: 4px 6px;
+.tg-mini-skel.is-quote {
+  width: 68%;
+  opacity: 0.35;
+}
+
+.tg-mini-code-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
   border: 1px solid transparent;
   border-radius: 4px;
-  font-family: var(--font-mono, ui-monospace, Consolas, monospace);
-  font-size: 9.5px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.tg-mini-tok {
+  display: block;
+  height: 4px;
+  border-radius: 999px;
+  opacity: 0.88;
+}
+
+.tg-mini-pv-hint {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.4;
+  background: rgba(15, 18, 24, 0.72);
+  color: #ffffff;
+  backdrop-filter: blur(4px);
+  opacity: 0;
+  transform: translateY(2px);
+  pointer-events: none;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.tg-mini:hover .tg-mini-pv-hint,
+.tg-card.is-previewing .tg-mini-pv-hint {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.tg-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
 }
 
 .tg-card-info {
   flex: 1;
-  padding: 10px 12px 8px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-}
-
-.tg-card-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 6px;
+  gap: 2px;
 }
 
 .tg-card-title {
   margin: 0;
-  font-size: 13px;
-  font-weight: 700;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
   line-height: 1.3;
   color: var(--text);
-}
-
-.tg-swatches {
-  display: inline-flex;
-  gap: 3px;
-  flex-shrink: 0;
-  margin-top: 3px;
-}
-
-.tg-swatches i {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  border: 1px solid rgba(128, 128, 128, 0.35);
-}
-
-.tg-card-desc {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: var(--text-muted);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tg-card-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-  margin-top: auto;
   font-size: 11px;
   color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tg-badge {
@@ -2389,20 +2420,24 @@ body[data-mode="dark"] .settings-btn.is-primary {
 }
 
 .tg-card-actions {
-  display: flex;
-  gap: 6px;
-  padding: 0 12px 11px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .tg-card-actions .tg-btn {
-  flex: 1;
-  height: 29px;
-  padding: 0 8px;
+  height: 26px;
+  padding: 0 9px;
   font-size: 11.5px;
+  white-space: nowrap;
 }
 
-.tg-card-actions .tg-btn-icon {
-  flex: 0 0 auto;
+.tg-card-actions .tg-btn-del {
+  width: 26px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
 }
 
 .tg-state {
@@ -2945,6 +2980,13 @@ body[data-mode="dark"] .settings-btn.is-primary {
   border-color: var(--danger, #dc2626);
   background: var(--danger, #dc2626);
   color: #fff;
+}
+
+.settings-btn.is-danger:hover:not(:disabled) {
+  border-color: var(--danger, #dc2626);
+  background: var(--danger, #dc2626);
+  color: #fff;
+  filter: brightness(0.92);
 }
 
 .settings-btn.is-danger-ghost {
