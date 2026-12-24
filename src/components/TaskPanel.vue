@@ -5,7 +5,6 @@ import {
   ChevronRight,
   FileText,
   Hash,
-  Maximize2,
   RefreshCw,
   Search,
   X,
@@ -258,10 +257,6 @@ function jumpWsItem(file, item) {
   shell.runtime?.tasks?.openWorkspaceTask({ path: file.path, line: item.line });
 }
 
-function toggleFocusView() {
-  shell.runtime?.run('task-focus-mode');
-}
-
 function clearSearchAndTag() {
   query.value = '';
   selectedTag.value = '';
@@ -321,9 +316,8 @@ function onItemContextMenu(e, item, file = null) {
           @click="shell.setTaskScope('workspace')"
         >{{ t('tasks.scopeWorkspace') }}</button>
       </div>
-      <div class="tp-top-actions">
+      <div v-if="isWorkspaceScope" class="tp-top-actions">
         <button
-          v-if="isWorkspaceScope"
           type="button"
           class="tp-icon-btn"
           :class="{ 'is-spinning': wsLoading }"
@@ -332,16 +326,6 @@ function onItemContextMenu(e, item, file = null) {
           @click="refreshWorkspaceTasks"
         >
           <RefreshCw :size="12" :stroke-width="1.8" />
-        </button>
-        <button
-          type="button"
-          class="tp-icon-btn"
-          :class="{ 'is-on': shell.taskFocusMode }"
-          :title="t('tasks.openFocus')"
-          :aria-label="t('tasks.openFocus')"
-          @click="toggleFocusView"
-        >
-          <Maximize2 :size="12" :stroke-width="1.8" />
         </button>
       </div>
     </div>

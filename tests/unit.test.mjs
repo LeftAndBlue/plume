@@ -7317,4 +7317,16 @@ test('任务列表双形态接线契约：菜单/命令面板/侧栏/状态栏/A
     const count = i18nJs.split(`"${key}"`).length - 1;
     assert.equal(count, 2, `i18n.js 应在中英文里成对定义 ${key}（当前出现 ${count} 次）`);
   }
+
+  // 侧边栏任务面板精简：不显示全屏按钮，且每条任务单行省略显示
+  const taskPanelVue = fs.readFileSync(path.join(ROOT, 'src/components/TaskPanel.vue'), 'utf8');
+  const tasksCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/tasks.css'), 'utf8');
+  assert.ok(!taskPanelVue.includes('Maximize2'), 'TaskPanel 不应再显示全屏按钮');
+  assert.ok(!taskPanelVue.includes('toggleFocusView'), 'TaskPanel 不应保留无用的全屏切换函数');
+  assert.ok(taskPanelVue.includes('<div v-if="isWorkspaceScope" class="tp-top-actions">'), '仅全工作区模式渲染右侧刷新操作区');
+  const tpItemTextBlock = tasksCss.match(/^\.tp-item-text\s*\{[^}]*\}/m)?.[0] || '';
+  assert.ok(tpItemTextBlock.includes('white-space: nowrap'), '.tp-item-text 应单行显示');
+  assert.ok(tpItemTextBlock.includes('overflow: hidden'), '.tp-item-text 应隐藏溢出');
+  assert.ok(tpItemTextBlock.includes('text-overflow: ellipsis'), '.tp-item-text 应显示省略号');
+  assert.ok(!tpItemTextBlock.includes('-webkit-line-clamp'), '.tp-item-text 不应多行折行');
 });
