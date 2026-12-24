@@ -37,13 +37,15 @@ Plume 仅面向 Windows（WebView2），由原 Electron 版「墨行 Markline」
 
 ### 2. 双形态任务列表（任务专注视图 + 侧边栏任务面板）
 
+![Plume 任务专注视图与全工作区任务面板](docs/screenshots/task-focus.png)
+
 - **Markdown-First 设计**：以标准 GFM `- [ ]` / `- [x]` 为唯一数据源，原生支持标题分组、缩进子任务、缩进备注与 `#标签`（自动跳过代码块与 YAML Front Matter）。
 - **主区任务专注视图**：通过底部状态栏按钮、任务进度角标或「视图」菜单一键切入，隐藏无关正文聚焦待办；支持总进度/分组进度、「全部 / 未完成 / 已完成」持久化筛选、关键词与 `#标签` 过滤、就地勾选与 1.5 秒延迟淡出（期间再次点击可撤回防误触）、双击行内编辑、分组底回车新增、新建分组、删除任务（含缩进备注并支持 `Ctrl+Z` / `Ctrl+Y`）以及一键跳回原文对应行。
 - **侧边栏「任务」面板**：与「文件 / 大纲 / 关联」并列，支持「当前文档」与「全工作区」自由切换；Rust 后台线程扫描全工作区 Markdown 任务，支持跨文件就地原子勾选（自动保留原文件编码与 CRLF/LF 换行）。
 
 ### 3. 富文本粘贴、悬浮查找替换、表格与知识关联
 
-![Plume 悬浮查找替换与表格编辑](docs/screenshots/search-and-table.png)
+![Plume 悬浮查找替换、表格编辑与知识关联面板](docs/screenshots/search-and-table.png)
 
 - **富文本与 TSV 智能粘贴**：从网页、飞书、Word、Notion 复制内容直接 `Ctrl+V` 自动转为整洁 Markdown（`Ctrl+Shift+V` 粘贴纯文本）；从 Excel 或终端复制多行制表符分隔数据（TSV）粘贴自动生成 GFM 表格。
 - **悬浮查找与替换**：`Ctrl+F` / `Ctrl+H` 在右上角弹出毛玻璃浮动卡片，实时显示匹配计数，支持大小写敏感、整词与正则匹配，并支持 `Ctrl+Shift+F` 跨文件搜索替换。
@@ -52,7 +54,7 @@ Plume 仅面向 Windows（WebView2），由原 Electron 版「墨行 Markline」
 
 ### 4. 图片快捷操作、缩放灯箱、图床与孤儿图片清理
 
-![Plume 图片悬浮工具条与折叠详情块](docs/screenshots/image-toolbar.png)
+![Plume 图片悬浮工具条、折叠详情块与 Mermaid 流程图](docs/screenshots/image-toolbar.png)
 
 - **图片悬浮工具条与 HTML `<img>` 支持**：悬停块级图片或独立行 `<img ...>` 即可一键切换左/中/右对齐、`50% / 75% / 100%` 缩放、拖拽角标自由调宽、编辑源码与删除，并支持**块级图片自动图注**（导出时自动升级为 `<figure><figcaption>`）。
 - **交互式大图灯箱**：双击图片进入全屏交互画布，支持 5%–800% 滚轮定点锚定缩放、按住鼠标自由拖拽平移、双击切换适应窗口 / 1:1 / 200% 及键盘快捷键操作。
@@ -62,6 +64,8 @@ Plume 仅面向 Windows（WebView2），由原 Electron 版「墨行 Markline」
 ### 5. 双轨主题生态、在线主题库与声明式排版风格
 
 ![Plume 主题与排版配置菜单](docs/screenshots/menu-theme.png)
+
+![Plume 应用内在线主题库](docs/screenshots/theme-gallery.png)
 
 - **黑曜石侧栏功能菜单与 14 套内置主题**：按 `F10`（或 `Alt+F/V/I/T/H`）呼出，内置 8 套浅色 + 6 套深色主题（White、Sepia、Vue、Night、GitHub、Newsprint、Pixyll、Gothic、Lapis、Orange Heart、Solarized、Drake、Nord、One Dark），以带色卡的分组下拉框统一管理，全面支持代码围栏、外壳文字、Callout 与元信息块等进阶主题令牌。
 - **应用内在线主题库（`plume-themes`）**：内置「在线主题库」，支持搜索、浅色/深色/已安装筛选、**非阻塞底部悬浮实时预览**（预览时不遮挡正文，一键安装/更新/启用或退出）、自动语义化版本更新检测与多镜像源（GitHub Pages 优先、jsDelivr 回退，自动复用 Windows 系统代理）。

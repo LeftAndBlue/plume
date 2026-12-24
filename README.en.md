@@ -37,13 +37,15 @@ Plume is built exclusively for Windows (WebView2), refactored from the original 
 
 ### 2. Dual-Mode Task Management (Task Focus View + Sidebar Task Panel)
 
+![Plume Task Focus View & Workspace Task Panel](docs/screenshots/task-focus.png)
+
 - **Markdown-First**: Standard GFM `- [ ]` / `- [x]` checkboxes remain the single source of truth, supporting heading groups, nested subtasks, indented notes, and `#tags` (skipping code fences and YAML Front Matter).
 - **Main-Area Task Focus View**: Launch from the status bar button, `☑ done/total` progress badge, or View menu to hide prose and focus on action items; includes overall/group progress bars, persistent All / Open / Done filters, keyword & `#tag` filtering, inline toggling with a 1.5s delayed fade-out (click again to cancel), double-click inline editing, quick task/group creation, deletion with `Ctrl+Z` / `Ctrl+Y` undo/redo, and one-click jump back to source.
 - **Sidebar Tasks Panel**: Lives alongside Files / Outline / Links with instant switching between **Current Document** and **Workspace** scopes; a background Rust scanner indexes tasks across the workspace and supports atomic cross-file toggling while preserving original file encoding and CRLF/LF line endings.
 
 ### 3. Rich-Text Paste, Floating Find & Replace, Visual Tables & Knowledge Links
 
-![Plume Floating Search & Table Editing](docs/screenshots/search-and-table.png)
+![Plume Floating Search, Table Editing & Knowledge Panel](docs/screenshots/search-and-table.png)
 
 - **Smart Rich-Text & TSV Paste**: Copy from web pages, Feishu/Lark, Word, or Notion and press `Ctrl+V` to convert directly into clean Markdown (`Ctrl+Shift+V` pastes plain text); pasting multi-line tab-separated data (Excel / terminal tables) automatically builds a GFM table.
 - **Floating Find & Replace**: `Ctrl+F` / `Ctrl+H` opens a frosted-glass floating card in the top-right corner with live match counts, case sensitivity, whole-word, and regex options, plus `Ctrl+Shift+F` cross-file search and replace.
@@ -52,7 +54,7 @@ Plume is built exclusively for Windows (WebView2), refactored from the original 
 
 ### 4. Quick Image Toolbar, Zoomable Lightbox, Image Hosting & Orphan Cleanup
 
-![Plume Image Toolbar & Collapsible Details](docs/screenshots/image-toolbar.png)
+![Plume Image Toolbar, Collapsible Details & Mermaid Diagram](docs/screenshots/image-toolbar.png)
 
 - **Floating Image Quick Toolbar & HTML `<img>` Support**: Hover over block images or standalone `<img ...>` lines to switch left/center/right alignment, resize to `50% / 75% / 100%`, drag corner handles freely, edit raw markup, or delete; supports **automatic block-image captions** (upgraded to `<figure><figcaption>` on export).
 - **Interactive Image Lightbox**: Double-click any image for a full-screen interactive canvas with 5%–800% cursor-anchored wheel zoom, click-and-drag panning, double-click fit / 1:1 / 200% toggling, and keyboard navigation.
@@ -62,6 +64,8 @@ Plume is built exclusively for Windows (WebView2), refactored from the original 
 ### 5. Dual-Track Theme Ecosystem, Online Theme Gallery & Declarative Styling
 
 ![Plume Theme & Typography Menu](docs/screenshots/menu-theme.png)
+
+![Plume Online Theme Gallery](docs/screenshots/theme-gallery.png)
 
 - **Obsidian-Style Command Sidebar & 14 Built-in Themes**: Press `F10` (or `Alt+F/V/I/T/H`) to access a grouped dropdown with color swatches covering 8 light + 6 dark themes (White, Sepia, Vue, Night, GitHub, Newsprint, Pixyll, Gothic, Lapis, Orange Heart, Solarized, Drake, Nord, One Dark) with dedicated tokens for code fences, chrome text, Callouts, and metadata blocks.
 - **In-App Online Theme Gallery (`plume-themes`)**: Browse, search, and filter community/ported themes by light/dark/installed status with **non-blocking bottom-dock live preview** (preview directly on your real document, then install/update/apply or exit in one click), semantic version update detection, and multi-mirror fallback (GitHub Pages primary + jsDelivr fallback + Windows system proxy support).
