@@ -330,10 +330,62 @@ function clearSearchAndTag() {
   searchQuery.value = '';
   selectedTag.value = '';
 }
+
+function isEditableTarget(el) {
+  return el instanceof Element && !!el.closest("input, textarea, [contenteditable='true']");
+}
+
+function onViewContextMenu(e) {
+  if (isEditableTarget(e.target)) return;
+  e.preventDefault();
+}
+
+function onTaskContextMenu(e, item) {
+  if (isEditableTarget(e.target)) return;
+  const menu = shell.runtime?.contextMenu;
+  if (!menu) {
+    e.preventDefault();
+    return;
+  }
+  const items = [];
+  if (!shell.readMode) {
+    items.push(
+      {
+        label: item.checked ? t('tasks.markOpen') : t('tasks.markDone'),
+        action: () => onToggleTask(item),
+      },
+      {
+        label: t('tasks.editTask'),
+        action: () => startEdit(item),
+      },
+    );
+  }
+  items.push(
+    {
+      label: t('tasks.copyTask'),
+      action: () => shell.runtime?.fileOps?.copyText?.(item.plainText || item.text, t('tasks.copied')),
+    },
+    {
+      label: t('tasks.jumpToLine', { n: item.line }),
+      action: () => jumpToLine(item.line),
+    },
+  );
+  if (!shell.readMode) {
+    items.push(
+      { separator: true },
+      {
+        label: t('tasks.deleteTask'),
+        danger: true,
+        action: () => onDeleteTask(item),
+      },
+    );
+  }
+  menu(e, items);
+}
 </script>
 
 <template>
-  <section class="tf-view" role="region" :aria-label="t('status.taskFocusMode')">
+  <section class="tf-view" role="region" :aria-label="t('status.taskFocusMode')" @contextmenu="onViewContextMenu">
     <header class="tf-header">
       <div class="tf-header-inner">
         <!-- 第一行：无底色返回 + 模式名 ｜ 实心主按钮「+ 新建分组」 -->
@@ -577,7 +629,7 @@ function clearSearchAndTag() {
                   }"
                   :style="{ '--tf-depth': Math.min(item.depth || 0, 5) }"
                 >
-                  <div class="tf-item-row">
+                  <div class="tf-item-row" @contextmenu="onTaskContextMenu($event, item)">
                     <button
                       type="button"
                       class="tf-checkbox"

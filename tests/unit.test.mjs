@@ -7268,6 +7268,22 @@ test('任务列表双形态接线契约：菜单/命令面板/侧栏/状态栏/A
   assert.ok(statusVue.includes('id="st-task"') && statusVue.includes('id="st-task-progress"'));
   assert.ok(libRs.includes('fs_tasks_index') && libRs.includes('fs_toggle_task'));
 
+  // Ctrl+F 捕获阶段全局拦截：彻底屏蔽 WebView2 原生白色查找框，统一路由至 Plume 自研搜索面板
+  const runtimeJs = fs.readFileSync(path.join(ROOT, 'src/editor/runtime.js'), 'utf8');
+  const searchPanelJs = fs.readFileSync(path.join(ROOT, 'src/editor/search-panel.js'), 'utf8');
+  assert.ok(
+    runtimeJs.includes('key === "f"') && runtimeJs.includes('},\n  true,') || runtimeJs.includes('},\r\n  true,'),
+    'runtime.js 应在捕获阶段全局拦截 Ctrl+F 阻止 WebView2 原生查找框',
+  );
+  assert.ok(
+    cmdJs.includes('openFindPanel(activeView())') && !cmdJs.includes('openSearchPanel(av);\r\n      av.focus()') && !cmdJs.includes('openSearchPanel(av);\n      av.focus()'),
+    'command-runner find 应使用 openFindPanel 且不抢回正文焦点',
+  );
+  assert.ok(
+    searchPanelJs.includes("e.key.toLowerCase() === 'f'"),
+    'search-panel 内部应拦截重复 Ctrl+F 防止漏给浏览器原生查找框',
+  );
+
   for (const key of [
     'side.tasks',
     'menu.viewTasks',
@@ -7288,6 +7304,9 @@ test('任务列表双形态接线契约：菜单/命令面板/侧栏/状态栏/A
     'tasks.emptySearch',
     'tasks.clearFilters',
     'tasks.noDoneYet',
+    'tasks.editTask',
+    'tasks.copyTask',
+    'tasks.copied',
     'tasks.deleteTask',
     'tasks.deleted',
     'tasks.backToEditor',

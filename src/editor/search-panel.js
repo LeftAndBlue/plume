@@ -118,11 +118,19 @@ export function formatMatchCount(query, stats) {
   return stats.current > 0 ? `${stats.current} / ${totalStr}` : t('search.totalCount', { n: totalStr });
 }
 
-/** Ctrl+F：以紧凑单行查找条打开面板（收起替换行）。 */
+/** Ctrl+F：以紧凑单行查找条打开面板（收起替换行）并始终聚焦查找框、阻止原生查找框弹出。 */
 export function openFindPanel(view) {
-  if (!view) return false;
+  if (!view) return true;
   view.dispatch({ effects: setReplaceExpanded.of(false) });
-  return openSearchPanel(view);
+  openSearchPanel(view);
+  requestAnimationFrame(() => {
+    const findInput = view.dom?.querySelector?.('.plume-search .plume-search-find');
+    if (findInput) {
+      findInput.focus();
+      findInput.select();
+    }
+  });
+  return true;
 }
 
 /** Ctrl+H：打开查找面板并展开替换行。 */
@@ -368,6 +376,13 @@ export function createFloatingSearchPanel(view) {
         if (e.ctrlKey || e.metaKey) replaceAll(view);
         else replaceNext(view);
       }
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      e.stopPropagation();
+      findInput.focus();
+      findInput.select();
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'h') {

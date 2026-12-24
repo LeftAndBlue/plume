@@ -1335,13 +1335,48 @@ menubar = createMenubar({
   backLabel: () => t("menu.back"),
 });
 
+// 捕获阶段彻底屏蔽 WebView2/浏览器原生查找快捷键（Ctrl+F / Ctrl+G / F3），
+// 无论焦点位于正文、搜索输入框、表格、侧栏或任务专注视图，都统一路由至 Plume 自研搜索。
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+
+    if (mod && !e.altKey && !e.shiftKey && key === "f") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (shell.taskFocusMode) {
+        const tfInput = document.querySelector(".tf-search-input");
+        if (tfInput) {
+          tfInput.focus();
+          tfInput.select();
+        }
+        return;
+      }
+      run("find");
+      return;
+    }
+
+    if ((mod && !e.altKey && key === "g") || (!mod && !e.altKey && e.key === "F3")) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!shell.taskFocusMode) run("find");
+    }
+  },
+  true,
+);
+
 // 窗口级全局应用快捷键：当焦点在侧栏/标签栏/状态栏或处于阅读模式（编辑区不可聚焦）时，
 // 保证应用级命令仍可触发，并拦截 WebView2 原生打印/保存网页/页面缩放。
 window.addEventListener("keydown", (e) => {
   if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
   const target = e.target;
+  // CodeMirror keymap 仅绑定在 .cm-content 上；必须精准判定 .cm-content，
+  // 避免焦点位于搜索面板/表格单元格/块级 widget 时误放行给浏览器原生快捷键。
   const inEditor =
-    target instanceof Element && !!target.closest(".cm-editor") && !target.closest(".cm-cell-editor");
+    target instanceof Element && !!target.closest(".cm-content") && !target.closest(".cm-cell-editor");
   const inEditableField =
     !inEditor &&
     target instanceof Element &&
@@ -1364,7 +1399,8 @@ window.addEventListener("keydown", (e) => {
       else if (key === "=" || key === "+") cmd = "zoom-in";
       else if (key === "-") cmd = "zoom-out";
       else if (key === "0") cmd = "zoom-reset";
-      else if (key === "f" && !inEditableField) cmd = "find";
+      else if (key === "f") cmd = "find";
+      else if (key === "h" && !inEditableField && !shell.taskFocusMode) cmd = "replace";
       else if (key === "z" && shell.taskFocusMode && !inEditableField && !shell.readMode) cmd = "undo";
       else if (key === "y" && shell.taskFocusMode && !inEditableField && !shell.readMode) cmd = "redo";
     } else {

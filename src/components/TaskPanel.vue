@@ -266,10 +266,46 @@ function clearSearchAndTag() {
   query.value = '';
   selectedTag.value = '';
 }
+
+function isEditableTarget(el) {
+  return el instanceof Element && !!el.closest("input, textarea, [contenteditable='true']");
+}
+
+function onPanelContextMenu(e) {
+  if (isEditableTarget(e.target)) return;
+  e.preventDefault();
+}
+
+function onItemContextMenu(e, item, file = null) {
+  if (isEditableTarget(e.target)) return;
+  const menu = shell.runtime?.contextMenu;
+  if (!menu) {
+    e.preventDefault();
+    return;
+  }
+  const items = [];
+  if (!shell.readMode) {
+    items.push({
+      label: item.checked ? t('tasks.markOpen') : t('tasks.markDone'),
+      action: () => (file ? onToggleWsItem(file, item) : onToggleDocItem(item)),
+    });
+  }
+  items.push(
+    {
+      label: t('tasks.copyTask'),
+      action: () => shell.runtime?.fileOps?.copyText?.(item.plainText || item.text, t('tasks.copied')),
+    },
+    {
+      label: t('tasks.jumpToLine', { n: item.line }),
+      action: () => (file ? jumpWsItem(file, item) : jumpDocItem(item)),
+    },
+  );
+  menu(e, items);
+}
 </script>
 
 <template>
-  <div id="task-panel" class="tp-panel">
+  <div id="task-panel" class="tp-panel" @contextmenu="onPanelContextMenu">
     <div class="tp-top">
       <div class="tp-scope" role="group">
         <button
@@ -430,6 +466,7 @@ function clearSearchAndTag() {
                   'is-fading-out': fadingPhases['doc:' + item.line] === 'out',
                 }"
                 :style="{ '--tp-depth': Math.min(item.depth || 0, 4) }"
+                @contextmenu="onItemContextMenu($event, item)"
               >
                 <button
                   type="button"
@@ -509,6 +546,7 @@ function clearSearchAndTag() {
                     'is-fading-out': fadingPhases['ws:' + file.path + ':' + item.line] === 'out',
                   }"
                   :style="{ '--tp-depth': Math.min(item.depth || 0, 4) }"
+                  @contextmenu="onItemContextMenu($event, item, file)"
                 >
                   <button
                     type="button"

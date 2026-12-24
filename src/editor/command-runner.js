@@ -1,7 +1,7 @@
 import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { redo, undo } from "@codemirror/commands";
-import { openSearchPanel } from "@codemirror/search";
+import { openFindPanel, openReplacePanel } from "./search-panel.js";
 import { olPrefix, quotePrefix, taskPrefix, ulPrefix } from "./editor-formatting.js";
 import { moveLinesVertical, toggleTaskCheckbox } from "./typing-ergonomics.js";
 import {
@@ -533,9 +533,10 @@ export function createCommandRunner({
       av.focus();
     },
     find: () => {
-      const av = activeView();
-      openSearchPanel(av);
-      av.focus();
+      openFindPanel(activeView());
+    },
+    replace: () => {
+      openReplacePanel(activeView());
     },
     "search-files": () => focusFileSearch(),
     "draft-recovery": () => openDraftRecoveryModal(),
