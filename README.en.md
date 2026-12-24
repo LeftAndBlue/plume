@@ -30,43 +30,57 @@ Plume is built exclusively for Windows (WebView2), refactored from the original 
 
 ![Plume Light Workbench](docs/screenshots/overview-light.png)
 
-- **Instant Live Preview**: Renders automatically when the cursor leaves a block and reveals source syntax on focus, with instant source-mode toggling (`Ctrl+/`).
-- **Rich Extended Syntax**: Syntax highlighting for 118+ programming languages, Mermaid flowcharts/sequence diagrams, KaTeX math formulas, GitHub-style Callouts, task lists, YAML Front Matter, table of contents `[TOC]`, and Emoji autocomplete.
-- **Automatic Heading Numbering**: Generates multi-level section numbers (persisting accurately across virtual scrolling in long documents) and keeps numbering consistent when exporting to HTML, PDF, or WeChat Official Account rich text.
-- **Workspace & Multi-Tab Management**: File tree supports sorting by name or modified time, filtering, hover auto-expand, and drag-and-drop organization; document tabs support drag reordering and right-click pinning.
+- **Instant Live Preview & Source Mode**: Renders automatically when the cursor leaves a block and reveals source syntax on focus, with instant source-mode toggling (`Ctrl+/`) and **independent background colors for View Mode and Source Mode**.
+- **Rich Extended Syntax**: Syntax highlighting for 118+ programming languages (with **word-wrap / synchronized horizontal scroll** and **one-click code block folding**), **theme-aware Mermaid diagrams**, KaTeX math formulas, GitHub-style Callouts (with quick switching and text/highlight color palette on the floating selection toolbar), inline-editable YAML Front Matter, table of contents `[TOC]`, and Emoji autocomplete.
+- **Automatic Heading Numbering & Ergonomic Editing**: Multi-level section numbering (persisting accurately across virtual scrolling and syncing to exports), `Ctrl+Enter` task toggling, and `Alt+↑` / `Alt+↓` safe line/block reordering (automatically leaping cleanly over closed code fences).
+- **Merged Single-Row Title Bar & Modern Workbench**: Document tabs are merged into the `36px` title bar (overflow arrow scrolling, left-click Pointer drag reordering, right-click pinning, per-tab scroll position persistence); a collapsible **floating quick-action capsule** sits at the top-right for file & theme shortcuts; the file tree supports **compact tree / Bear-style two-line summary cards**, sorting by name or modified time, hover auto-expand, `Ctrl+Shift+O` open-folder shortcut, and drag-and-drop organization.
 
-### 2. Rich-Text Paste, Floating Find & Replace, Visual Tables
+### 2. Dual-Mode Task Management (Task Focus View + Sidebar Task Panel)
+
+- **Markdown-First**: Standard GFM `- [ ]` / `- [x]` checkboxes remain the single source of truth, supporting heading groups, nested subtasks, indented notes, and `#tags` (skipping code fences and YAML Front Matter).
+- **Main-Area Task Focus View**: Launch from the status bar button, `☑ done/total` progress badge, or View menu to hide prose and focus on action items; includes overall/group progress bars, persistent All / Open / Done filters, keyword & `#tag` filtering, inline toggling with a 1.5s delayed fade-out (click again to cancel), double-click inline editing, quick task/group creation, deletion with `Ctrl+Z` / `Ctrl+Y` undo/redo, and one-click jump back to source.
+- **Sidebar Tasks Panel**: Lives alongside Files / Outline / Links with instant switching between **Current Document** and **Workspace** scopes; a background Rust scanner indexes tasks across the workspace and supports atomic cross-file toggling while preserving original file encoding and CRLF/LF line endings.
+
+### 3. Rich-Text Paste, Floating Find & Replace, Visual Tables & Knowledge Links
 
 ![Plume Floating Search & Table Editing](docs/screenshots/search-and-table.png)
 
-- **Smart Rich-Text Paste to Markdown**: Copy from web pages, Feishu/Lark, Word, or Notion and press `Ctrl+V` to automatically convert into clean Markdown (`Ctrl+Shift+V` pastes plain text).
+- **Smart Rich-Text & TSV Paste**: Copy from web pages, Feishu/Lark, Word, or Notion and press `Ctrl+V` to convert directly into clean Markdown (`Ctrl+Shift+V` pastes plain text); pasting multi-line tab-separated data (Excel / terminal tables) automatically builds a GFM table.
 - **Floating Find & Replace**: `Ctrl+F` / `Ctrl+H` opens a frosted-glass floating card in the top-right corner with live match counts, case sensitivity, whole-word, and regex options, plus `Ctrl+Shift+F` cross-file search and replace.
-- **WYSIWYG Tables**: `Ctrl+Shift+T` opens a visual row/column grid picker with inline cell editing, alignment switching, right-click row/column insertion & deletion, draggable column widths, and protection against accidental source-mode fallback when selecting near the left edge.
-- **Anchor & Local Document Cross-Linking**: Type `](#` for in-document heading anchor completion, or `[[` / `](./` for workspace `.md` file completion; `Ctrl+Click` to jump directly and `Alt+←` to navigate back.
+- **WYSIWYG Tables**: `Ctrl+Shift+T` opens a visual row/column grid picker with seamless inline cell editing, `Ctrl+B/I/E/K` cell formatting shortcuts, content-aware auto column widths & draggable column resizers, alignment switching, right-click row/column insertion & deletion, and protection against accidental source-mode fallback.
+- **Cross-Linking & Links/Tags Panel**: Type `](#` for heading anchor completion, or `[[` / `](./` for workspace `.md` file completion; `Ctrl+Click` to jump directly and `Alt+←` to navigate back. The sidebar **Links** panel aggregates **backlinks** and workspace **`#tag` / YAML `tags:`** filters in real time; recursive directory watching **automatically updates relative `.md` links across the workspace** when renaming or moving files/folders.
 
-### 3. Quick Image Toolbar, Image Hosting & Orphan Cleanup
+### 4. Quick Image Toolbar, Zoomable Lightbox, Image Hosting & Orphan Cleanup
 
 ![Plume Image Toolbar & Collapsible Details](docs/screenshots/image-toolbar.png)
 
-- **Floating Image Quick Toolbar**: Hover over any block image to switch left/center/right alignment, resize to `50% / 75% / 100%`, open lightbox preview, edit raw Markdown, delete, or drag corner handles to resize freely.
-- **Local & Image Host Management**: Supports clipboard paste and drag-and-drop local saving, image host uploads (PicGo / custom endpoints), and **unreferenced local image cleanup** (cross-checks the entire workspace and safely moves orphan images to the system Recycle Bin).
-- **Collapsible Details & Bidirectional Footnotes**: Natively renders `<details>` blocks without scroll jumping; footnote cards provide a `↩ Back` button to return straight to the inline reference.
+- **Floating Image Quick Toolbar & HTML `<img>` Support**: Hover over block images or standalone `<img ...>` lines to switch left/center/right alignment, resize to `50% / 75% / 100%`, drag corner handles freely, edit raw markup, or delete; supports **automatic block-image captions** (upgraded to `<figure><figcaption>` on export).
+- **Interactive Image Lightbox**: Double-click any image for a full-screen interactive canvas with 5%–800% cursor-anchored wheel zoom, click-and-drag panning, double-click fit / 1:1 / 200% toggling, and keyboard navigation.
+- **Local & Image Host Management**: Supports clipboard paste and drag-and-drop local saving (with `${filename}.assets`, `assets`, `images`, `${root}/assets`, `../assets` path presets), image host uploads (PicGo / EasyImage / custom endpoints), and **unreferenced local image cleanup** (cross-checks the workspace and safely moves orphan images to the system Recycle Bin).
+- **Collapsible Details & Bidirectional Footnotes**: Renders `<details>` blocks with full rich Markdown inside and scroll-jump prevention; footnote cards provide a `↩ Back` button to jump straight back to the inline reference.
 
-### 4. 14 Built-in Themes, Typography Controls & Multi-Format Export
+### 5. Dual-Track Theme Ecosystem, Online Theme Gallery & Declarative Styling
 
 ![Plume Theme & Typography Menu](docs/screenshots/menu-theme.png)
 
-- **Obsidian-Style Command Sidebar**: Press `F10` (or `Alt+F/V/I/T/H`) to manage files, views, image hosts, themes, and help centrally with full keyboard navigation.
-- **14 Built-in Themes & Fine Typography**: Includes 8 light + 6 dark themes (White, Sepia, Vue, Night, GitHub, Newsprint, Pixyll, Gothic, Lapis, Orange Heart, Solarized, Drake, Nord, One Dark), custom user CSS themes, and live controls for presets, fonts, font size, content width, line height, and paragraph spacing.
-- **One-Click Multi-Format Export**: Export to **PDF**, **Long PNG**, **Self-Contained HTML** (embedded images & KaTeX fonts), **DOCX**, **LaTeX**, **EPUB**, and **WeChat Official Account rich text**, with three built-in export layouts: Document, Book, and Paper.
+- **Obsidian-Style Command Sidebar & 14 Built-in Themes**: Press `F10` (or `Alt+F/V/I/T/H`) to access a grouped dropdown with color swatches covering 8 light + 6 dark themes (White, Sepia, Vue, Night, GitHub, Newsprint, Pixyll, Gothic, Lapis, Orange Heart, Solarized, Drake, Nord, One Dark) with dedicated tokens for code fences, chrome text, Callouts, and metadata blocks.
+- **In-App Online Theme Gallery (`plume-themes`)**: Browse, search, and filter community/ported themes by light/dark/installed status with **non-blocking bottom-dock live preview** (preview directly on your real document, then install/update/apply or exit in one click), semantic version update detection, and multi-mirror fallback (GitHub Pages primary + jsDelivr fallback + Windows system proxy support).
+- **Visual Theme Editor & External CSS Hot Reload**: Clone any theme to customize UI/prose/code-fence/syntax colors, View vs. Source background colors, and extra CSS, preview live without closing the editor, and **submit themes directly to GitHub**; standalone `.css` files in `themes/` are auto-discovered and hot-reloaded.
+- **Declarative Element Styles & Responsive Content Width**: Choose from 5 heading decoration presets (Minimal / Underline / Left Bar / Badge / Centered Newspaper), macOS three-dot code window headers & font ligatures, centered paper-card mode, 3 table styles (Card / Minimal Horizontal / Academic Three-Line), 3 divider styles, and **viewport-relative percentage content width (`40%–100%`)** alongside live font, size, line-height, and spacing controls.
 
-### 5. Dark Mode, Reading Mode & Frosted Focus Mode
+### 6. Pandoc Reverse Import, Custom Export Presets & Multi-Format Export
+
+- **High-Fidelity Multi-Format Export**: One-click export to **PDF** (with optional page numbers and `/pagebreak`), **Long PNG**, **Self-Contained HTML** (embedded images & KaTeX fonts), **Word (`.docx`)** (native `Heading 1–6` outline levels for Word/WPS Navigation Pane plus real embedded local/Base64 images), **LaTeX**, **EPUB**, and **WeChat Official Account rich text** — all synced with 118+ language static syntax highlighting, custom themes, and Document / Book / Paper export templates.
+- **Pandoc Reverse Import**: Import `.docx`, `.epub`, `.tex`, `.rst`, `.odt`, `.rtf`, and `.html` files into Markdown via menu or native drag-and-drop, automatically extracting embedded media and rewriting relative paths.
+- **Custom Export Presets & Script Hooks**: Define reusable presets with custom arguments, templates, and output path patterns for both built-in engines and Pandoc, plus opt-in pre-/post-export script hooks with trust confirmation and timeout protection.
+
+### 7. Dark Mode, Local Version History & Frosted Focus Experience
 
 ![Plume Dark Theme & Frosted Focus Mode](docs/screenshots/focus-dark.png)
 
-- **Vertical Frosted Focus Mode (`F8`)**: Keeps the active paragraph crisp while gently blurring surrounding content to minimize distractions.
-- **Typewriter Mode (`F9`) & Reading Mode**: Locks the active line to the vertical center, switches cleanly to read-only mode, and pairs with a mini outline ruler on the right for navigating long documents.
-- **Diagnostic Logs**: Automatically records runtime anomalies to daily rotating local log files, with one-click log directory access from the menu.
+- **Vertical Frosted Focus Mode (`F8`), Typewriter Mode (`F9`) & Reading Mode**: Keeps the active paragraph crisp while gently blurring surrounding content, locks the active line vertically centered, toggles read-only reading mode, and pairs with a floating mini outline ruler for long documents.
+- **Local Version History (Time Machine)**: Automatically retains up to 25 throttled, deduplicated local snapshots on save; press `Ctrl+Alt+H` to create manual checkpoints, inspect line-level diffs or full snapshots, and restore safely after automatic backup.
+- **Polished Motion, Diagnostic Logs & GitHub Feedback**: Unified motion tokens, frosted-glass overlays, and `prefers-reduced-motion` accessibility fallbacks; runtime anomalies are sanitized and logged daily with an in-app **GitHub Issues feedback dialog** that bundles environment details and optional redacted logs.
 
 > For full syntax examples, slash commands, and the complete shortcut reference, see [USAGE.md](USAGE.md) (in Chinese).
 
@@ -78,27 +92,40 @@ Plume is built exclusively for Windows (WebView2), refactored from the original 
 src/                        Frontend (Vite + Vue 3)
 ├─ platform/studio.js       Tauri platform adapter preserving window.studio API surface;
 │                           bridges system capabilities via invoke and serves local files via asset protocol
-├─ stores/shell.js          Pinia shell state (documents / sidebar / tabs / outline / toasts)
-├─ components/              Vue shell: TitleBar (custom window controls), Sidebar, FileTree,
-│                           OutlinePanel, DocumentTabs, StatusBar
+├─ stores/shell.js          Pinia shell state (documents / sidebar / tabs / outline / tasks / toasts)
+├─ components/              Vue shell: TitleBar (merged 36px bar & window controls), DocumentTabs,
+│                           Sidebar, FileTree (tree / summary cards), OutlinePanel,
+│                           KnowledgePanel (backlinks & tags), TaskPanel, TaskFocusView,
+│                           ReadingOverlay, StatusBar
 ├─ editor/
 │  ├─ runtime.js            Editor runtime: command registry, doc/export/image workflows, imperative overlays
-│  ├─ live-preview.js …     CM6 editor core (WYSIWYG decorations, details blocks, tables, images, etc.)
+│  ├─ live-preview.js …     CM6 editor core (WYSIWYG decorations, details blocks, tables, images, code fences)
+│  ├─ task-model.js …       Markdown-First task parsing, filtering, writeback & cross-file sync
+│  ├─ knowledge-graph.js    Backlinks & workspace #tag aggregation logic
+│  ├─ version-history-ui.js Local snapshot history & line-level diff/restore dialog
+│  ├─ theme-customizer.js … Visual theme editor, online theme gallery, floating preview dock & GitHub upload
+│  ├─ mermaid-theme.js      Theme-aware dynamic Mermaid color palette engine
+│  ├─ pandoc-import.js …    Pandoc reverse import & custom export presets/hooks UI
 │  ├─ html-to-markdown.js   Rich-text clipboard HTML → Markdown converter
 │  ├─ search-panel.js       Top-right floating frosted-glass find/replace panel
 │  ├─ link-complete.js      Heading anchor & local workspace document autocomplete
 │  ├─ image-cleanup.js      Workspace unreferenced local image scanner & cleanup dialog
-│  ├─ logger.js             Global frontend error capture & local log bridge
-│  ├─ export-style.js       Export style assembly: theme CSS vars + base layer + layout templates
-│  └─ styles/               Editor & shell themes: CSS vars + 14 built-in themes + data-theme switching;
-│                           export styles in styles/export/ (base + doc/book/paper templates)
+│  ├─ export-style.js …     Export style assembly, native DOCX builder, static code highlighting & WeChat HTML
+│  ├─ logger.js / feedback  Global frontend error capture, redacted local logs & GitHub Issues guide
+│  └─ styles/               Editor & shell themes: 14 built-in themes, advanced tokens, motion & task/export CSS
 └─ App.vue / main.js        Composition root; boot order: installPlatform → Pinia → mount → initRuntime
 
 src-tauri/                  Rust System Service Layer
-├─ src/fs_ops.rs            Atomic file read/write, directory listing, cross-file search, file tree ops
-├─ src/watch.rs             notify directory watcher: doc-external-change / fs-changed (debounced)
+├─ src/fs_ops.rs            Atomic file read/write, directory listing, cross-file search, link auto-rewrite
+│                           on rename/move, backlink/tag scanning & workspace task index/atomic toggle
+├─ src/watch.rs             Recursive notify directory watcher: doc-external-change / fs-changed (debounced)
+├─ src/history.rs           Local version snapshots (Time Machine): throttled archiving, diff & restore
 ├─ src/images.rs            Image saving / collection / moving / orphan scanning / Recycle Bin cleanup
+├─ src/uploader.rs          Image host uploads (PicGo / EasyImage / custom endpoints)
 ├─ src/exports.rs           Self-contained HTML (embedded images + KaTeX fonts), DOCX/LaTeX/EPUB
+├─ src/pandoc.rs            Pandoc detection, reverse import (media extraction & path rewrite) & preset export
+├─ src/export_hooks.rs      Pre-/post-export script hooks (trust confirmation, timeout & env allowlist)
+├─ src/theme_registry.rs    Online theme gallery multi-mirror fetch, version check & install/hot-reload
 ├─ src/webview_print.rs     Windows print pipeline: hidden WebView2 → PrintToPdf / CapturePreview
 ├─ src/logger.rs            Daily-rotating local log writer & folder opener
 └─ src/lib.rs               Tauri commands, export:// protocol, window & system dialogs
@@ -106,7 +133,7 @@ src-tauri/                  Rust System Service Layer
 
 Key invariant: **CodeMirror `EditorState` never enters Pinia**. Per-tab editor states are held as raw references inside the runtime, while Pinia only stores lightweight metadata (paths, pinned flags, etc.) to avoid Vue reactivity overhead.
 
-Styling split: Tailwind CSS handles shell layout and spacing utilities (`preflight` disabled), while editor and shell visuals are driven by CSS variables and theme stylesheets (14 built-in themes + user theme folder). Icons are unified on Lucide (`lucide-vue-next`).
+Styling split: Tailwind CSS handles shell layout and spacing utilities (`preflight` disabled), while editor and shell visuals are driven by CSS variables and theme stylesheets (14 built-in themes + online theme gallery + user theme folder). Icons are unified on Lucide (`lucide-vue-next`).
 
 ## Development
 
@@ -181,8 +208,8 @@ npm run dist
 
 ## Environment Requirements
 
-- Node.js 22+, Rust stable (MSVC toolchain), Visual Studio C++ Build Tools, WebView2 Runtime.
-- Local Cargo mirror settings live in `.cargo/config.toml`.
+- Node.js 22+, Rust stable (MSVC toolchain), Visual Studio C++ Build Tools, WebView2 Runtime (Pandoc is optional, for reverse import and Pandoc export presets).
+- `.cargo/config.toml` only stores shared network settings; configure any local Cargo registry mirror in user-level `~/.cargo/config.toml`.
 - **Workaround when `vcvars64.bat` omits Windows SDK paths** (e.g. `windows.h: No such file or directory`):
 
   ```powershell
@@ -197,13 +224,13 @@ Export styles are assembled in three layers via `src/editor/export-style.js`:
 
 | Layer | File | Purpose |
 |---|---|---|
-| Theme | `src/editor/styles/themes/*.css` | Inlined verbatim with `data-theme`, matching editor palette and typography |
+| Theme | `src/editor/styles/themes/*.css` + user themes / override CSS | Inlined verbatim with `data-theme`, syncing editor palette, static code highlighting, and element presets |
 | Base | `src/editor/styles/export/base.css` | Element styles, CJK punctuation/line-breaking rules (`palt`), and pagination rules |
 | Template | `src/editor/styles/export/template-{doc,book,paper}.css` | Page proportions & layout: Document (36em sans) / Book (34em serif + first-line indent + h1 page breaks) / Paper (31em justified) |
 
-Switch export templates and automatic heading numbering under **Menu → File / Theme**. Conventions:
+Switch export templates, automatic heading numbering, PDF page numbers, and custom export presets/hooks under **Menu → File / Theme**. Conventions:
 
-- PDF uses `print` mode: dark themes such as `night` or `gothic` automatically fall back to `white` for printing; Long PNG and HTML preserve the active theme.
+- PDF uses `print` mode: dark built-in or custom themes automatically fall back to `white` for printing, while light custom themes, Long PNG, and HTML preserve the active theme; `/pagebreak` inserts print page breaks.
 - `@page` in `@media print` specifies paper size only; margins are controlled by Rust `PrintSettings` (currently A4 with 20mm margins on all sides).
 - Body width uses `em` units (`36em` ≈ 36 CJK characters per line) for readable line length on A4.
 - Export pages set `window.__plumeExportReady` after `document.fonts.ready` and image decoding complete; Rust polls this flag (8s timeout) before calling `PrintToPdf` / `CapturePreview`. This helper script is injected only for PDF and Long PNG (`readyScript: true`), keeping exported HTML clean.
