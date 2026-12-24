@@ -117,7 +117,7 @@ export function computeImageDoubleClickZoom({
 let activeLightbox = null;
 export function openImageLightbox(src, caption = '') {
   if (!src || typeof document === 'undefined') return;
-  if (activeLightbox) activeLightbox();
+  if (activeLightbox) activeLightbox(true);
 
   const overlay = document.createElement('div');
   overlay.className = 'cm-image-lightbox';
@@ -337,12 +337,25 @@ export function openImageLightbox(src, caption = '') {
     activeUp = null;
   };
 
-  const close = () => {
+  let closed = false;
+  const close = (immediate = false) => {
+    if (closed) return;
+    closed = true;
     stopDrag();
-    overlay.remove();
     document.removeEventListener('keydown', onKey, true);
     window.removeEventListener('resize', onResize);
     if (activeLightbox === close) activeLightbox = null;
+    const animate =
+      immediate !== true &&
+      typeof window !== 'undefined' &&
+      document.body?.classList?.contains('motion-ready') &&
+      !window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    if (animate && overlay.isConnected) {
+      overlay.classList.add('is-closing');
+      setTimeout(() => overlay.remove(), 130);
+    } else {
+      overlay.remove();
+    }
   };
 
   const onResize = () => {

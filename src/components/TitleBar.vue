@@ -97,12 +97,22 @@ function onChromeMouseDown(event) {
   align-items: center;
   justify-content: center;
   cursor: default;
+  transition:
+    background-color var(--dur-fast, 120ms) var(--ease-out, ease),
+    color var(--dur-fast, 120ms) var(--ease-out, ease);
 }
 .win-btn:hover {
   background: var(--chrome-hover);
 }
+.win-btn:active {
+  background: var(--chrome-active);
+}
 .win-btn-close:hover {
   background: #e81123;
+  color: #fff;
+}
+.win-btn-close:active {
+  background: #c50f1f;
   color: #fff;
 }
 </style>

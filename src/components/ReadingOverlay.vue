@@ -181,7 +181,8 @@ watch(
       <SlidersHorizontal :size="14" :stroke-width="1.9" />
     </button>
     <div class="floating-quickbar-items">
-      <button
+      <div class="floating-quickbar-inner">
+        <button
         type="button"
         class="floating-quickbar-btn"
         :title="t('menu.new')"
@@ -266,6 +267,7 @@ watch(
         <PinOff v-if="quickPinned" :size="12" :stroke-width="1.9" />
         <Pin v-else :size="12" :stroke-width="1.9" />
       </button>
+      </div>
     </div>
   </div>
 
@@ -312,14 +314,16 @@ watch(
   </aside>
 
   <!-- 滚动离开顶部后的轻量回到顶部按钮 -->
-  <button
-    v-show="showBackTop"
-    type="button"
-    class="back-to-top"
-    :title="t('overlay.backTop')"
-    :aria-label="t('overlay.backTop')"
-    @click="backToTop"
-  >
-    <ArrowUp :size="15" :stroke-width="2" />
-  </button>
+  <Transition name="back-top-pop">
+    <button
+      v-if="showBackTop"
+      type="button"
+      class="back-to-top"
+      :title="t('overlay.backTop')"
+      :aria-label="t('overlay.backTop')"
+      @click="backToTop"
+    >
+      <ArrowUp :size="15" :stroke-width="2" />
+    </button>
+  </Transition>
 </template>

@@ -161,9 +161,16 @@ onBeforeUnmount(() => {
 
 function onTabsWheel(event) {
   const el = stripRef.value;
-  if (!el || el.scrollWidth <= el.clientWidth) return;
+  if (!el) return;
   if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
-    el.scrollLeft += event.deltaY;
+    event.preventDefault();
+    if (el.scrollWidth > el.clientWidth) {
+      if (typeof el.scrollBy === 'function') {
+        el.scrollBy({ left: event.deltaY, behavior: 'auto' });
+      } else {
+        el.scrollLeft += event.deltaY;
+      }
+    }
   }
 }
 
@@ -267,7 +274,11 @@ function showTabContext(event, tab, index) {
     <div
       ref="stripRef"
       class="document-tabs-strip"
-      @wheel.passive="onTabsWheel"
+      :class="{
+        'can-scroll-left': scrollState.canScrollLeft,
+        'can-scroll-right': scrollState.canScrollRight,
+      }"
+      @wheel="onTabsWheel"
       @scroll.passive="syncScrollState"
       @dblclick="onStripDblClick"
     >

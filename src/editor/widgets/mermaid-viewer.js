@@ -283,7 +283,7 @@ let lightboxSeq = 0;
 /** 打开 Mermaid 全屏矢量灯箱（滚轮缩放 + 拖拽平移 + 适应窗口/1:1 + Esc 关闭） */
 export function openMermaidLightbox(svgEl, { width, height, onEditSource } = {}) {
   if (!svgEl || typeof document === 'undefined') return;
-  if (activeMermaidLightbox) activeMermaidLightbox();
+  if (activeMermaidLightbox) activeMermaidLightbox(true);
 
   const dims =
     width > 0 && height > 0 ? { width, height } : readSvgDimensions(svgEl) || { width: 800, height: 400 };
@@ -434,12 +434,25 @@ export function openMermaidLightbox(svgEl, { width, height, onEditSource } = {})
     activeUp = null;
   };
 
-  const close = () => {
+  let closed = false;
+  const close = (immediate = false) => {
+    if (closed) return;
+    closed = true;
     stopDrag();
-    overlay.remove();
     document.removeEventListener('keydown', onKey, true);
     window.removeEventListener('resize', onResize);
     if (activeMermaidLightbox === close) activeMermaidLightbox = null;
+    const animate =
+      immediate !== true &&
+      typeof window !== 'undefined' &&
+      document.body?.classList?.contains('motion-ready') &&
+      !window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    if (animate && overlay.isConnected) {
+      overlay.classList.add('is-closing');
+      setTimeout(() => overlay.remove(), 130);
+    } else {
+      overlay.remove();
+    }
   };
 
   const onKey = (ev) => {

@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, markRaw } from 'vue';
+import { onMounted, onBeforeUnmount, markRaw } from 'vue';
 import { ArrowLeftRight, X } from 'lucide-vue-next';
 import { useShellStore } from './stores/shell.js';
 import TitleBar from './components/TitleBar.vue';
@@ -12,11 +12,29 @@ import { t } from './i18n.js';
 
 const shell = useShellStore();
 
+const syncWindowFocus = () => {
+  if (typeof document === 'undefined') return;
+  document.body.classList.toggle('is-window-blurred', document.hidden || !document.hasFocus());
+};
+
+const onWindowBlur = () => document.body?.classList.add('is-window-blurred');
+const onWindowFocus = () => document.body?.classList.remove('is-window-blurred');
+
 onMounted(() => {
   // DOM 就绪后再启动运行时：编辑器核心与命令式弹层（菜单/设置/右键菜单）
   // 继续复用既有实现，Vue 组件负责外壳的响应式部分。
   const api = initRuntime();
   shell.runtime = markRaw(api);
+  window.addEventListener('blur', onWindowBlur);
+  window.addEventListener('focus', onWindowFocus);
+  document.addEventListener('visibilitychange', syncWindowFocus);
+  syncWindowFocus();
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('blur', onWindowBlur);
+  window.removeEventListener('focus', onWindowFocus);
+  document.removeEventListener('visibilitychange', syncWindowFocus);
 });
 </script>
 

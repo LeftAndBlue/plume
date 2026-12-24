@@ -103,6 +103,75 @@
   }
 }
 
+@keyframes side-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes pop-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.98);
+  }
+}
+
+@keyframes sheet-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes sheet-fall {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(6px) scale(0.985); }
+}
+
+@keyframes lightbox-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes lightbox-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes lightbox-card-in {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes lightbox-card-out {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(0.96); }
+}
+
+@keyframes progress-sheen {
+  0% { transform: translateX(-100%); opacity: 0; }
+  25% { opacity: 1; }
+  100% { transform: translateX(100%); opacity: 0; }
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -120,9 +189,9 @@ body.on-zoom *::after {
 /* 侧栏滑入滑出。顶栏、正文、底栏在右侧一列里，跟着侧栏宽度一起让开。 */
 body.motion-ready #sidebar {
   transition:
-    width 0.3s ease,
-    transform 0.3s ease,
-    border-color 0.3s ease;
+    width var(--dur-slow) var(--ease-out),
+    transform var(--dur-slow) var(--ease-out),
+    border-color var(--dur-slow) var(--ease-out);
 }
 
 #sidebar {
@@ -142,9 +211,9 @@ body.motion-ready #chrome,
 body.motion-ready #statusbar,
 body.motion-ready #main {
   transition:
-    background-color 0.2s ease,
-    color 0.2s ease,
-    border-color 0.2s ease;
+    background-color var(--dur-base) var(--ease-out),
+    color var(--dur-base) var(--ease-out),
+    border-color var(--dur-base) var(--ease-out);
 }
 
 /* 注意：禁止给 .cm-editor .cm-content 的 padding-top/bottom 加 CSS transition。
@@ -165,7 +234,7 @@ body.motion-ready #main {
 }
 
 body.motion-ready #menu-panel .menu-side {
-  transition: transform 0.3s ease;
+  transition: transform var(--dur-slow) var(--ease-out);
 }
 
 #menu-panel.is-open .menu-side {
@@ -177,43 +246,39 @@ body.motion-ready #menu-panel .menu-side {
 }
 
 #menu-panel.is-open .menu-stage {
-  animation: fadeInWeak 0.2s ease forwards;
+  animation: fadeInWeak var(--dur-base) var(--ease-out) forwards;
 }
 
 #menu-panel .menu-stage-title,
 #menu-panel .menu-pop {
-  animation: menu-slide-down 0.1s ease-out;
+  animation: menu-slide-down var(--dur-fast) var(--ease-out);
 }
 
 .menu-mark:not(:empty) {
-  animation: menu-check-in 0.14s ease-out;
+  animation: menu-check-in var(--dur-fast) var(--ease-out);
 }
 
 .lang-pop {
-  animation: fadeInWeak 0.25s ease-in-out;
-  box-shadow: 0 8px 22px rgba(20, 24, 32, 0.1);
+  animation: pop-in var(--dur-base) var(--ease-out);
 }
 
-body[data-side="outline"] #outline {
-  animation: menu-dropdown-slide-down 0.3s ease reverse, fadeInWeak 0.1s ease;
-}
-
-body[data-side="files"] #file-tree {
-  animation: fadeInLeftBig 0.3s ease, fadeInWeak 1s ease;
+body[data-side="outline"] #outline,
+body[data-side="files"] #file-tree,
+body[data-side="tags"] #knowledge-panel {
+  animation: side-panel-in var(--dur-base) var(--ease-out);
 }
 
 .ft-row,
 .outline-item {
   transition:
-    background-color 0.15s ease,
-    color 0.15s ease,
-    top 0.5s ease;
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
 }
 
 .ft-empty,
 .outline-empty {
-  opacity: 0.7;
-  transition: opacity 0.5s ease;
+  opacity: 0.72;
+  transition: opacity var(--dur-base) var(--ease-out);
 }
 
 .ft-empty:hover,
@@ -222,19 +287,24 @@ body[data-side="files"] #file-tree {
 }
 
 #st-hint.is-flash {
-  animation: tipIn 150ms cubic-bezier(0, 0, 0.2, 1) 0.1s both;
+  animation: tipIn var(--dur-fast) var(--ease-out) 0.06s both;
 }
 
 .fmt-pop {
+  animation: pop-in var(--dur-fast) var(--ease-out);
   transition:
-    left 0.22s cubic-bezier(0.22, 0.61, 0.36, 1),
-    top 0.3s ease,
-    opacity 0.15s ease;
+    left var(--dur-base) var(--ease-out),
+    top var(--dur-base) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
 }
 
-.cm-panels-top {
+.cm-panels-top:not(:has(.plume-search)) {
   overflow: hidden;
-  animation: search-grow 0.4s ease-out;
+  animation: search-grow var(--dur-slow) var(--ease-out);
+}
+
+.plume-search {
+  animation: pop-in var(--dur-base) var(--ease-out);
 }
 
 @keyframes search-grow {
@@ -247,22 +317,23 @@ body[data-side="files"] #file-tree {
 }
 
 .cm-panel.cm-search {
-  animation: menu-slide-down 0.1s ease-out;
+  animation: menu-slide-down var(--dur-fast) var(--ease-out);
 }
 
 .cm-panel.cm-search input[name="replace"],
 .cm-panel.cm-search button[name="replace"],
 .cm-panel.cm-search button[name="replaceAll"] {
-  animation: fadeInWeak 0.2s ease 0.15s both;
+  animation: fadeInWeak var(--dur-base) var(--ease-out) 0.1s both;
 }
 
 .cm-fence-copy,
 .cm-lang-badge.is-on {
-  transition: background-color 0.5s linear, opacity 0.2s ease, color 0.2s ease;
-}
-
-.cm-code-line:hover .cm-fence-copy {
-  animation: showRawBlockTooltip 0.5s linear;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    transform var(--dur-instant) var(--ease-out);
 }
 
 .cm-line.blink-area {
@@ -489,9 +560,14 @@ body.sidebar-dragging #workspace {
   justify-content: center;
   padding: 24px;
   background: rgba(15, 23, 42, 0.24);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  animation: sheet-fade 0.2s ease;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  animation: sheet-fade var(--dur-base) var(--ease-out);
+}
+
+.settings.is-closing {
+  pointer-events: none;
+  animation: sheet-fade-out var(--dur-fast) var(--ease-in) forwards;
 }
 
 .settings[hidden] {
@@ -505,12 +581,16 @@ body.sidebar-dragging #workspace {
   flex-direction: column;
   overflow: hidden;
   padding: 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--glass-border);
   border-radius: 12px;
   background: var(--panel-bg);
   color: var(--text);
-  box-shadow: 0 20px 56px rgba(8, 12, 20, 0.2), 0 4px 14px rgba(8, 12, 20, 0.08);
-  animation: sheet-rise 0.22s ease;
+  box-shadow: var(--shadow-modal), var(--glass-highlight);
+  animation: sheet-rise var(--dur-base) var(--ease-out);
+}
+
+.settings.is-closing .settings-card {
+  animation: sheet-fall var(--dur-fast) var(--ease-in) forwards;
 }
 
 .settings-card.is-wide {
@@ -595,8 +675,8 @@ body.sidebar-dragging #workspace {
 }
 
 @keyframes sheet-rise {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: none; }
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 @keyframes showFocus {
@@ -852,11 +932,11 @@ body.sidebar-dragging #workspace {
   width: 160px;
 }
 
-.settings-row input:focus,
-.settings-row select:focus {
+.settings-row input:focus-visible,
+.settings-row select:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-  animation: showFocus 0.3s ease;
+  animation: showFocus var(--dur-base) var(--ease-out);
 }
 
 .settings-group {
@@ -1309,6 +1389,67 @@ body.motion-ready .st-icon-read .st-book-page {
   fill-opacity: 0.22;
 }
 
+/* 5. 任务专注视图：勾选框柔和充底，对勾沿路径描绘浮现 */
+.st-icon-task .st-task-fill {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  opacity: 0;
+  transform: scale(0.72);
+}
+
+.st-icon-task .st-task-check {
+  stroke-dasharray: 14;
+  stroke-dashoffset: 0;
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+}
+
+body.motion-ready .st-icon-task .st-task-fill {
+  transition:
+    transform var(--dur-slow) var(--ease-spring-soft),
+    opacity var(--dur-base) var(--ease-out);
+}
+
+body.motion-ready .st-icon-task .st-task-check {
+  transition:
+    stroke-dashoffset var(--dur-slow) var(--ease-out),
+    transform var(--dur-base) var(--ease-spring);
+}
+
+#st-task:hover .st-icon-task .st-task-fill {
+  opacity: 0.1;
+  transform: scale(0.92);
+}
+
+#st-task:hover .st-icon-task .st-task-check {
+  transform: scale(1.08);
+}
+
+#st-task.is-on .st-icon-task .st-task-fill {
+  opacity: 0.22;
+  transform: scale(1);
+}
+
+#st-task.is-on.is-pop .st-icon-task .st-task-check {
+  animation: st-task-draw var(--dur-slow) var(--ease-out);
+}
+
+@keyframes st-task-draw {
+  0% {
+    stroke-dashoffset: 14;
+    transform: scale(0.9);
+  }
+  100% {
+    stroke-dashoffset: 0;
+    transform: scale(1);
+  }
+}
+
+#st-task.is-on:hover .st-icon-task .st-task-fill {
+  opacity: 0.16;
+  transform: scale(0.94);
+}
+
 /* 阅读模式徽章进出场过渡 */
 .st-read-pill-enter-active,
 .st-read-pill-leave-active {
@@ -1323,19 +1464,246 @@ body.motion-ready .st-icon-read .st-book-page {
   transform: translateX(-6px) scale(0.94);
 }
 
+/* ---------------- 全站统一交互状态（:active / :focus-visible / 焦点环 / 禁用态） ---------------- */
+
+.menu-toggle:active,
+.menu-btn:active:not(:disabled),
+.settings-btn:active:not(:disabled),
+.ask-actions button:active:not(:disabled),
+.tf-btn:active:not(:disabled),
+.tf-op-btn:active:not(:disabled),
+.tp-icon-btn:active:not(:disabled),
+.tp-reset-btn:active:not(:disabled),
+.floating-quickbar-trigger:active,
+.floating-quickbar-btn:active:not(:disabled),
+.back-to-top:active,
+.plume-search-btn:active:not(:disabled),
+.plume-search-opt:active:not(:disabled),
+.plume-search-act:active:not(:disabled),
+.fmt-pop button:active:not(:disabled),
+.cm-image-tool-btn:active:not(:disabled),
+.cm-image-lightbox-btn:active,
+.cm-image-lightbox-close:active,
+.cm-mermaid-lightbox-close:active,
+.cm-fence-copy:active,
+.cm-table-btn:active,
+.cm-fn-back:active,
+.document-tab-close:active,
+.document-tab-nav:active:not(:disabled),
+.document-tab-add:active,
+.split-pane-btn:active,
+.sb-open-folder:active,
+.ft-sort-btn:active,
+.kg-refresh-btn:active,
+.fs-opt:active,
+.fs-replace-btn:active:not(:disabled),
+.file-search button:active,
+.preset-chip:active,
+.menu-preset-card:active,
+.menu-preset-btn:active,
+.menu-theme-swatch-btn:active,
+.menu-custom-op-btn:active,
+.menu-mode-bg-reset:active:not(:disabled),
+.menu-mode-bg-dot:active,
+.ep-chip-btn:active,
+.ep-var-chip:active,
+.feedback-type-btn:active,
+.table-picker .tp-actions button:active,
+#settings-close:active {
+  transform: scale(0.95);
+  transition-duration: var(--dur-instant);
+}
+
+.back-to-top:active {
+  transform: translateY(0) scale(0.94);
+}
+
+.ft-context button:active:not(:disabled),
+.context-grid .context-tile:active:not(:disabled),
+.cm-quick-item:active,
+.quick-open-item:active,
+.lang-row:active,
+.ft-row:active,
+.outline-item:active,
+.floating-toc-item:active,
+.menu-side .mb-item:active,
+#menu-panel .menu-item:active:not(.is-disabled),
+.tp-item-btn:active {
+  background: var(--active-bg, var(--chrome-active));
+}
+
+/* 统一键盘可见焦点环 */
+.menu-toggle:focus-visible,
+.menu-btn:focus-visible,
+.settings-btn:focus-visible,
+.tf-btn:focus-visible,
+.tf-back-btn:focus-visible,
+.tf-op-btn:focus-visible,
+.tf-seg-btn:focus-visible,
+.tf-filter-tag:focus-visible,
+.tf-group-collapse:focus-visible,
+.tp-scope-btn:focus-visible,
+.tp-pill:focus-visible,
+.tp-icon-btn:focus-visible,
+.tp-tag-chip:focus-visible,
+.tp-checkbox:focus-visible,
+.tf-checkbox:focus-visible,
+.tp-item-btn:focus-visible,
+.tp-group-head:focus-visible,
+.tp-file-head:focus-visible,
+.sb-tab:focus-visible,
+.sb-open-folder:focus-visible,
+.ft-row:focus-visible,
+.ft-sort-btn:focus-visible,
+.outline-item:focus-visible,
+.kg-tag-chip:focus-visible,
+.kg-refresh-btn:focus-visible,
+.document-tab-open:focus-visible,
+.document-tab-close:focus-visible,
+.document-tab-nav:focus-visible,
+.document-tab-add:focus-visible,
+.split-pane-btn:focus-visible,
+.floating-quickbar-trigger:focus-visible,
+.floating-quickbar-btn:focus-visible,
+.floating-toc-item:focus-visible,
+.back-to-top:focus-visible,
+.plume-search-btn:focus-visible,
+.plume-search-opt:focus-visible,
+.plume-search-act:focus-visible,
+.fmt-pop button:focus-visible,
+.cm-image-tool-btn:focus-visible,
+.cm-image-lightbox-btn:focus-visible,
+.cm-image-lightbox-close:focus-visible,
+.cm-mermaid-btn:focus-visible,
+.cm-mermaid-lightbox-close:focus-visible,
+.cm-fence-copy:focus-visible,
+.cm-lang-badge:focus-visible,
+.cm-table-btn:focus-visible,
+.cm-fn-back:focus-visible,
+.ft-context button:focus-visible,
+.context-grid .context-tile:focus-visible,
+.table-picker .tp-cell:focus-visible,
+.table-picker .tp-actions button:focus-visible,
+.quick-open-item:focus-visible,
+.cm-quick-item:focus-visible,
+.menu-side .mb-item:focus-visible,
+.menu-preset-card:focus-visible,
+.menu-preset-btn:focus-visible,
+.menu-theme-swatch-btn:focus-visible,
+.menu-theme-option-main:focus-visible,
+.menu-custom-op-btn:focus-visible,
+.menu-mode-bg-reset:focus-visible,
+.menu-mode-bg-dot:focus-visible,
+.tg-tab-btn:focus-visible,
+.tg-seg-btn:focus-visible,
+.theme-card:focus-visible,
+.vh-item:focus-visible,
+.ep-chip-btn:focus-visible,
+.ep-var-chip:focus-visible,
+.feedback-type-btn:focus-visible,
+.st-task-progress:focus-visible,
+.st-save-error:focus-visible,
+.fs-opt:focus-visible,
+.fs-replace-btn:focus-visible,
+.file-search button:focus-visible,
+.win-btn:focus-visible,
+#settings-close:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 1px;
+}
+
+/* 统一全站输入框焦点光环 */
+.quick-open-input:focus,
+.outline-filter-input:focus,
+.file-search input:focus,
+.file-replace-row input:focus,
+.plume-search-input:focus,
+.tg-search:focus,
+.tp-search-input:focus,
+.tf-search-input:focus,
+.lang-search:focus,
+.lang-manual-input:focus,
+.ep-input:focus,
+.ep-select:focus,
+.feedback-textarea:focus,
+.tc-hex-input:focus,
+.tc-css-textarea:focus,
+.menu-mode-bg-hex:focus,
+.stats-goal-row input:focus,
+.table-picker .tp-fields input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.file-search input,
+.outline-filter-input,
+.file-replace-row input,
+.quick-open-input,
+.plume-search-input,
+.tg-search,
+.tp-search-input,
+.tf-search-input,
+.lang-search,
+.lang-manual-input,
+.ep-input,
+.ep-select,
+.feedback-textarea,
+.tc-hex-input,
+.tc-css-textarea,
+.menu-mode-bg-hex {
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+
+/* 统一禁用态视觉与指针 */
+.ask-actions button:disabled,
+.menu-btn:disabled,
+.settings-btn:disabled,
+.document-tab-nav:disabled,
+.floating-quickbar-btn:disabled,
+.plume-search-btn:disabled,
+.plume-search-act:disabled,
+.fs-replace-btn:disabled,
+.menu-mode-bg-reset:disabled,
+.ft-context button:disabled,
+.context-grid .context-tile:disabled {
+  opacity: var(--disabled-opacity);
+  cursor: not-allowed;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .cm-cursor-primary,
-  body.motion-ready .st-tool,
-  body.motion-ready .st-tool::after,
-  body.motion-ready .st-tool.is-pop .st-icon,
-  body.motion-ready .st-icon *,
-  .st-read-pill-enter-active,
-  .st-read-pill-leave-active {
-    transition: none !important;
-    animation: none !important;
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
   }
 
-  .st-tool:active {
-    transform: none;
+  .st-tool:active,
+  .back-to-top:active {
+    transform: none !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  body[data-mode="dark"] {
+    --glass-bg: var(--panel-bg);
+    --glass-bg-strong: var(--panel-bg);
+    --glass-blur: none;
+    --glass-blur-soft: none;
+  }
+
+  .settings,
+  .cm-image-lightbox,
+  .cm-mermaid-lightbox,
+  body.focus-mode #main::before,
+  body.focus-mode #main::after,
+  body.focus-mode #split-pane::before,
+  body.focus-mode #split-pane::after {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
   }
 }

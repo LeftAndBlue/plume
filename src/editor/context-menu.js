@@ -31,11 +31,26 @@ function menuIcon(kind) {
 function showContextMenu(event, items) {
   event.preventDefault();
   event.stopPropagation();
-  closeActiveContextMenu();
+  closeActiveContextMenu(true);
   const openMenus = [];
-  const close = () => {
-    for (const m of openMenus) m.remove();
-    openMenus.length = 0;
+  const removeMenus = (menus, immediate) => {
+    const animate =
+      immediate !== true &&
+      typeof window !== "undefined" &&
+      document.body?.classList?.contains("motion-ready") &&
+      !window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    for (const m of menus) {
+      if (animate && m.isConnected) {
+        m.classList.add("is-closing");
+        setTimeout(() => m.remove(), 90);
+      } else {
+        m.remove();
+      }
+    }
+  };
+  const close = (immediate = false) => {
+    const closing = openMenus.splice(0, openMenus.length);
+    removeMenus(closing, immediate);
     document.removeEventListener("mousedown", outside, true);
     document.removeEventListener("keydown", keys, true);
     window.removeEventListener("resize", close);

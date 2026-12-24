@@ -49,6 +49,15 @@ export function createSettingsModal({
   let sheetSuspended = false;
   let lastFocusedEl = null;
   let sheetKeyHandler = null;
+  let sheetCloseTimer = 0;
+
+  function cancelSheetClose(panel) {
+    if (sheetCloseTimer) {
+      clearTimeout(sheetCloseTimer);
+      sheetCloseTimer = 0;
+    }
+    panel?.classList?.remove("is-closing");
+  }
 
   function bindSheetKeys(panel) {
     if (sheetKeyHandler) return;
@@ -89,6 +98,7 @@ export function createSettingsModal({
     const body = document.getElementById("settings-body");
     const heading = document.getElementById("settings-title");
     if (!panel || !body) return;
+    cancelSheetClose(panel);
     // 若当前已有未关闭的询问弹窗被新弹窗覆盖，先结算旧 onClose，避免 Promise 永挂死锁。
     const prevHook = sheetOnClose;
     sheetOnClose = null;
@@ -382,7 +392,26 @@ export function createSettingsModal({
       document.removeEventListener("keydown", sheetKeyHandler, true);
       sheetKeyHandler = null;
     }
-    if (panel) panel.hidden = true;
+    if (panel) {
+      cancelSheetClose(panel);
+      const shouldAnimate =
+        !force &&
+        !panel.hidden &&
+        typeof window !== "undefined" &&
+        typeof document !== "undefined" &&
+        document.body?.classList?.contains("motion-ready") &&
+        !window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+      if (shouldAnimate) {
+        panel.classList.add("is-closing");
+        sheetCloseTimer = setTimeout(() => {
+          sheetCloseTimer = 0;
+          panel.classList.remove("is-closing");
+          panel.hidden = true;
+        }, 120);
+      } else {
+        panel.hidden = true;
+      }
+    }
     if (hook) hook();
     const prev = lastFocusedEl;
     lastFocusedEl = null;

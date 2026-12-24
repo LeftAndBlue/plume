@@ -49,7 +49,7 @@ const formatBadge = computed(() => {
 </script>
 
 <template>
-  <footer id="statusbar">
+  <footer id="statusbar" @contextmenu.prevent>
     <!-- 左下角照 Typora 排两个：左边开合侧栏，右边切源代码模式 -->
     <button
       id="st-side"
@@ -167,8 +167,9 @@ const formatBadge = computed(() => {
         stroke-linejoin="round"
         aria-hidden="true"
       >
-        <rect x="3.5" y="4" width="17" height="16" rx="2.5" />
-        <path d="M8.5 12l2.3 2.3 4.7-4.8" />
+        <rect class="st-task-fill" x="3.5" y="4" width="17" height="16" rx="2.5" stroke="none" fill="currentColor" />
+        <rect class="st-task-box" x="3.5" y="4" width="17" height="16" rx="2.5" />
+        <path class="st-task-check" d="M8.5 12l2.3 2.3 4.7-4.8" />
       </svg>
     </button>
     <Transition name="st-read-pill">

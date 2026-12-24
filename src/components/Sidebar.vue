@@ -124,7 +124,11 @@ const createEntry = (directory) => {
 <template>
   <aside id="sidebar">
     <div class="sidebar-head">
-      <div class="sidebar-tabs" role="tablist">
+      <div
+        class="sidebar-tabs"
+        role="tablist"
+        :style="{ '--tab-index': Math.max(0, ['files', 'outline', 'tags', 'tasks'].indexOf(shell.side)), '--tab-count': 4 }"
+      >
         <button
           class="sb-tab"
           data-view="files"

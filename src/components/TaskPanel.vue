@@ -307,7 +307,7 @@ function onItemContextMenu(e, item, file = null) {
 <template>
   <div id="task-panel" class="tp-panel" @contextmenu="onPanelContextMenu">
     <div class="tp-top">
-      <div class="tp-scope" role="group">
+      <div class="tp-scope" role="group" :style="{ '--seg-index': isWorkspaceScope ? 1 : 0 }">
         <button
           type="button"
           class="tp-scope-btn"
@@ -410,7 +410,7 @@ function onItemContextMenu(e, item, file = null) {
           <span class="tp-stats-pct">{{ activePct }}%</span>
         </div>
         <div class="tp-stats-bar" aria-hidden="true">
-          <div class="tp-stats-fill" :style="{ width: activePct + '%' }"></div>
+          <div class="tp-stats-fill" :class="{ 'is-complete': activePct === 100 }" :style="{ width: activePct + '%' }"></div>
         </div>
       </div>
     </div>
