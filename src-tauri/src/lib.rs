@@ -692,6 +692,29 @@ async fn fs_knowledge_index(
 }
 
 #[tauri::command]
+async fn fs_tasks_index(dir: String) -> Result<fs_ops::WorkspaceTasksIndex, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fs_ops::scan_workspace_tasks(&dir).map_err(cmd_err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn fs_toggle_task(
+    path: String,
+    line: usize,
+    expected_checked: bool,
+    expected_text: String,
+) -> Result<fs_ops::ToggleTaskResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fs_ops::toggle_task_in_file(&path, line, expected_checked, &expected_text).map_err(cmd_err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn doc_watch(app: AppHandle, p: Option<String>) -> Result<(), String> {
     watch::watch_document(&app, p)
 }
@@ -1353,6 +1376,8 @@ pub fn run() {
             fs_show,
             fs_update_links,
             fs_knowledge_index,
+            fs_tasks_index,
+            fs_toggle_task,
             doc_watch,
             workspace_watch,
             snapshot_save,

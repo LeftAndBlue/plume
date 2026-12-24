@@ -100,6 +100,80 @@ pub struct KnowledgeIndex {
     pub backlinks: Vec<BacklinkHit>,
 }
 
+#[derive(Serialize, Default, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskStats {
+    pub total: usize,
+    pub done: usize,
+    pub open: usize,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskNoteLine {
+    pub line: usize,
+    pub text: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskItemEntry {
+    pub id: String,
+    pub line: usize,
+    pub checked: bool,
+    pub text: String,
+    pub plain_text: String,
+    pub depth: usize,
+    pub parent_line: Option<usize>,
+    pub ancestor_lines: Vec<usize>,
+    pub child_stats: TaskStats,
+    pub tags: Vec<String>,
+    pub notes: Vec<TaskNoteLine>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskGroupEntry {
+    pub id: String,
+    pub title: String,
+    pub level: usize,
+    pub heading_line: usize,
+    pub stats: TaskStats,
+    pub items: Vec<TaskItemEntry>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskFileEntry {
+    pub path: String,
+    pub name: String,
+    pub stats: TaskStats,
+    pub groups: Vec<TaskGroupEntry>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskTagCount {
+    pub tag: String,
+    pub count: usize,
+}
+
+#[derive(Serialize, Default, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceTasksIndex {
+    pub files: Vec<TaskFileEntry>,
+    pub stats: TaskStats,
+    pub tags: Vec<TaskTagCount>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ToggleTaskResult {
+    pub path: String,
+    pub line: usize,
+    pub checked: bool,
+}
+
 fn build_matcher(query: &str, opts: &SearchOpts) -> Result<regex::Regex, AnyErr> {
     let mut pattern = if opts.regex {
         query.to_string()
@@ -1174,6 +1248,519 @@ pub fn scan_knowledge_index(dir: &str, current_path: Option<&str>) -> Result<Kno
     Ok(KnowledgeIndex { tags, backlinks })
 }
 
+struct ParsedTaskLine {
+    quote_key: String,
+    indent_cols: usize,
+    checked: bool,
+    bracket_byte: usize,
+    text: String,
+}
+
+fn indent_cols_of(s: &str) -> usize {
+    s.chars().map(|c| if c == '\t' { 2 } else { 1 }).sum()
+}
+
+fn strip_simple_inline_md(s: &str) -> String {
+    let mut out = s.trim().to_string();
+    // 清理常见粗体/斜体/删除线/行内代码包裹符号，用于侧栏简洁预览
+    for pat in ["**", "__", "~~", "`"] {
+        out = out.replace(pat, "");
+    }
+    out.trim().to_string()
+}
+
+fn parse_task_line_rust(line: &str) -> Option<ParsedTaskLine> {
+    static TASK_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = TASK_RE.get_or_init(|| {
+        regex::Regex::new(
+            r"^([ \t]{0,3}(?:>[ \t]?)+)?([ \t]*)(?:[-*+]|\d+[.)])[ \t]+\[([ xX])\](?:[ \t]+([\s\S]*)|[ \t]*)$",
+        )
+        .unwrap()
+    });
+    let caps = re.captures(line)?;
+    let quote_raw = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+    let indent_raw = caps.get(2).map(|m| m.as_str()).unwrap_or("");
+    let mark_match = caps.get(3)?;
+    let mark = mark_match.as_str();
+    let text = caps.get(4).map(|m| m.as_str()).unwrap_or("").to_string();
+    let quote_key: String = quote_raw
+        .chars()
+        .filter(|c| *c != ' ' && *c != '\t')
+        .collect();
+    Some(ParsedTaskLine {
+        quote_key,
+        indent_cols: indent_cols_of(indent_raw),
+        checked: mark == "x" || mark == "X",
+        bracket_byte: mark_match.start().saturating_sub(1),
+        text,
+    })
+}
+
+fn extract_task_tags_rust(text: &str) -> Vec<String> {
+    static TAG_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let tag_re = TAG_RE.get_or_init(|| {
+        regex::Regex::new(
+            r##"(?:^|[\s,，、。；;：！？（【「『(])#([^\s#`\[\](){}<>,.;:!?'"，。；：！？、（）【】「」『』]+)"##,
+        )
+        .unwrap()
+    });
+    let cleaned = strip_inline_code_and_urls(text);
+    let mut found = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for caps in tag_re.captures_iter(&cleaned) {
+        let tok = caps[1].trim();
+        if is_valid_tag_token(tok) && seen.insert(tok.to_lowercase()) {
+            found.push(tok.to_string());
+        }
+    }
+    found
+}
+
+fn scan_doc_tasks(content: &str) -> (Vec<TaskGroupEntry>, TaskStats, Vec<String>) {
+    static ATX_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static SETEXT_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static HR_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static LIST_ANY_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let atx_re = ATX_RE.get_or_init(|| {
+        regex::Regex::new(r"^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$").unwrap()
+    });
+    let setext_re = SETEXT_RE.get_or_init(|| regex::Regex::new(r"^\s{0,3}(=+|-+)\s*$").unwrap());
+    let hr_re = HR_RE
+        .get_or_init(|| regex::Regex::new(r"^\s{0,3}((-\s*){3,}|(\*\s*){3,}|(_\s*){3,})$").unwrap());
+    let list_any_re = LIST_ANY_RE.get_or_init(|| {
+        regex::Regex::new(r"^([ \t]{0,3}(?:>[ \t]?)+)?[ \t]*(?:[-*+]|\d+[.)])[ \t]+").unwrap()
+    });
+
+    let lines: Vec<&str> = content.lines().collect();
+    let mut idx = 0usize;
+    if lines.len() >= 3
+        && lines[0]
+            .trim_start_matches('\u{feff}')
+            .trim()
+            == "---"
+    {
+        for (j, l) in lines.iter().enumerate().skip(1) {
+            let t = l.trim();
+            if t == "---" || t == "..." {
+                idx = j + 1;
+                break;
+            }
+        }
+    }
+
+    struct RawGroup {
+        id: String,
+        title: String,
+        level: usize,
+        heading_line: usize,
+        items: Vec<(TaskItemEntry, String, usize)>,
+    }
+
+    let mut groups: Vec<RawGroup> = vec![RawGroup {
+        id: "ungrouped".to_string(),
+        title: String::new(),
+        level: 0,
+        heading_line: 0,
+        items: Vec::new(),
+    }];
+
+    let mut fence: Option<(char, usize)> = None;
+    let mut all_tags: Vec<String> = Vec::new();
+    let mut last_task_meta: Option<(String, usize)> = None;
+
+    while idx < lines.len() {
+        let line_no = idx + 1;
+        let line = lines[idx];
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            let ch = trimmed.chars().next().unwrap_or('`');
+            let len = trimmed.chars().take_while(|&c| c == ch).count();
+            if len >= 3 {
+                if let Some((fch, flen)) = fence {
+                    if fch == ch && len >= flen && trimmed[len..].trim().is_empty() {
+                        fence = None;
+                    }
+                } else {
+                    fence = Some((ch, len));
+                }
+                last_task_meta = None;
+                idx += 1;
+                continue;
+            }
+        }
+        if fence.is_some() {
+            idx += 1;
+            continue;
+        }
+
+        if let Some(caps) = atx_re.captures(line) {
+            let level = caps[1].len();
+            let title = strip_simple_inline_md(&caps[2]);
+            groups.push(RawGroup {
+                id: format!("heading-{}", line_no),
+                title,
+                level,
+                heading_line: line_no,
+                items: Vec::new(),
+            });
+            last_task_meta = None;
+            idx += 1;
+            continue;
+        }
+
+        if idx + 1 < lines.len()
+            && !line.trim().is_empty()
+            && !hr_re.is_match(line)
+            && !list_any_re.is_match(line)
+            && !trimmed.starts_with('>')
+            && setext_re.is_match(lines[idx + 1])
+        {
+            let level = if lines[idx + 1].contains('=') { 1 } else { 2 };
+            let title = strip_simple_inline_md(line);
+            groups.push(RawGroup {
+                id: format!("heading-{}", line_no),
+                title,
+                level,
+                heading_line: line_no,
+                items: Vec::new(),
+            });
+            last_task_meta = None;
+            idx += 2;
+            continue;
+        }
+
+        if let Some(parsed) = parse_task_line_rust(line) {
+            let tags = extract_task_tags_rust(&parsed.text);
+            all_tags.extend(tags.iter().cloned());
+            let plain_text = strip_simple_inline_md(&parsed.text);
+            let item = TaskItemEntry {
+                id: format!("line-{}", line_no),
+                line: line_no,
+                checked: parsed.checked,
+                text: parsed.text,
+                plain_text,
+                depth: 0,
+                parent_line: None,
+                ancestor_lines: Vec::new(),
+                child_stats: TaskStats::default(),
+                tags,
+                notes: Vec::new(),
+            };
+            last_task_meta = Some((parsed.quote_key.clone(), parsed.indent_cols));
+            if let Some(g) = groups.last_mut() {
+                g.items.push((item, parsed.quote_key, parsed.indent_cols));
+            }
+            idx += 1;
+            continue;
+        }
+
+        if let Some((ref qk, task_indent)) = last_task_meta {
+            if !line.trim().is_empty()
+                && !hr_re.is_match(line)
+                && !list_any_re.is_match(line)
+                && !atx_re.is_match(line)
+            {
+                let rest = if qk.is_empty() {
+                    if trimmed.starts_with('>') {
+                        None
+                    } else {
+                        Some(line)
+                    }
+                } else {
+                    let mut rest_s = line;
+                    let mut got_q = String::new();
+                    loop {
+                        let t = rest_s.trim_start_matches([' ', '\t']);
+                        if let Some(after) = t.strip_prefix('>') {
+                            got_q.push('>');
+                            rest_s = after.strip_prefix([' ', '\t']).unwrap_or(after);
+                        } else {
+                            break;
+                        }
+                    }
+                    if got_q == *qk { Some(rest_s) } else { None }
+                };
+                if let Some(r) = rest {
+                    let lead: String = r.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+                    if !lead.is_empty() && indent_cols_of(&lead) > task_indent {
+                        if let Some(g) = groups.last_mut() {
+                            if let Some((last_item, _, _)) = g.items.last_mut() {
+                                last_item.notes.push(TaskNoteLine {
+                                    line: line_no,
+                                    text: r.trim().to_string(),
+                                });
+                            }
+                        }
+                        idx += 1;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        last_task_meta = None;
+        idx += 1;
+    }
+
+    let mut out_groups = Vec::new();
+    let mut doc_total = 0usize;
+    let mut doc_done = 0usize;
+
+    for raw in groups {
+        if raw.items.is_empty() {
+            continue;
+        }
+        let mut items: Vec<TaskItemEntry> = Vec::with_capacity(raw.items.len());
+        let mut stack: Vec<(usize, String, usize, Vec<usize>)> = Vec::new();
+        for (mut item, qk, indent_cols) in raw.items {
+            while let Some((_, sqk, sindent, _)) = stack.last() {
+                if sqk != &qk || *sindent >= indent_cols {
+                    stack.pop();
+                } else {
+                    break;
+                }
+            }
+            if let Some((pline, _, _, panc)) = stack.last() {
+                item.parent_line = Some(*pline);
+                item.depth = stack.len();
+                let mut ancs = panc.clone();
+                ancs.push(*pline);
+                item.ancestor_lines = ancs;
+            }
+            let cur_line = item.line;
+            let cur_anc = item.ancestor_lines.clone();
+            stack.push((cur_line, qk, indent_cols, cur_anc));
+            items.push(item);
+        }
+
+        let line_to_idx: std::collections::HashMap<usize, usize> = items
+            .iter()
+            .enumerate()
+            .map(|(i, it)| (it.line, i))
+            .collect();
+        let snapshot: Vec<(bool, Vec<usize>)> = items
+            .iter()
+            .map(|it| (it.checked, it.ancestor_lines.clone()))
+            .collect();
+        for (checked, ancs) in snapshot {
+            for anc_line in ancs {
+                if let Some(&ai) = line_to_idx.get(&anc_line) {
+                    items[ai].child_stats.total += 1;
+                    if checked {
+                        items[ai].child_stats.done += 1;
+                    } else {
+                        items[ai].child_stats.open += 1;
+                    }
+                }
+            }
+        }
+
+        let g_total = items.len();
+        let g_done = items.iter().filter(|it| it.checked).count();
+        doc_total += g_total;
+        doc_done += g_done;
+        out_groups.push(TaskGroupEntry {
+            id: raw.id,
+            title: raw.title,
+            level: raw.level,
+            heading_line: raw.heading_line,
+            stats: TaskStats {
+                total: g_total,
+                done: g_done,
+                open: g_total - g_done,
+            },
+            items,
+        });
+    }
+
+    (
+        out_groups,
+        TaskStats {
+            total: doc_total,
+            done: doc_done,
+            open: doc_total - doc_done,
+        },
+        all_tags,
+    )
+}
+
+/// 扫描工作区内所有 Markdown 文件的任务列表，返回按文件→标题分组的聚合索引。
+pub fn scan_workspace_tasks(dir: &str) -> Result<WorkspaceTasksIndex, AnyErr> {
+    let root = Path::new(dir);
+    if !root.is_dir() {
+        return Ok(WorkspaceTasksIndex::default());
+    }
+
+    let mut files: Vec<TaskFileEntry> = Vec::new();
+    let mut tag_map: std::collections::HashMap<String, (String, usize)> =
+        std::collections::HashMap::new();
+    let mut total = 0usize;
+    let mut done = 0usize;
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+
+    while let Some((cur, depth)) = stack.pop() {
+        if depth > MAX_SEARCH_DEPTH {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&cur) else { continue };
+        for ent in entries.flatten() {
+            if ent.file_type().is_ok_and(|ft| ft.is_symlink()) {
+                continue;
+            }
+            let path = ent.path();
+            let name = ent.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(meta) = ent.metadata() else { continue };
+            if meta.is_dir() {
+                if is_skipped_search_dir(&name) || depth >= MAX_SEARCH_DEPTH {
+                    continue;
+                }
+                stack.push((path, depth + 1));
+                continue;
+            }
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase())
+                .unwrap_or_default();
+            if !matches!(ext.as_str(), "md" | "markdown") || meta.len() > SEARCHABLE_MAX {
+                continue;
+            }
+            let Ok(bytes) = fs::read(&path) else { continue };
+            let (content, _) = decode_text(&bytes);
+            let (groups, fstats, doc_tags) = scan_doc_tasks(&content);
+            if groups.is_empty() {
+                continue;
+            }
+            total += fstats.total;
+            done += fstats.done;
+            for tok in doc_tags {
+                let key = tok.to_lowercase();
+                let entry = tag_map.entry(key).or_insert_with(|| (tok, 0));
+                entry.1 += 1;
+            }
+            files.push(TaskFileEntry {
+                path: pstr(&path),
+                name,
+                stats: fstats,
+                groups,
+            });
+        }
+    }
+
+    // 有未完成待办的文件排前面，再按文件名升序
+    files.sort_by(|a, b| {
+        let a_open = a.stats.open > 0;
+        let b_open = b.stats.open > 0;
+        b_open
+            .cmp(&a_open)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+
+    let mut tags: Vec<TaskTagCount> = tag_map
+        .into_values()
+        .map(|(tag, count)| TaskTagCount { tag, count })
+        .collect();
+    tags.sort_by(|a, b| {
+        b.count
+            .cmp(&a.count)
+            .then_with(|| a.tag.to_lowercase().cmp(&b.tag.to_lowercase()))
+    });
+
+    Ok(WorkspaceTasksIndex {
+        files,
+        stats: TaskStats {
+            total,
+            done,
+            open: total - done,
+        },
+        tags,
+    })
+}
+
+/// 乐观锁跨文件原子切换指定行的任务勾选状态，完整保留原编码与行尾换行符（LF/CRLF）。
+pub fn toggle_task_in_file(
+    path: &str,
+    line: usize,
+    expected_checked: bool,
+    expected_text: &str,
+) -> Result<ToggleTaskResult, AnyErr> {
+    if line == 0 {
+        return Err("无效的任务行号".into());
+    }
+    let pb = PathBuf::from(path);
+    if !pb.is_absolute() {
+        return Err("非法文件路径".into());
+    }
+    let ext = pb
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !matches!(ext.as_str(), "md" | "markdown") {
+        return Err("仅支持修改 Markdown 文档中的任务".into());
+    }
+
+    let bytes = fs::read(&pb)?;
+    let (content, encoding) = decode_text(&bytes);
+
+    // 保留每一行的原始换行符片段，精确只修改目标行的单个勾选字符
+    let mut segments: Vec<String> = Vec::new();
+    let mut cur_line = 0usize;
+    let mut found_and_updated = false;
+    let next_checked = !expected_checked;
+
+    for raw_seg in content.split_inclusive('\n') {
+        cur_line += 1;
+        if cur_line == line {
+            let (body, eol) = if let Some(s) = raw_seg.strip_suffix("\r\n") {
+                (s, "\r\n")
+            } else if let Some(s) = raw_seg.strip_suffix('\n') {
+                (s, "\n")
+            } else {
+                (raw_seg, "")
+            };
+            let Some(parsed) = parse_task_line_rust(body) else {
+                return Err("任务所在行已变化，已自动刷新，请重试".into());
+            };
+            if parsed.checked != expected_checked
+                || (!expected_text.trim().is_empty() && parsed.text.trim() != expected_text.trim())
+            {
+                return Err("任务所在行已被外部修改，已自动刷新，请重试".into());
+            }
+            let mark_idx = parsed.bracket_byte + 1;
+            if mark_idx >= body.len() {
+                return Err("任务标记位置异常，无法写回".into());
+            }
+            let mut updated_line = String::with_capacity(body.len() + eol.len());
+            updated_line.push_str(&body[..mark_idx]);
+            updated_line.push(if next_checked { 'x' } else { ' ' });
+            updated_line.push_str(&body[mark_idx + 1..]);
+            updated_line.push_str(eol);
+            segments.push(updated_line);
+            found_and_updated = true;
+        } else {
+            segments.push(raw_seg.to_string());
+        }
+    }
+
+    if !found_and_updated {
+        return Err("未找到目标任务行，可能已被删除或修改".into());
+    }
+
+    let updated = segments.concat();
+    let encoded = encode_for_save(&updated, &encoding)?;
+    let written = write_bytes_atomic(path, &encoded)?;
+
+    Ok(ToggleTaskResult {
+        path: written,
+        line,
+        checked: next_checked,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1411,6 +1998,49 @@ mod tests {
         assert_eq!(idx.backlinks.len(), 2);
         assert!(idx.backlinks.iter().any(|b| b.name == "roadmap.md"));
         assert!(idx.backlinks.iter().any(|b| b.name == "daily.md"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn workspace_tasks_scan_and_atomic_toggle_preserves_encoding_and_guards_conflict() {
+        let root = std::env::temp_dir().join(format!("plume-tasks-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        let done_doc = root.join("archive.md");
+        fs::write(&done_doc, "## 归档\n- [x] 已完成任务 #归档\n").unwrap();
+
+        let todo_doc = root.join("todo.md");
+        let crlf_md = "---\ntitle: 待完成\n---\r\n## 优冠 11-25\r\n- [ ] 需求调研 #需求\r\n  - [x] 访谈\r\n  - [ ] 写文档\r\n```md\r\n- [ ] 代码块假任务\r\n```\r\n";
+        let (gbk_bytes, _, unmappable) = encoding_rs::GBK.encode(crlf_md);
+        assert!(!unmappable);
+        fs::write(&todo_doc, &gbk_bytes).unwrap();
+
+        let idx = scan_workspace_tasks(&pstr(&root)).unwrap();
+        assert_eq!(idx.stats.total, 4);
+        assert_eq!(idx.stats.done, 2);
+        assert_eq!(idx.stats.open, 2);
+        assert_eq!(idx.files.len(), 2);
+        // 含未完成任务的文件应排在第一位
+        assert_eq!(idx.files[0].name, "todo.md");
+        assert_eq!(idx.files[0].groups[0].title, "优冠 11-25");
+        assert_eq!(idx.files[0].groups[0].items[0].child_stats.total, 2);
+        assert_eq!(idx.files[0].groups[0].items[0].child_stats.done, 1);
+
+        // 乐观锁校验：行号或状态不匹配必须拒绝写盘
+        let conflict = toggle_task_in_file(&pstr(&todo_doc), 5, true, "需求调研 #需求");
+        assert!(conflict.is_err());
+
+        // 正常勾选翻转：保留 GBK 编码和 CRLF 行尾
+        let res = toggle_task_in_file(&pstr(&todo_doc), 5, false, "需求调研 #需求").unwrap();
+        assert!(res.checked);
+
+        let after_bytes = fs::read(&todo_doc).unwrap();
+        let (decoded, enc) = decode_text(&after_bytes);
+        assert_eq!(enc, "gbk");
+        assert!(decoded.contains("\r\n- [x] 需求调研 #需求\r\n"));
+        assert!(decoded.contains("\r\n  - [x] 访谈\r\n"));
 
         let _ = fs::remove_dir_all(&root);
     }

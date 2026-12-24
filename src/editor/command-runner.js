@@ -261,6 +261,7 @@ export function createCommandRunner({
   readRecent,
   openRecent,
   toggleReadMode,
+  toggleTaskFocusMode,
 }) {
   async function openFolder() {
     if (!window.studio?.openFolderDialog) return;
@@ -548,12 +549,15 @@ export function createCommandRunner({
     "view-files": () => showSide("files"),
     "view-outline": () => showSide("outline"),
     "view-tags": () => showSide("tags"),
+    "view-tasks": () => showSide("tasks"),
+    "task-focus-mode": () => toggleTaskFocusMode?.(),
     "toggle-sidebar": () => setSidebar(!sidebarVisible()),
     // 标签栏显隐：状态栏 / 视图菜单是唯一入口；偏好由 store 持久化
     "toggle-tabs": () => shell.toggleTabsVisible(),
     "toggle-quick-bar": () => shell.toggleQuickBarVisible(),
     "source-mode": () => {
       const on = !view.state.field(sourceModeField, false);
+      if (on && shell.taskFocusMode) toggleTaskFocusMode?.(false, { silent: true });
       const sv = getSplitView();
       const primaryAnchor = captureModeSwitchAnchor(view, on);
       const splitAnchor = sv ? captureModeSwitchAnchor(sv, on) : null;

@@ -7,7 +7,7 @@ import { t } from '../i18n.js';
 const shell = useShellStore();
 const run = (cmd) => shell.runtime?.run(cmd);
 
-const popState = reactive({ side: false, source: false, tabs: false, read: false });
+const popState = reactive({ side: false, source: false, tabs: false, read: false, task: false });
 const popTimers = Object.create(null);
 
 function triggerPop(key) {
@@ -30,6 +30,7 @@ watch(() => shell.sidebarOpen, () => triggerPop('side'));
 watch(() => shell.sourceMode, () => triggerPop('source'));
 watch(() => shell.tabsVisible, () => triggerPop('tabs'));
 watch(() => shell.readMode, () => triggerPop('read'));
+watch(() => shell.taskFocusMode, () => triggerPop('task'));
 
 onBeforeUnmount(() => {
   for (const key of Object.keys(popTimers)) {
@@ -39,6 +40,7 @@ onBeforeUnmount(() => {
 
 const goalInfo = computed(() => computeWordGoalProgress(shell.words, shell.wordGoal));
 const readMins = computed(() => (shell.words <= 0 ? 0 : Math.max(1, Math.ceil(shell.words / 400))));
+const taskStats = computed(() => shell.docTasks?.stats || { total: 0, done: 0, open: 0 });
 const formatBadge = computed(() => {
   const enc = String(shell.encoding || 'utf-8').toUpperCase();
   const eol = shell.eol === '\r\n' ? 'CRLF' : 'LF';
@@ -146,8 +148,34 @@ const formatBadge = computed(() => {
         <path class="st-book-spine" d="M12 7v14" />
       </svg>
     </button>
+    <button
+      id="st-task"
+      class="st-tool"
+      :class="{ 'is-on': shell.taskFocusMode, 'is-pop': popState.task }"
+      :title="t('status.taskFocusMode')"
+      :aria-label="t('status.taskFocusModeAria')"
+      :aria-pressed="shell.taskFocusMode"
+      @click="run('task-focus-mode')"
+    >
+      <svg
+        class="st-icon st-icon-task"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <rect x="3.5" y="4" width="17" height="16" rx="2.5" />
+        <path d="M8.5 12l2.3 2.3 4.7-4.8" />
+      </svg>
+    </button>
     <Transition name="st-read-pill">
       <span v-if="shell.readMode" class="st-read-pill">{{ t('status.readMode') }}</span>
+    </Transition>
+    <Transition name="st-read-pill">
+      <span v-if="shell.taskFocusMode" class="st-read-pill">{{ t('status.taskFocusPill') }}</span>
     </Transition>
     <span class="st-spacer"></span>
     <button
@@ -158,6 +186,17 @@ const formatBadge = computed(() => {
       @click="run('save')"
     >
       {{ t('status.saveError') }}
+    </button>
+    <button
+      v-if="taskStats.total > 0"
+      id="st-task-progress"
+      type="button"
+      class="st-task-progress"
+      :class="{ 'is-complete': taskStats.done === taskStats.total }"
+      :title="t('status.taskProgressTitle')"
+      @click="run('task-focus-mode')"
+    >
+      ☑ {{ taskStats.done }}/{{ taskStats.total }}
     </button>
     <span id="st-count" :class="{ 'has-goal': goalInfo.goal > 0, 'is-reached': goalInfo.reached }" :title="t('status.countTitle')">
       <template v-if="goalInfo.goal > 0">

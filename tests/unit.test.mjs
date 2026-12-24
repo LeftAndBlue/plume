@@ -13,6 +13,18 @@ import { highlightSelectionMatches, search, SearchQuery } from '@codemirror/sear
 import { htmlToMarkdown, decodeHtmlEntities } from '../src/editor/html-to-markdown.js';
 import { countSearchMatches, formatMatchCount } from '../src/editor/search-panel.js';
 import {
+  buildAddGroupChange,
+  buildAddTaskChange,
+  buildDeleteTaskChange,
+  buildEditTaskTextChange,
+  buildToggleTaskChange,
+  extractTaskLineTags,
+  filterTaskGroups,
+  formatTaskInlineHtml,
+  parseDocumentTasks,
+  parseTaskLine,
+} from '../src/editor/task-model.js';
+import {
   EXPORT_HOOKS_ENABLED_KEY,
   EXPORT_PRESETS_KEY,
   PANDOC_PATH_KEY,
@@ -7093,4 +7105,197 @@ test('Windows NSIS 安装程序与卸载程序图标已配置且文件存在', (
     fs.existsSync(path.join(ROOT, 'src-tauri', nsis.uninstallerIcon)),
     `uninstallerIcon 文件不存在: ${nsis.uninstallerIcon}`,
   );
+});
+
+test('task-model：解析标题分组、父子缩进、缩进备注、标签与跳过代码块/FrontMatter', () => {
+  const md = [
+    '---',
+    'title: 待完成',
+    'tags: [work]',
+    '---',
+    '',
+    '- [ ] 未分组任务 #杂项',
+    '',
+    '## 无任务纯正文章节',
+    '这里全是正文，不应出现在聚焦分组里。',
+    '',
+    '```markdown',
+    '- [ ] 代码块里的假任务',
+    '```',
+    '',
+    '## 天津海联 11-19',
+    '- [x] 倒车明细',
+    '- [X] 出入库单据调整',
+    '',
+    '## **优冠 11-25**',
+    '- [ ] 定制化需求调研 #需求 #2563eb',
+    '  - [x] 调研访谈',
+    '  - [ ] 输出方案文档 #文档',
+    '    补充备注：需与客户确认字段口径',
+    '- [x] 已完父任务',
+    '  - [ ] 父已完但子未勾（独立勾选态）',
+  ].join('\n');
+
+  const model = parseDocumentTasks(md);
+  assert.equal(model.stats.total, 8);
+  assert.equal(model.stats.done, 4);
+  assert.equal(model.stats.open, 4);
+  assert.equal(model.preferredHeadingLevel, 2);
+  assert.deepEqual(
+    model.groups.map((g) => g.title),
+    ['', '天津海联 11-19', '优冠 11-25'],
+  );
+
+  const youguan = model.groups[2];
+  assert.deepEqual(youguan.stats, { total: 5, done: 2, open: 3 });
+  const parentOpen = youguan.items[0];
+  assert.equal(parentOpen.depth, 0);
+  assert.deepEqual(parentOpen.childStats, { total: 2, done: 1, open: 1 });
+  assert.deepEqual(parentOpen.tags, ['需求'], '应排除 #2563eb 十六进制色值');
+
+  const childOpen = youguan.items[2];
+  assert.equal(childOpen.parentLine, parentOpen.line);
+  assert.equal(childOpen.depth, 1);
+  assert.equal(childOpen.notes.length, 1);
+  assert.equal(childOpen.notes[0].text, '补充备注：需与客户确认字段口径');
+  assert.equal(youguan.items[3].childStats.total, 1);
+  assert.equal(youguan.items[4].parentLine, youguan.items[3].line);
+
+  // 隐藏已完成规则：
+  // 1) 天津海联全部完成 → allDoneHidden = true 且 visibleItems 为空
+  // 2) 优冠里「已完父任务」整组隐藏（含其未勾子项）；「定制化需求调研」未完，仅隐藏其已完子项「调研访谈」
+  const hidden = filterTaskGroups(model.groups, { hideDone: true });
+  assert.equal(hidden.length, 3);
+  assert.equal(hidden[1].title, '天津海联 11-19');
+  assert.equal(hidden[1].allDoneHidden, true);
+  assert.equal(hidden[1].visibleItems.length, 0);
+  assert.equal(hidden[1].hiddenDoneCount, 2);
+  assert.deepEqual(
+    hidden[2].visibleItems.map((it) => it.text),
+    ['定制化需求调研 #需求 #2563eb', '输出方案文档 #文档'],
+  );
+
+  // 标签筛选命中子任务时，自动保留未完成的祖先上下文并标记 isContext
+  const byTag = filterTaskGroups(model.groups, { hideDone: true, tag: '#文档' });
+  assert.equal(byTag.length, 1);
+  assert.deepEqual(
+    byTag[0].visibleItems.map((it) => ({ text: it.text, isContext: it.isContext })),
+    [
+      { text: '定制化需求调研 #需求 #2563eb', isContext: true },
+      { text: '输出方案文档 #文档', isContext: false },
+    ],
+  );
+
+  // 未完成视图刚勾选时通过 keepLines 临时保留在列表内淡出（不立即消失）
+  const keptFade = filterTaskGroups(model.groups, {
+    status: 'open',
+    keepLines: new Set([model.groups[1].items[0].line]),
+  });
+  assert.equal(keptFade[1].title, '天津海联 11-19');
+  assert.equal(keptFade[1].allDoneHidden, false);
+  assert.deepEqual(keptFade[1].visibleItems.map((it) => it.text), ['倒车明细']);
+
+  assert.deepEqual(extractTaskLineTags('核对 `foo #bar` 与 #正式标签'), ['正式标签']);
+  assert.equal(parseTaskLine('- [ ]')?.checked, false);
+  assert.equal(parseTaskLine('- [X]')?.checked, true);
+});
+
+test('task-model：精准写回变更（勾选、改文案、分组新增、新建分组）与 XSS 过滤', () => {
+  const doc0 = '## 今日\r\n- [ ] 任务一\r\n  备注一\r\n- [x] 任务二';
+  const apply = (src, ch) => src.slice(0, ch.from) + ch.insert + src.slice(ch.to);
+
+  // 勾选切换保留 CRLF 与备注
+  const toggleCh = buildToggleTaskChange(doc0, 2, true);
+  assert.ok(toggleCh);
+  const doc1 = apply(doc0, toggleCh);
+  assert.equal(doc1, '## 今日\r\n- [x] 任务一\r\n  备注一\r\n- [x] 任务二');
+
+  // 编辑文本保留前缀与勾选状态
+  const editCh = buildEditTaskTextChange(doc1, 2, '任务一（已更新）\n防换行');
+  const doc2 = apply(doc1, editCh);
+  assert.equal(doc2, '## 今日\r\n- [x] 任务一（已更新） 防换行\r\n  备注一\r\n- [x] 任务二');
+
+  // 删除任务：中间行连带清理其缩进备注且保留 CRLF；末行吃掉前导换行；单行清空
+  const delMid = buildDeleteTaskChange(doc2, 2);
+  assert.ok(delMid);
+  const docAfterMid = apply(doc2, delMid);
+  assert.equal(docAfterMid, '## 今日\r\n- [x] 任务二');
+
+  const delTail = buildDeleteTaskChange(docAfterMid, 2);
+  assert.ok(delTail);
+  assert.equal(apply(docAfterMid, delTail), '## 今日');
+
+  const delOnly = buildDeleteTaskChange('- [ ] 唯一任务', 1);
+  assert.equal(apply('- [ ] 唯一任务', delOnly), '');
+  assert.equal(buildDeleteTaskChange('## 纯标题', 1), null);
+
+  // 分组末尾新增任务（CM6 EditorState 实测）
+  const st = EditorState.create({ doc: '## 优冠\n- [ ] 第一项\n  缩进说明' });
+  const parsed = parseDocumentTasks(st.doc);
+  const addTaskCh = buildAddTaskChange(st.doc, parsed.groups[0], '第二项');
+  const st2 = st.update({ changes: addTaskCh }).state;
+  assert.equal(st2.doc.toString(), '## 优冠\n- [ ] 第一项\n  缩进说明\n- [ ] 第二项');
+
+  // 文末新建分组
+  const addGroupCh = buildAddGroupChange(st2.doc, '明心接口 11-26', 2);
+  const st3 = st2.update({ changes: addGroupCh }).state;
+  assert.equal(st3.doc.toString(), '## 优冠\n- [ ] 第一项\n  缩进说明\n- [ ] 第二项\n\n## 明心接口 11-26');
+  assert.equal(addGroupCh.headingLine, 6);
+
+  // XSS 与行内渲染安全
+  const safeHtml = formatTaskInlineHtml('**加粗** `code` [恶意](javascript:alert(1)) <img onerror=1> #需求');
+  assert.ok(safeHtml.includes('<strong>加粗</strong>'));
+  assert.ok(safeHtml.includes('<code>code</code>'));
+  assert.ok(!safeHtml.includes('javascript:'));
+  assert.ok(!safeHtml.includes('<img'));
+  assert.ok(safeHtml.includes('class="tf-tag-chip"'));
+});
+
+test('任务列表双形态接线契约：菜单/命令面板/侧栏/状态栏/App/Rust 与双语 i18n 完整成对', () => {
+  const menuJs = fs.readFileSync(path.join(ROOT, 'src/editor/menu-config.js'), 'utf8');
+  const cmdJs = fs.readFileSync(path.join(ROOT, 'src/editor/command-runner.js'), 'utf8');
+  const appVue = fs.readFileSync(path.join(ROOT, 'src/App.vue'), 'utf8');
+  const sidebarVue = fs.readFileSync(path.join(ROOT, 'src/components/Sidebar.vue'), 'utf8');
+  const statusVue = fs.readFileSync(path.join(ROOT, 'src/components/StatusBar.vue'), 'utf8');
+  const libRs = fs.readFileSync(path.join(ROOT, 'src-tauri/src/lib.rs'), 'utf8');
+  const i18nJs = fs.readFileSync(path.join(ROOT, 'src/i18n.js'), 'utf8');
+
+  assert.ok(menuJs.includes("cmd: 'view-tasks'") && menuJs.includes("cmd: 'task-focus-mode'"));
+  assert.ok(cmdJs.includes('"view-tasks":') && cmdJs.includes('"task-focus-mode":'));
+  assert.ok(appVue.includes('v-show="!shell.taskFocusMode" id="editor-host"'), '主编辑器应使用 v-show 保活以保留撤销栈');
+  assert.ok(appVue.includes('<TaskFocusView v-if="shell.taskFocusMode" />'));
+  assert.ok(sidebarVue.includes('data-view="tasks"') && sidebarVue.includes('<TaskPanel'));
+  assert.ok(statusVue.includes('id="st-task"') && statusVue.includes('id="st-task-progress"'));
+  assert.ok(libRs.includes('fs_tasks_index') && libRs.includes('fs_toggle_task'));
+
+  for (const key of [
+    'side.tasks',
+    'menu.viewTasks',
+    'palette.viewTasks',
+    'menu.taskFocusMode',
+    'palette.taskFocusMode',
+    'status.taskFocusMode',
+    'status.taskFocusPill',
+    'status.taskProgressTitle',
+    'tasks.scopeDoc',
+    'tasks.scopeWorkspace',
+    'tasks.hideDone',
+    'tasks.progressCount',
+    'tasks.newTask',
+    'tasks.newGroupOption',
+    'tasks.addGroup',
+    'tasks.allCompleted',
+    'tasks.emptySearch',
+    'tasks.clearFilters',
+    'tasks.noDoneYet',
+    'tasks.deleteTask',
+    'tasks.deleted',
+    'tasks.backToEditor',
+    'tasks.allDoneCollapsed',
+    'tasks.focusOn',
+    'tasks.focusOff',
+  ]) {
+    const count = i18nJs.split(`"${key}"`).length - 1;
+    assert.equal(count, 2, `i18n.js 应在中英文里成对定义 ${key}（当前出现 ${count} 次）`);
+  }
 });

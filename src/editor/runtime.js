@@ -7,6 +7,7 @@ import { createEditorContext } from "./editor-context.js";
 import { createDraftUI } from "./draft-ui.js";
 import { createVersionHistoryUI } from "./version-history-ui.js";
 import { createOutlineSync } from "./outline-sync.js";
+import { createTaskSync } from "./task-sync.js";
 import { createFsOpsUI, samePath } from "./fs-ops-ui.js";
 import { createSplitPane } from "./split-pane.js";
 import { createContextMenu } from "./context-menu.js";
@@ -212,6 +213,7 @@ const view = new EditorView({
           if (u.docChanged) {
             setDirty(true);
             scheduleAutosave();
+            scheduleDocTasks();
             if (shell.activePane === "primary") scheduleOutline(u.changes);
           }
           if ((u.docChanged || u.selectionSet) && shell.activePane === "primary") scheduleStatus();
@@ -263,6 +265,26 @@ function toggleReadMode(force) {
     activeView().focus();
   }
   flash(on ? "阅读模式：开（只读防误触）" : "阅读模式：关");
+}
+
+function toggleTaskFocusMode(force, { silent = false } = {}) {
+  const on = typeof force === "boolean" ? force : !shell.taskFocusMode;
+  if (on === shell.taskFocusMode) return;
+  if (on && view.state.field(sourceModeField, false)) {
+    run("source-mode");
+  }
+  document.body.classList.toggle("task-focus-mode", on);
+  shell.setTaskFocusMode(on);
+  if (on) {
+    cancelCellEditor();
+    clearAllTableSelections();
+    const fmt = document.getElementById("fmt-pop");
+    if (fmt) fmt.hidden = true;
+    refreshDocTasks();
+  } else if (!shell.readMode) {
+    requestAnimationFrame(() => activeView().focus());
+  }
+  if (!silent) flash(t(on ? "tasks.focusOn" : "tasks.focusOff"));
 }
 
 // 调试/自检探针：外部（CDP、控制台）可直接驱动编辑器状态，验证输入触发行为。
@@ -498,13 +520,14 @@ const sidebarEl = document.getElementById("sidebar");
 /** 当前视图以 DOM 上的 data-side 为准，Pinia 同步给 Vue 组件 */
 function sideView() {
   const s = document.body.dataset.side;
-  return s === "files" || s === "tags" ? s : "outline";
+  return s === "files" || s === "tags" || s === "tasks" ? s : "outline";
 }
 
 function setSideView(v, { persist = true } = {}) {
   document.body.dataset.side = v;
   shell.setSide(v, { persist });
   if (v === "files") shell.bumpFileTree();
+  else if (v === "tasks") refreshDocTasks();
 }
 
 function sidebarVisible() {
@@ -533,6 +556,7 @@ function setSidebar(open) {
   shell.setSidebar(open);
   if (open) {
     if (sideView() === "files") shell.bumpFileTree();
+    else if (sideView() === "tasks") refreshDocTasks();
     else renderOutline();
   }
   view.dispatch({ effects: refreshDecorations.of(null) });
@@ -593,6 +617,20 @@ const outlineSync = createOutlineSync({
   recordJumpOrigin,
 });
 const { scheduleOutline, renderOutline, syncOutlineCurrent, outlineJump } = outlineSync;
+
+const taskSync = createTaskSync({
+  shell,
+  state,
+  getPrimaryView: () => view,
+  getSplitView,
+  getSplitState: splitStateProxy,
+  updateCachedTabDoc: (p) => tabs?.invalidateTabCache?.(p),
+  openSearchedFile: (p, line) => openSearchedFile(p, line),
+  recordJumpOrigin,
+  setTaskFocusMode: toggleTaskFocusMode,
+  flash: (msg) => flash(msg),
+});
+const { refreshDocTasks, scheduleDocTasks } = taskSync;
 
 /* ---------------- 格式化命令 ---------------- */
 
@@ -845,6 +883,7 @@ fileIO = createFileIO({
   flash: (msg) => flash(msg),
   onDocLoaded: () => {
     lastTrackedLoc = currentJumpLoc();
+    refreshDocTasks();
   },
 });
 
@@ -1263,6 +1302,7 @@ const { run, commands, openFolder, copyMarkdownSelection } = createCommandRunner
   readRecent,
   openRecent,
   toggleReadMode,
+  toggleTaskFocusMode,
 });
 
 document.querySelectorAll("[data-cmd]").forEach((el) => {
@@ -1325,8 +1365,11 @@ window.addEventListener("keydown", (e) => {
       else if (key === "-") cmd = "zoom-out";
       else if (key === "0") cmd = "zoom-reset";
       else if (key === "f" && !inEditableField) cmd = "find";
+      else if (key === "z" && shell.taskFocusMode && !inEditableField && !shell.readMode) cmd = "undo";
+      else if (key === "y" && shell.taskFocusMode && !inEditableField && !shell.readMode) cmd = "redo";
     } else {
       if (key === "s") cmd = "save-as";
+      else if (key === "z" && shell.taskFocusMode && !inEditableField && !shell.readMode) cmd = "redo";
       else if (key === "p") cmd = "quick-open";
       else if (key === "e") cmd = "view-files";
       else if (key === "f") cmd = "search-files";
@@ -1380,18 +1423,21 @@ bindSidebarSplit();
 
   if (qs.get("theme")) await applyTheme(qs.get("theme"), { silent: true });
   renderOutline();
+  refreshDocTasks();
 
-  // 恢复上次的侧栏状态；URL 里可以直接指定 ?side=files|outline|none
+  // 恢复上次的侧栏状态；URL 里可以直接指定 ?side=files|outline|tags|tasks|none
   const sideParam = qs.get("side");
   let savedSide = "outline";
   try {
     const raw = localStorage.getItem(SIDE_KEY);
-    if (raw === "files" || raw === "outline") savedSide = raw;
+    if (raw === "files" || raw === "outline" || raw === "tags" || raw === "tasks") savedSide = raw;
   } catch {
     /* ignore */
   }
   setSideView(
-    sideParam === "files" || sideParam === "outline" ? sideParam : savedSide,
+    sideParam === "files" || sideParam === "outline" || sideParam === "tags" || sideParam === "tasks"
+      ? sideParam
+      : savedSide,
     { persist: !sideParam },
   );
   let savedSideOpen = true;
@@ -1733,6 +1779,7 @@ return {
   focusPane,
   outlineJump,
   refreshOutline: renderOutline,
+  tasks: taskSync,
   selectSide: (v) => {
     if (sidebarVisible() && sideView() === v) return;
     setSideView(v);

@@ -495,6 +495,13 @@ export function createTabsManager({
     syncTabs();
   }
 
+  /** 外部（如跨文件任务勾选）直接写盘后失效对应后台标签的旧状态缓存。 */
+  function invalidateTabCache(path) {
+    if (!path) return;
+    const found = documentTabs.find((item) => !item.untitled && samePath(item.path, path));
+    if (found) found.editorState = null;
+  }
+
   /** 窗口退出前，逐一结算后台仍未保存的未命名标签。 */
   async function settleDirtyUntitledTabs() {
     const pending = documentTabs.filter((t) => t.untitled && !samePath(t.path, activeKey()) && t.dirty);
@@ -522,6 +529,7 @@ export function createTabsManager({
     reorderTabs,
     closeOtherTabs,
     closeTabsToRight,
+    invalidateTabCache,
     settleDirtyUntitledTabs,
   };
 }

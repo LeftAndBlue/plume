@@ -6,6 +6,7 @@ import TitleBar from './components/TitleBar.vue';
 import Sidebar from './components/Sidebar.vue';
 import StatusBar from './components/StatusBar.vue';
 import ReadingOverlay from './components/ReadingOverlay.vue';
+import TaskFocusView from './components/TaskFocusView.vue';
 import { initRuntime } from './editor/runtime.js';
 import { t } from './i18n.js';
 
@@ -36,8 +37,9 @@ onMounted(() => {
             <span class="split-pane-title">{{ shell.fileName }}</span>
             <span v-if="shell.dirty" class="split-pane-dirty" :title="t('chrome.unsaved')">●</span>
           </div>
-          <div id="editor-host"></div>
-          <ReadingOverlay />
+          <div v-show="!shell.taskFocusMode" id="editor-host"></div>
+          <TaskFocusView v-if="shell.taskFocusMode" />
+          <ReadingOverlay v-if="!shell.taskFocusMode" />
         </main>
         <div
           v-if="shell.splitPath"

@@ -31,6 +31,9 @@ export const THEME_REGISTRY_CACHE_KEY = "plume.themeRegistryCache.v1";
 export const THEME_SUBMIT_AUTHOR_KEY = "mdstudio.theme.submitAuthor";
 export const PANDOC_PATH_KEY = "plume.pandocPath.v1";
 export const EXPORT_PRESETS_KEY = "plume.exportPresets.v1";
+export const TASK_SCOPE_KEY = "plume.taskScope.v1";
+export const TASK_STATUS_KEY = "plume.taskStatus.v1";
+export const TASK_HIDE_DONE_KEY = "plume.taskHideDone.v1";
 /** 安全开关：导出脚本钩子默认关闭，且故意不纳入 SETTINGS_KEYS，防止导入设置自动启用命令执行。 */
 export const EXPORT_HOOKS_ENABLED_KEY = "plume.exportHooksEnabled.v1";
 
@@ -58,4 +61,7 @@ export const SETTINGS_KEYS = [
   THEME_REGISTRY_URL_KEY,
   PANDOC_PATH_KEY,
   EXPORT_PRESETS_KEY,
+  TASK_SCOPE_KEY,
+  TASK_STATUS_KEY,
+  TASK_HIDE_DONE_KEY,
 ];

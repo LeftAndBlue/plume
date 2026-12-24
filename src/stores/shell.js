@@ -1,5 +1,28 @@
 import { defineStore } from 'pinia';
-import { QUICK_BAR_VISIBLE_KEY, TABS_VISIBLE_KEY } from '../editor/storage-keys.js';
+import {
+  QUICK_BAR_VISIBLE_KEY,
+  TABS_VISIBLE_KEY,
+  TASK_HIDE_DONE_KEY,
+  TASK_SCOPE_KEY,
+  TASK_STATUS_KEY,
+} from '../editor/storage-keys.js';
+
+function readEnum(key, allowed, fallback) {
+  try {
+    const v = localStorage.getItem(key);
+    return allowed.includes(v) ? v : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeString(key, value) {
+  try {
+    localStorage.setItem(key, String(value));
+  } catch {
+    /* ignore */
+  }
+}
 
 /** 偏好类状态统一从 localStorage 读；隐私模式等场景读写会抛错，一律退回默认值。 */
 function readBool(key, fallback = true) {
@@ -52,6 +75,7 @@ export const useShellStore = defineStore('shell', {
     sidebarOpen: true,
     sourceMode: false,
     readMode: false,
+    taskFocusMode: false,
     focusMode: false,
     typewriter: false,
 
@@ -76,6 +100,19 @@ export const useShellStore = defineStore('shell', {
     outlineItems: [],
     outlineCurrent: -1,
     outlineCollapsed: {},
+
+    // 任务列表（当前文档解析快照 + 侧栏/专注视图共享偏好）
+    docTasks: {
+      groups: [],
+      headings: [],
+      stats: { total: 0, done: 0, open: 0 },
+      tags: [],
+      preferredHeadingLevel: 2,
+    },
+    taskScope: readEnum(TASK_SCOPE_KEY, ['doc', 'workspace'], 'doc'),
+    taskStatus: readEnum(TASK_STATUS_KEY, ['all', 'open', 'done'], 'all'),
+    taskHideDone: readBool(TASK_HIDE_DONE_KEY, false),
+    workspaceTasksVersion: 0,
   }),
   actions: {
     syncDoc({ path, dir, fileName }) {
@@ -159,6 +196,35 @@ export const useShellStore = defineStore('shell', {
     },
     setReadMode(v) {
       this.readMode = !!v;
+    },
+    setTaskFocusMode(v) {
+      this.taskFocusMode = !!v;
+    },
+    setDocTasks(model) {
+      this.docTasks = model || {
+        groups: [],
+        headings: [],
+        stats: { total: 0, done: 0, open: 0 },
+        tags: [],
+        preferredHeadingLevel: 2,
+      };
+    },
+    setTaskScope(scope) {
+      if (scope !== 'doc' && scope !== 'workspace') return;
+      this.taskScope = scope;
+      writeString(TASK_SCOPE_KEY, scope);
+    },
+    setTaskStatus(status) {
+      if (!['all', 'open', 'done'].includes(status)) return;
+      this.taskStatus = status;
+      writeString(TASK_STATUS_KEY, status);
+    },
+    setTaskHideDone(v) {
+      this.taskHideDone = !!v;
+      writeBool(TASK_HIDE_DONE_KEY, this.taskHideDone);
+    },
+    bumpWorkspaceTasks() {
+      this.workspaceTasksVersion++;
     },
     setFocusMode(v) {
       this.focusMode = v;

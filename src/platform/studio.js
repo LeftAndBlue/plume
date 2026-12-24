@@ -102,6 +102,9 @@ function createStudio() {
       invoke('fs_update_links', { root, oldPath, newPath }),
     scanKnowledgeIndex: (dir, currentPath = null) =>
       invoke('fs_knowledge_index', { dir, currentPath }),
+    scanWorkspaceTasks: (dir) => invoke('fs_tasks_index', { dir }),
+    toggleWorkspaceTask: ({ path, line, expectedChecked, expectedText }) =>
+      invoke('fs_toggle_task', { path, line, expectedChecked, expectedText }),
     watchDocument: (p) => invoke('doc_watch', { p }),
     watchWorkspace: (dir) => invoke('workspace_watch', { dir }),
 

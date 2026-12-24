@@ -102,6 +102,8 @@ export function buildPaletteCommands() {
     { category: t('palette.cat.theme'), label: t('palette.imageCaptions'), cmd: 'appearance:img-captions', keywords: 'image caption alt figure 图注 图片 标题' },
     { category: t('palette.cat.export'), label: t('palette.pdfPageNumbers'), cmd: 'appearance:pdf-page-num', keywords: 'pdf page number 页码 打印' },
     { category: t('palette.cat.view'), label: t('palette.viewTags'), cmd: 'view-tags', keywords: 'tags backlinks 标签 反向链接 关联' },
+    { category: t('palette.cat.view'), label: t('palette.viewTasks'), cmd: 'view-tasks', keywords: 'tasks todo checklist sidebar 任务 待办 侧栏' },
+    { category: t('palette.cat.view'), label: t('palette.taskFocusMode'), cmd: 'task-focus-mode', keywords: 'tasks todo focus view checklist 任务 专注 待办 视图' },
     { category: t('palette.cat.view'), label: t('palette.readMode'), cmd: 'read-mode', keywords: 'read readonly 阅读 只读' },
     { category: t('palette.cat.view'), label: t('palette.focus'), cmd: 'focus', accel: ACCEL.focus, keywords: 'focus 专注' },
     { category: t('palette.cat.view'), label: t('palette.typewriter'), cmd: 'typewriter', accel: ACCEL.typewriter, keywords: 'typewriter 打字机' },
@@ -1343,6 +1345,11 @@ export function createMenus({
           cmd: 'view-tags',
           checked: () => sidebarVisible() && sideView() === 'tags',
         },
+        {
+          label: t('menu.viewTasks'),
+          cmd: 'view-tasks',
+          checked: () => sidebarVisible() && sideView() === 'tasks',
+        },
         { label: t('menu.searchFiles'), cmd: 'search-files', accel: ACCEL['search-files'] },
         {
           label: t('menu.showSidebar'),
@@ -1370,6 +1377,11 @@ export function createMenus({
           label: t('menu.readMode'),
           cmd: 'read-mode',
           checked: () => shell.readMode,
+        },
+        {
+          label: t('menu.taskFocusMode'),
+          cmd: 'task-focus-mode',
+          checked: () => shell.taskFocusMode,
         },
         {
           label: t('menu.focusMode'),

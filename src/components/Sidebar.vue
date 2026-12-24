@@ -6,6 +6,7 @@ import { t } from '../i18n.js';
 import FileTree from './FileTree.vue';
 import OutlinePanel from './OutlinePanel.vue';
 import KnowledgePanel from './KnowledgePanel.vue';
+import TaskPanel from './TaskPanel.vue';
 
 const shell = useShellStore();
 const query = ref('');
@@ -145,6 +146,13 @@ const createEntry = (directory) => {
           :class="{ 'is-active': shell.side === 'tags' }"
           @click="shell.runtime?.selectSide('tags')"
         >{{ t('side.tags') }}</button>
+        <button
+          class="sb-tab"
+          data-view="tasks"
+          role="tab"
+          :class="{ 'is-active': shell.side === 'tasks' }"
+          @click="shell.runtime?.selectSide('tasks')"
+        >{{ t('side.tasks') }}</button>
       </div>
       <button
         id="sidebar-open-folder"
@@ -236,6 +244,7 @@ const createEntry = (directory) => {
     />
     <OutlinePanel v-show="shell.side === 'outline'" />
     <KnowledgePanel v-show="shell.side === 'tags'" />
+    <TaskPanel v-show="shell.side === 'tasks'" />
   </aside>
   <div id="sidebar-split" :title="t('side.resize')"></div>
 </template>
