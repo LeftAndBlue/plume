@@ -8,7 +8,13 @@
 
 基于 **Tauri 2 + Rust + Vue 3 + Pinia + TailwindCSS + Lucide + CodeMirror 6** 构建
 
-[下载最新版本](https://github.com/LeftAndBlue/plume/releases) · [使用指南（快捷键与示例）](USAGE.md) · [更新日志](CHANGELOG.md) · [许可证](#许可证)
+[![CI](https://img.shields.io/github/actions/workflow/status/LeftAndBlue/plume/ci.yml?branch=main&logo=github&label=CI)](https://github.com/LeftAndBlue/plume/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/LeftAndBlue/plume?label=release&color=e6672b)](https://github.com/LeftAndBlue/plume/releases)
+[![source](https://img.shields.io/github/package-json/v/LeftAndBlue/plume?label=source&color=4c5fd5)](https://github.com/LeftAndBlue/plume/blob/main/package.json)
+[![platform](https://img.shields.io/badge/platform-Windows%20x64-0078d4)](https://github.com/LeftAndBlue/plume/releases)
+[![license](https://img.shields.io/badge/license-Non--Commercial-2ea44f)](LICENSE)
+
+**简体中文** · [English](README.en.md) &nbsp;|&nbsp; [下载最新版本](https://github.com/LeftAndBlue/plume/releases) · [功能亮点](#功能亮点与界面预览) · [使用指南](USAGE.md) · [更新日志](CHANGELOG.md) · [开发](#开发) · [Star History](#star-history) · [许可证](#许可证)
 
 </div>
 
@@ -269,6 +275,16 @@ cargo test --manifest-path src-tauri/Cargo.toml   # Rust 侧单元测试
 ```
 
 页面内置自检可在开发模式下运行：`npm run dev` 后访问 `http://localhost:1420/?selftest=1`。
+
+## Star History
+
+<a href="https://www.star-history.com/#LeftAndBlue/plume&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=LeftAndBlue/plume&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=LeftAndBlue/plume&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=LeftAndBlue/plume&type=Date" />
+  </picture>
+</a>
 
 ## 许可证
 
