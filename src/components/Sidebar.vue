@@ -1,6 +1,6 @@
 <script setup>
-import { ref, watch, onBeforeUnmount } from 'vue';
-import { FilePlus2, FolderOpen, FolderPlus, ReplaceAll } from 'lucide-vue-next';
+import { computed, ref, watch, onBeforeUnmount } from 'vue';
+import { Search, X } from 'lucide-vue-next';
 import { useShellStore } from '../stores/shell.js';
 import { t } from '../i18n.js';
 import FileTree from './FileTree.vue';
@@ -21,6 +21,11 @@ const wholeWord = ref(false);
 const regexMode = ref(false);
 const truncated = ref(false);
 const searchError = ref('');
+const searchInputEl = ref(null);
+const searchFocused = ref(false);
+const searchControlsOpen = computed(
+  () => searchFocused.value || query.value.trim().length > 0 || showReplace.value || !!replaceMsg.value,
+);
 let timer = null;
 let seq = 0;
 
@@ -115,10 +120,31 @@ async function runReplaceAll() {
   }
 }
 
-const createEntry = (directory) => {
-  if (shell.dir) shell.runtime?.fileOps.create(shell.dir, directory);
-  else shell.runtime?.flash?.(t('side.openFolderFirst'));
-};
+function onSearchFocusOut(event) {
+  if (event.currentTarget?.contains(event.relatedTarget)) return;
+  searchFocused.value = false;
+}
+
+function clearSearch() {
+  query.value = '';
+  replaceMsg.value = '';
+  searchError.value = '';
+  searchInputEl.value?.focus();
+}
+
+function onSearchKeydown(event) {
+  if (event.key !== 'Escape') return;
+  event.preventDefault();
+  if (query.value) {
+    query.value = '';
+    replaceMsg.value = '';
+    searchError.value = '';
+  } else {
+    showReplace.value = false;
+    searchFocused.value = false;
+    searchInputEl.value?.blur();
+  }
+}
 </script>
 
 <template>
@@ -158,86 +184,91 @@ const createEntry = (directory) => {
           @click="shell.runtime?.selectSide('tasks')"
         >{{ t('side.tasks') }}</button>
       </div>
-      <button
-        id="sidebar-open-folder"
-        type="button"
-        class="sb-open-folder"
-        :title="t('side.openFolder')"
-        :aria-label="t('side.openFolderAria')"
-        @click="shell.runtime?.run('open-folder')"
-      >
-        <FolderOpen :size="15" :stroke-width="1.8" />
-      </button>
     </div>
-    <div v-show="shell.side === 'files'" id="file-search" class="file-search" :class="{ 'is-loading': searching }">
-      <input
-        id="file-search-input"
-        v-model="query"
-        type="search"
-        :placeholder="t('side.searchPlaceholder')"
-        :aria-label="t('side.searchAria')"
-      />
-      <button
-        id="file-replace-toggle"
-        type="button"
-        :class="{ 'is-on': showReplace }"
-        :title="t('side.toggleReplace')"
-        :aria-label="t('side.toggleReplace')"
-        @click="showReplace = !showReplace"
-      >
-        <ReplaceAll :size="14" :stroke-width="1.8" />
-      </button>
-      <button id="file-new-doc" type="button" :title="t('side.newDoc')" :aria-label="t('side.newDocAria')" @click="createEntry(false)">
-        <FilePlus2 :size="14" :stroke-width="1.8" />
-      </button>
-      <button id="file-new-dir" type="button" :title="t('side.newDir')" :aria-label="t('side.newDirAria')" @click="createEntry(true)">
-        <FolderPlus :size="14" :stroke-width="1.8" />
-      </button>
-    </div>
-    <div v-show="shell.side === 'files' && showReplace" class="file-replace-row">
-      <input
-        id="file-replace-input"
-        v-model="replaceText"
-        type="text"
-        :placeholder="t('side.replacePlaceholder')"
-        :aria-label="t('side.replacePlaceholder')"
-        @keydown.enter="runReplaceAll"
-      />
-      <button
-        type="button"
-        class="fs-replace-btn"
-        :disabled="!query.trim() || replacing || !shell.dir"
-        @click="runReplaceAll"
-      >
-        {{ replacing ? '…' : t('side.replaceAll') }}
-      </button>
-    </div>
-    <p v-if="shell.side === 'files' && replaceMsg" class="file-replace-msg">{{ replaceMsg }}</p>
-    <div v-show="shell.side === 'files'" class="file-search-opts" role="group" :aria-label="t('side.optsAria')">
-      <button
-        type="button"
-        class="fs-opt"
-        :class="{ 'is-on': matchCase }"
-        :aria-pressed="matchCase"
-        :title="t('side.matchCase')"
-        @click="matchCase = !matchCase"
-      >Aa</button>
-      <button
-        type="button"
-        class="fs-opt"
-        :class="{ 'is-on': wholeWord }"
-        :aria-pressed="wholeWord"
-        :title="t('side.wholeWord')"
-        @click="wholeWord = !wholeWord"
-      >{{ t('side.wholeWordBadge') }}</button>
-      <button
-        type="button"
-        class="fs-opt"
-        :class="{ 'is-on': regexMode }"
-        :aria-pressed="regexMode"
-        :title="t('side.regex')"
-        @click="regexMode = !regexMode"
-      >.*</button>
+    <div
+      v-show="shell.side === 'files'"
+      class="file-search-area"
+      @focusin="searchFocused = true"
+      @focusout="onSearchFocusOut"
+    >
+      <div id="file-search" class="file-search" :class="{ 'is-loading': searching }">
+        <Search :size="14" :stroke-width="1.8" class="file-search-icon" aria-hidden="true" />
+        <input
+          id="file-search-input"
+          ref="searchInputEl"
+          v-model="query"
+          type="search"
+          :placeholder="t('side.searchPlaceholder')"
+          :aria-label="t('side.searchAria')"
+          @keydown="onSearchKeydown"
+        />
+        <button
+          v-if="query"
+          type="button"
+          class="file-search-clear"
+          :title="t('side.clearSearch')"
+          :aria-label="t('side.clearSearch')"
+          @click="clearSearch"
+        >
+          <X :size="13" :stroke-width="2" />
+        </button>
+      </div>
+      <div class="file-search-controls" :class="{ 'is-open': searchControlsOpen }">
+        <div class="file-search-opts" role="group" :aria-label="t('side.optsAria')">
+          <button
+            type="button"
+            class="fs-opt"
+            :class="{ 'is-on': matchCase }"
+            :aria-pressed="matchCase"
+            :title="t('side.matchCase')"
+            @click="matchCase = !matchCase"
+          >Aa</button>
+          <button
+            type="button"
+            class="fs-opt"
+            :class="{ 'is-on': wholeWord }"
+            :aria-pressed="wholeWord"
+            :title="t('side.wholeWord')"
+            @click="wholeWord = !wholeWord"
+          >{{ t('side.wholeWordBadge') }}</button>
+          <button
+            type="button"
+            class="fs-opt"
+            :class="{ 'is-on': regexMode }"
+            :aria-pressed="regexMode"
+            :title="t('side.regex')"
+            @click="regexMode = !regexMode"
+          >.*</button>
+        </div>
+        <button
+          id="file-replace-toggle"
+          type="button"
+          class="fs-replace-toggle"
+          :class="{ 'is-on': showReplace }"
+          :aria-pressed="showReplace"
+          :title="t('side.toggleReplace')"
+          @click="showReplace = !showReplace"
+        >{{ t('side.replaceShort') }}</button>
+      </div>
+      <div v-if="showReplace" class="file-replace-row">
+        <input
+          id="file-replace-input"
+          v-model="replaceText"
+          type="text"
+          :placeholder="t('side.replacePlaceholder')"
+          :aria-label="t('side.replacePlaceholder')"
+          @keydown.enter="runReplaceAll"
+        />
+        <button
+          type="button"
+          class="fs-replace-btn"
+          :disabled="!query.trim() || replacing || !shell.dir"
+          @click="runReplaceAll"
+        >
+          {{ replacing ? '…' : t('side.replaceAll') }}
+        </button>
+      </div>
+      <p v-if="replaceMsg" class="file-replace-msg">{{ replaceMsg }}</p>
     </div>
     <FileTree
       v-show="shell.side === 'files'"

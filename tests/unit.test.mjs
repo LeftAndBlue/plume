@@ -273,7 +273,7 @@ import { computeSnapshotDiff, createVersionHistoryUI } from '../src/editor/versi
 import { ACCEL, declaredShortcuts, normAccel, shortcutGroups } from '../src/editor/shortcuts.js';
 import { applyHeadingNumbersToHtml, buildOutline, computeHeadingNumbers } from '../src/editor/outline.js';
 import { createOutlineSync } from '../src/editor/outline-sync.js';
-import { buildPaletteCommands, createMenus } from '../src/editor/menu-config.js';
+import { buildPaletteCommands, createMenus, makeActionMenu } from '../src/editor/menu-config.js';
 import {
   formatLogRecord,
   getRecentLogs,
@@ -3447,7 +3447,7 @@ test('表格防误触：左侧留白由 .cm-table-wrap padding 承接拦截，�
   // 6. CSS 与事件层：左右留白使用 padding 并同步工具栏缩进，mousedown 阻止冒泡
   const mdCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/markdown.css'), 'utf8');
   const twSrc = fs.readFileSync(path.join(ROOT, 'src/editor/widgets/table-widget.js'), 'utf8');
-  assert.ok(/\.cm-table-wrap\s*\{[^}]*margin:\s*0;[^}]*padding:\s*calc\(var\(--block-gap\)\s*\*\s*0\.65\)\s+var\(--gutter-x\);/s.test(mdCss));
+  assert.ok(/\.cm-table-wrap\s*\{[^}]*margin:\s*0;[^}]*padding:\s*var\(--space-md\)\s+var\(--gutter-x\);/s.test(mdCss));
   assert.ok(/\.cm-table-toolbar\s*\{[^}]*left:\s*var\(--gutter-x\);[^}]*right:\s*var\(--gutter-x\);/s.test(mdCss));
   assert.ok(/wrap\.addEventListener\('mousedown'[\s\S]*e\.preventDefault\(\);\s*e\.stopPropagation\(\);/.test(twSrc));
 });
@@ -5892,13 +5892,14 @@ test('Issue #6 回归：6 列工作日志表格短日期列不被压成竖排，
   assert.equal(parseTableColumnWidths(['----', '----------------', '----------------', '----']), null);
 });
 
-test('Issue #2：左上角打开文件夹入口与 Ctrl+Shift+O 快捷键绑定完整', () => {
+test('Issue #2：工作区打开文件夹统一入口与 Ctrl+Shift+O 快捷键绑定完整', () => {
   assert.equal(ACCEL['open-folder'], 'Ctrl+Shift+O');
   const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src');
   const sidebar = fs.readFileSync(path.join(dir, 'components/Sidebar.vue'), 'utf8');
   const fileTree = fs.readFileSync(path.join(dir, 'components/FileTree.vue'), 'utf8');
-  assert.ok(sidebar.includes('id="sidebar-open-folder"') && sidebar.includes("run('open-folder')"));
-  assert.ok(fileTree.includes("run('open-folder')"));
+  assert.equal(sidebar.includes('id="sidebar-open-folder"'), false, '侧栏顶部标签行不再挤入重复的打开文件夹按钮');
+  assert.ok(fileTree.includes("run('open-folder')") && fileTree.includes("accel: 'Ctrl+Shift+O'"));
+  assert.ok(fileTree.includes('id="file-more-menu-btn"') && fileTree.includes('role="menuitem"'));
 });
 
 test('Issue #3：独立行 HTML <img> 实时预览、属性写回、工作区相对目录与图片整理闭环', async () => {
@@ -6591,7 +6592,7 @@ test('版心宽度改用相对百分比（%），并平滑迁移旧版 contentPx
   const menuJs = fs.readFileSync(path.join(ROOT, 'src/editor/menu-config.js'), 'utf8');
 
   assert.ok(chromeCss.includes('--content-width: 72%'), '默认版心宽度应为相对百分比而非 px');
-  assert.ok(statusCss.includes('max-width: max(var(--content-width), min(100%, 24em))'));
+  assert.ok(statusCss.includes('max-width: min(max(var(--content-width), min(100%, 24em)), var(--measure-max, 48em))'));
   assert.ok(themeJs.includes("root.style.setProperty('--content-width', `${widthPct}%`)"));
   assert.ok(menuJs.includes("suffix: '%'"), '主题菜单版心滑块单位应为 %');
   assert.equal(menuJs.includes("suffix: 'px',\n"), false);
@@ -7329,4 +7330,384 @@ test('任务列表双形态接线契约：菜单/命令面板/侧栏/状态栏/A
   assert.ok(tpItemTextBlock.includes('overflow: hidden'), '.tp-item-text 应隐藏溢出');
   assert.ok(tpItemTextBlock.includes('text-overflow: ellipsis'), '.tp-item-text 应显示省略号');
   assert.ok(!tpItemTextBlock.includes('-webkit-line-clamp'), '.tp-item-text 不应多行折行');
+});
+
+test('主界面克制降噪与设置页重构：表面分层、4级按钮、ActionMenu、渐进披露、单列行与双语 i18n', () => {
+  const chromeCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/chrome.css'), 'utf8');
+  const statusCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/statusbar.css'), 'utf8');
+  const overlayVue = fs.readFileSync(path.join(ROOT, 'src/components/ReadingOverlay.vue'), 'utf8');
+  const menuJs = fs.readFileSync(path.join(ROOT, 'src/editor/menu-config.js'), 'utf8');
+  const menubarJs = fs.readFileSync(path.join(ROOT, 'src/editor/menubar.js'), 'utf8');
+  const i18nJs = fs.readFileSync(path.join(ROOT, 'src/i18n.js'), 'utf8');
+
+  // 1. 表面分层令牌与 4 级按钮体系
+  for (const token of ['--menu-surface-canvas', '--menu-surface-card', '--menu-surface-control']) {
+    assert.ok(chromeCss.includes(token), `chrome.css 应定义表面分层令牌 ${token}`);
+  }
+  assert.ok(chromeCss.includes('body[data-mode="dark"] #menu-panel'), 'chrome.css 应为深色模式定义菜单表面令牌');
+  for (const cls of ['.menu-btn.is-primary', '.menu-btn.is-secondary', '.menu-btn.is-ghost', '.menu-btn.is-danger-ghost']) {
+    assert.ok(chromeCss.includes(cls), `chrome.css 应包含按钮层级 ${cls}`);
+  }
+  const ghostRule = /\.menu-btn\.is-ghost,\s*\.menu-btn\.is-subtle\s*\{([^}]*)\}/.exec(chromeCss);
+  assert.ok(ghostRule && /border-color:\s*transparent/.test(ghostRule[1]), '.is-ghost 与 .is-subtle 不应有实线边框');
+
+  // 2. ActionMenu 声明式菜单与 menubar 键盘保护
+  assert.ok(menuJs.includes('export function makeActionMenu('), 'menu-config.js 应提供声明式 makeActionMenu');
+  assert.ok(menubarJs.includes('.menu-action-menu.is-open'), 'menubar.js 应在 Esc 与方向键中保护打开中的 ActionMenu');
+  assert.ok(menubarJs.includes('menu-action-menu:close'), 'menubar.js 应通过事件关闭 ActionMenu');
+
+  // 3. 渐进式披露、单列设置行与底部危险操作区隔离
+  assert.ok(menuJs.includes("document.createElement('details')"), '主题页应使用原生 <details> 渐进披露高级项');
+  assert.ok(menuJs.includes('menu-disclosure') && menuJs.includes('openDisclosures'), '主题页应保持折叠区刷新态');
+  assert.ok(menuJs.includes('menu-setting-list') && menuJs.includes('menu-setting-row'), '设置页应使用单列设置行');
+  const themePageSlice = menuJs.slice(menuJs.indexOf('export function renderThemeMenuPage'), menuJs.indexOf('export function renderImageMenuPage'));
+  assert.equal(themePageSlice.includes('menu-grid-2'), false, 'renderThemeMenuPage 不应再使用 .menu-grid-2');
+  const imagePageSlice = menuJs.slice(menuJs.indexOf('export function renderImageMenuPage'), menuJs.indexOf('export function createMenus'));
+  assert.ok(themePageSlice.includes('makeDangerFooter('), '主题页应隔离恢复默认到底部危险区');
+  assert.ok(imagePageSlice.includes('makeDangerFooter('), '图片页应隔离清理未引用图片到底部危险区');
+  assert.ok(chromeCss.includes('.menu-danger-footer'), 'chrome.css 应定义 .menu-danger-footer 样式');
+
+  // 4. 主界面降噪：状态栏静息降权 + ReadingOverlay 打字淡出（且保留全部 7 个快捷命令）
+  assert.ok(statusCss.includes('#statusbar > *') && statusCss.includes('.st-save-error') && statusCss.includes('.st-read-pill'));
+  assert.ok(overlayVue.includes('isTyping') && overlayVue.includes("'is-typing': isTyping"));
+  assert.ok(overlayVue.includes('@mousedown.prevent'));
+  for (const cmd of ['new', 'open', 'open-folder', 'quick-open', 'save', 'save-as', 'settings']) {
+    assert.ok(overlayVue.includes(`runQuickCmd('${cmd}')`), `ReadingOverlay 应保留快捷命令 ${cmd}`);
+  }
+
+  // 5. 新增双语 i18n 键成对对齐
+  for (const key of [
+    'themeMenu.moreActions',
+    'themeMenu.currentCustomGroup',
+    'themeMenu.manageGroup',
+    'themeMenu.advancedTitle',
+    'themeMenu.advancedHint',
+    'themeMenu.resetDesc',
+    'themeMenu.resetBtn',
+    'images.moreActions',
+    'images.cleanDesc',
+  ]) {
+    const count = i18nJs.split(`"${key}"`).length - 1;
+    assert.equal(count, 2, `i18n.js 应在中英文里成对定义 ${key}（当前出现 ${count} 次）`);
+  }
+
+  // 6. makeActionMenu 运行时动态求值、分割线清洗、危险项标记与键盘/关闭行为
+  const prevDocument = globalThis.document;
+  const docListeners = new Map();
+  const makeEl = (tag) => {
+    const classes = new Set();
+    const attrs = new Map();
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      children: [],
+      hidden: false,
+      textContent: '',
+      innerHTML: '',
+      title: '',
+      isConnected: true,
+      focused: false,
+      classList: {
+        add: (...cs) => cs.forEach((c) => classes.add(c)),
+        remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+        contains: (c) => classes.has(c),
+        toggle: (c, force) => (force ? classes.add(c) : classes.delete(c)),
+      },
+      set className(v) {
+        classes.clear();
+        String(v || '').split(/\s+/).filter(Boolean).forEach((c) => classes.add(c));
+      },
+      get className() {
+        return [...classes].join(' ');
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      appendChild(child) {
+        this.children.push(child);
+        return child;
+      },
+      append(...nodes) {
+        nodes.forEach((n) => this.appendChild(n));
+      },
+      replaceChildren(...nodes) {
+        this.children = [...nodes];
+      },
+      contains(target) {
+        if (target === this) return true;
+        return this.children.some((c) => c.contains?.(target));
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, evt = {}) {
+        const e = { preventDefault() {}, stopPropagation() {}, ...evt };
+        for (const fn of listeners.get(type) || []) fn(e);
+      },
+      click() {
+        this.dispatch('click');
+      },
+      focus() {
+        this.focused = true;
+        globalThis.document.activeElement = this;
+      },
+    };
+    return el;
+  };
+  globalThis.document = {
+    activeElement: null,
+    createElement: makeEl,
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    dispatchEvent(evt) {
+      for (const fn of docListeners.get(evt.type) || []) fn(evt);
+    },
+  };
+  try {
+    let isCustom = false;
+    const picked = [];
+    const menu = makeActionMenu({
+      ariaLabel: 'More actions',
+      items: () => [
+        { type: 'sep' },
+        { type: 'group', label: 'Custom', hidden: !isCustom },
+        { label: 'Delete', danger: true, hidden: !isCustom, onSelect: () => picked.push('delete') },
+        { type: 'sep', hidden: !isCustom },
+        { label: 'Import', onSelect: () => picked.push('import') },
+        { type: 'sep' },
+      ],
+    });
+    assert.equal(menu.trigger.getAttribute('aria-haspopup'), 'menu');
+    assert.equal(menu.trigger.getAttribute('aria-expanded'), 'false');
+    assert.equal(menu.popover.hidden, true);
+
+    // 非自定义主题：首尾孤立分割线和隐藏项应被清除，仅保留 Import
+    menu.trigger.click();
+    assert.equal(menu.popover.hidden, false);
+    assert.equal(menu.trigger.getAttribute('aria-expanded'), 'true');
+    assert.equal(menu.popover.children.length, 1);
+    assert.equal(menu.popover.children[0].textContent, 'Import');
+
+    // Escape 关闭并还原焦点到触发按钮
+    menu.root.dispatch('keydown', { key: 'Escape' });
+    assert.equal(menu.popover.hidden, true);
+    assert.equal(menu.trigger.getAttribute('aria-expanded'), 'false');
+    assert.equal(globalThis.document.activeElement, menu.trigger);
+
+    // 切换为自定义主题后再打开：动态出现分组、危险删除项与有效分割线
+    isCustom = true;
+    menu.open();
+    const roles = menu.popover.children.map((c) => c.getAttribute('role'));
+    assert.deepEqual(roles, ['presentation', 'menuitem', 'separator', 'menuitem']);
+    const deleteBtn = menu.popover.children[1];
+    assert.ok(deleteBtn.classList.contains('is-danger'));
+    deleteBtn.click();
+    assert.deepEqual(picked, ['delete']);
+    assert.equal(menu.popover.hidden, true);
+  } finally {
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
+  }
+});
+
+test('侧栏降噪重设计：纯净四标签顶栏、全宽上下文搜索栏与 W3C APG 菜单按钮契约', () => {
+  const srcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src');
+  const sidebarVue = fs.readFileSync(path.join(srcDir, 'components/Sidebar.vue'), 'utf8');
+  const fileTreeVue = fs.readFileSync(path.join(srcDir, 'components/FileTree.vue'), 'utf8');
+  const chromeCss = fs.readFileSync(path.join(srcDir, 'editor/styles/chrome.css'), 'utf8');
+  const motionCss = fs.readFileSync(path.join(srcDir, 'editor/styles/motion.css'), 'utf8');
+  const sidebarCss = fs.readFileSync(path.join(srcDir, 'editor/styles/sidebar.css'), 'utf8');
+  const i18nJs = fs.readFileSync(path.join(srcDir, 'i18n.js'), 'utf8');
+
+  // 1. 纯净四标签 .sidebar-head，移除死代码 .sb-open-folder
+  const headMatch = /<div class="sidebar-head">([\s\S]*?)<\/div>\s*<div\s+v-show="shell\.side === 'files'"/.exec(sidebarVue);
+  assert.ok(headMatch, 'Sidebar.vue 应包含 .sidebar-head');
+  const tabMatches = headMatch[1].match(/class="sb-tab"/g) || [];
+  assert.equal(tabMatches.length, 4, '.sidebar-head 应仅保留 4 个视图标签');
+  assert.equal(sidebarVue.includes('id="sidebar-open-folder"'), false);
+  assert.equal(chromeCss.includes('.sb-open-folder'), false);
+  assert.equal(motionCss.includes('.sb-open-folder'), false);
+
+  // 2. 全宽搜索栏不再塞入新建图标按钮，搜索选项与替换按钮采用上下文折叠披露
+  assert.equal(sidebarVue.includes('id="file-new-doc"'), false);
+  assert.equal(sidebarVue.includes('id="file-new-dir"'), false);
+  assert.ok(sidebarVue.includes('class="file-search-area"') && sidebarVue.includes('id="file-search-input"'));
+  assert.ok(sidebarVue.includes('class="file-search-clear"') && sidebarVue.includes('onSearchKeydown'));
+  assert.ok(
+    sidebarVue.includes('const searchControlsOpen = computed(') &&
+      sidebarVue.includes('class="file-search-controls"') &&
+      sidebarVue.includes("'is-open': searchControlsOpen"),
+  );
+  assert.ok(sidebarVue.includes('id="file-replace-toggle"') && sidebarVue.includes("t('side.replaceShort')"));
+  assert.ok(motionCss.includes('.file-search-controls.is-open') && motionCss.includes('.file-search:focus-within'));
+
+  // 3. FileTree.vue .ft-root 仅保留 + 与 ⋯ 两个 W3C APG 菜单按钮与声明式分组菜单，无遗留 <FolderOpen>
+  assert.ok(fileTreeVue.includes('id="file-create-menu-btn"') && fileTreeVue.includes('id="file-more-menu-btn"'));
+  assert.ok(fileTreeVue.includes('aria-haspopup="menu"') && fileTreeVue.includes('role="menu"') && fileTreeVue.includes('role="menuitem"'));
+  assert.ok(fileTreeVue.includes('const menuSections = computed('));
+  assert.ok(
+    fileTreeVue.includes("t('tree.menuWorkspace')") &&
+      fileTreeVue.includes("t('tree.menuView')") &&
+      fileTreeVue.includes("t('tree.menuSort')"),
+  );
+  assert.ok(fileTreeVue.includes("'ArrowDown'") && fileTreeVue.includes("'ArrowUp'") && fileTreeVue.includes("'Home'") && fileTreeVue.includes("'End'") && fileTreeVue.includes("'Escape'"));
+  assert.equal(fileTreeVue.includes('<FolderOpen'), false, '.ft-root 不应保留遗留 <FolderOpen> 按钮');
+  assert.ok(sidebarCss.includes('.ft-menu-popover') && sidebarCss.includes('max-width: calc(var(--sidebar-width) - 16px)'));
+
+  // 4. 中英文 i18n 成对齐全，且搜索占位词简洁不截断
+  assert.ok(i18nJs.includes('"side.searchPlaceholder": "搜索文档…"'));
+  assert.ok(i18nJs.includes('"side.searchPlaceholder": "Search docs…"'));
+  for (const key of [
+    'side.clearSearch',
+    'side.replaceShort',
+    'tree.createMenuTip',
+    'tree.moreMenuTip',
+    'tree.menuWorkspace',
+    'tree.menuView',
+    'tree.menuSort',
+    'tree.viewCompact',
+    'tree.viewCard',
+    'tree.switchFolder',
+  ]) {
+    const count = i18nJs.split(`"${key}"`).length - 1;
+    assert.equal(count, 2, `i18n.js 应在中英文里成对定义 ${key}（当前出现 ${count} 次）`);
+  }
+});
+
+test('统一 Prose Typography System：相对令牌、CM6 零垂直外边距、上下文空行折叠、降噪组件与导出同源', async () => {
+  const chromeCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/chrome.css'), 'utf8');
+  const statusCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/statusbar.css'), 'utf8');
+  const overlaysCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/overlays.css'), 'utf8');
+  const mdCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/markdown.css'), 'utf8');
+  const exportCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/export/base.css'), 'utf8');
+
+  // 1. 垂直韵律 @property 与相对模数字阶令牌在 chrome.css 定义并同步到 export/base.css
+  assert.ok(/@property\s+--vr\s*\{[^}]*syntax:\s*"<length>"/s.test(chromeCss));
+  assert.ok(/@property\s+--block-gap\s*\{[^}]*syntax:\s*"<length>"/s.test(chromeCss));
+  for (const token of ['--vr', '--measure-max', '--space-xs', '--space-sm', '--space-md', '--space-lg', '--space-blank-tight']) {
+    assert.ok(chromeCss.includes(`${token}:`), `chrome.css 应定义 ${token}`);
+  }
+  for (const token of ['--vr', '--fs-h1', '--fs-h2', '--fs-h3', '--fs-h4', '--fs-h5', '--fs-h6', '--fs-table', '--fs-table-head', '--fs-toc', '--fs-caption', '--fs-meta']) {
+    assert.ok(chromeCss.includes(`${token}:`), `chrome.css 应定义 ${token}`);
+    assert.ok(exportCss.includes(`${token}:`), `export/base.css 应同步定义 ${token}`);
+  }
+  const gutterMatch = /--gutter-x:\s*([^;]+);/.exec(chromeCss);
+  assert.ok(gutterMatch && gutterMatch[1].includes('var(--editor-font-size)') && !/\d(?:\.\d+)?em\b/.test(gutterMatch[1]), '--gutter-x 应基于 var(--editor-font-size) 而非原始 em，避免受标题字号放大偏移');
+  assert.ok(/--fs-table-head:\s*0\.96em;/.test(chromeCss), 'chrome.css --fs-table-head 应为 0.96em 以避免在 table 0.92em 内二次缩小');
+  assert.ok(/--fs-table-head:\s*0\.96em;/.test(exportCss), 'export/base.css --fs-table-head 应为 0.96em');
+
+  // 2. CM6 零垂直外边距不变量：.cm-toc / .cm-table-wrap / .cm-image.is-block / .cm-page-break 垂直 margin 为 0
+  for (const [label, re] of [
+    ['.cm-toc', /\.cm-toc\s*\{[^}]*margin:\s*0\s+var\(--gutter-x\);/s],
+    ['.cm-table-wrap', /\.cm-table-wrap\s*\{[^}]*margin:\s*0;/s],
+    ['.cm-image.is-block', /\.cm-image\.is-block\s*\{[^}]*margin:\s*0\s+var\(--gutter-x\);/s],
+    ['.cm-page-break', /\.cm-page-break\s*\{[^}]*margin:\s*0\s+var\(--gutter-x\);[^}]*padding:\s*var\(--space-sm\)\s+0;/s],
+  ]) {
+    assert.ok(re.test(mdCss), `${label} 必须保持零垂直 margin 以保护 CM6 高度测量模型`);
+  }
+  assert.ok(
+    /\.cm-editor\s+\.cm-line\.cm-li\s*\{[^}]*padding-top:\s*var\(--space-xs\);[^}]*padding-bottom:\s*var\(--space-xs\);/s.test(mdCss),
+    'markdown.css 列表项间距应使用 .cm-editor .cm-line.cm-li 选择器覆盖 .cm-line 默认 padding',
+  );
+
+  // 3. 上下文空行折叠与光标空行全行高恢复
+  assert.ok(overlaysCss.includes('.cm-editor .cm-line.cm-blank:has(+ :is('));
+  assert.ok(overlaysCss.includes('font-size: var(--space-blank-tight);'));
+  assert.ok(
+    /\.cm-editor\s+\.cm-line\.cm-caret-line\s*\{[^}]*font-size:\s*var\(--editor-font-size\);[^}]*line-height:\s*var\(--line-height\);/s.test(overlaysCss),
+    '光标所在空行必须恢复正文行高',
+  );
+
+  // 4. [TOC] 降噪（无内层虚线框、相对字号）与图注相对字号
+  const tocListMatch = /\.cm-toc-list\s*\{([^}]*)\}/.exec(mdCss);
+  assert.ok(tocListMatch && /border:\s*none;/.test(tocListMatch[1]) && !/dashed/.test(tocListMatch[1]), '.cm-toc-list 不得保留内层虚线框');
+  const tocItemMatch = /\.cm-toc-item\s*\{([^}]*)\}/.exec(mdCss);
+  assert.ok(tocItemMatch && tocItemMatch[1].includes('font-size: var(--fs-toc);') && !tocItemMatch[1].includes('14px'), '.cm-toc-item 应使用 var(--fs-toc)');
+  const captionMatch = /\.cm-image-title\s*\{([^}]*)\}/.exec(mdCss);
+  assert.ok(captionMatch && captionMatch[1].includes('font-size: var(--fs-caption);') && !captionMatch[1].includes('12.5px'), '.cm-image-title 应使用 var(--fs-caption)');
+
+  // 5. 编辑器与导出 CJK 微排版同源 + 深色模式光晕补偿
+  for (const prop of ['line-break: strict;', 'hanging-punctuation: allow-end;', 'text-wrap: pretty;', 'text-spacing-trim: trim-start;', 'text-autospace: normal;']) {
+    assert.ok(statusCss.includes(prop), `statusbar.css 应包含 ${prop}`);
+    assert.ok(exportCss.includes(prop), `export/base.css 应包含 ${prop}`);
+  }
+  assert.ok(
+    /\.cm-editor\s+\.cm-content\s*\{[^}]*text-autospace:\s*normal;/s.test(statusCss),
+    'statusbar.css .cm-editor .cm-content 应启用 text-autospace: normal',
+  );
+  assert.ok(
+    /body\.source-mode\s+\.cm-editor\s+\.cm-content\s*\{[^}]*text-autospace:\s*no-autospace;[^}]*text-spacing-trim:\s*normal;/s.test(statusCss),
+    '源码模式应关闭 text-autospace 与 text-spacing-trim',
+  );
+  assert.ok(/\.cm-inline-code\s*\{[^}]*text-autospace:\s*no-autospace;/s.test(mdCss), '.cm-inline-code 应禁用 text-autospace');
+  assert.ok(/\.cm-code-line\s*\{[^}]*text-autospace:\s*no-autospace;/s.test(mdCss), '.cm-code-line 应禁用 text-autospace');
+  assert.ok(/(?:^|\n)code\s*\{[^}]*text-autospace:\s*no-autospace;/s.test(exportCss), 'export/base.css code 应禁用 text-autospace');
+  assert.ok(/pre\.code\s*\{[^}]*text-autospace:\s*no-autospace;/s.test(exportCss), 'export/base.css pre.code 应禁用 text-autospace');
+  assert.ok(
+    /body\[data-mode="dark"\]\s+\.cm-editor\s+\.cm-content\s*\{[^}]*line-height:\s*calc\(var\(--line-height\)\s*\+\s*0\.04\);[^}]*letter-spacing:\s*0\.018em;/s.test(statusCss),
+    'statusbar.css 应包含深色模式光晕补偿规则',
+  );
+  assert.ok(mdCss.includes('body[data-mode="dark"] .cm-inline-code'));
+  assert.ok(mdCss.includes('body[data-mode="dark"] .cm-table-scroll'));
+
+  // 6. 运行时 theme.js：根据版心档位设置 --measure-max，并用 --block-gap-scale 替代固定像素 --block-gap
+  const { updateAppearance, resetAppearance } = await import('../src/editor/theme.js');
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const props = new Map();
+  const removed = new Set();
+  const styleMap = new Map();
+  globalThis.window = {};
+  globalThis.document = {
+    documentElement: {
+      dataset: {},
+      style: {
+        colorScheme: '',
+        setProperty(k, v) {
+          props.set(k, v);
+          removed.delete(k);
+        },
+        removeProperty(k) {
+          props.delete(k);
+          removed.add(k);
+        },
+      },
+    },
+    body: { dataset: {} },
+    head: { appendChild() {} },
+    getElementById(id) {
+      if (!styleMap.has(id)) styleMap.set(id, { id, textContent: '', parentNode: null, disabled: false, removeAttribute() {} });
+      return styleMap.get(id);
+    },
+    createElement() {
+      return { id: '', textContent: '', parentNode: null, disabled: false, removeAttribute() {} };
+    },
+    dispatchEvent() {},
+  };
+  try {
+    updateAppearance({ pageWidth: 'narrow', contentPct: 56, blockPx: 18 });
+    assert.equal(props.get('--measure-max'), '44em');
+    assert.equal(props.get('--block-gap-scale'), '1.0000');
+    assert.equal(removed.has('--block-gap'), true);
+
+    updateAppearance({ pageWidth: 'standard', contentPct: 72, blockPx: 27 });
+    assert.equal(props.get('--measure-max'), '48em');
+    assert.equal(props.get('--block-gap-scale'), '1.5000');
+
+    updateAppearance({ pageWidth: 'wide', contentPct: 84, blockPx: 10 });
+    assert.equal(props.get('--measure-max'), '56em');
+    assert.equal(props.get('--block-gap-scale'), (10 / 18).toFixed(4));
+
+    updateAppearance({ pageWidth: 'full', contentPct: 100 });
+    assert.equal(props.get('--measure-max'), '100%');
+
+    resetAppearance();
+  } finally {
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
 });

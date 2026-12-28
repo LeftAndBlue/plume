@@ -1,14 +1,12 @@
 <script setup>
-import { computed, reactive, ref, watch, provide, onUnmounted } from 'vue';
+import { computed, nextTick, reactive, ref, watch, provide, onUnmounted } from 'vue';
 import {
-  ArrowDownAZ,
-  ArrowDownWideNarrow,
-  ArrowUpAZ,
-  ArrowUpNarrowWide,
+  Check,
+  FilePlus2,
   FileText,
-  FolderOpen,
-  LayoutList,
-  Rows3,
+  FolderPlus,
+  MoreHorizontal,
+  Plus,
 } from 'lucide-vue-next';
 import { useShellStore } from '../stores/shell.js';
 import FileTreeEntry from './FileTreeEntry.vue';
@@ -52,15 +50,23 @@ function loadViewMode() {
   return 'compact';
 }
 const viewMode = ref(loadViewMode());
-function toggleViewMode() {
-  const next = viewMode.value === 'card' ? 'compact' : 'card';
-  viewMode.value = next;
+// 声明式菜单状态：null | 'create' | 'more'
+const activeMenu = ref(null);
+const rootActionsEl = ref(null);
+const createBtnEl = ref(null);
+const moreBtnEl = ref(null);
+const popoverEl = ref(null);
+
+function setViewMode(mode) {
+  if (!TREE_VIEW_MODES.includes(mode)) return;
+  viewMode.value = mode;
   try {
-    localStorage.setItem(TREE_VIEW_KEY, next);
+    localStorage.setItem(TREE_VIEW_KEY, mode);
   } catch {
     /* ignore */
   }
 }
+
 function setSortMode(mode) {
   if (!TREE_SORT_MODES.includes(mode)) return;
   sortMode.value = mode;
@@ -70,33 +76,175 @@ function setSortMode(mode) {
     /* ignore */
   }
 }
-function showSortMenu(event) {
-  const api = shell.runtime;
-  if (!api?.contextMenu) {
-    const idx = TREE_SORT_MODES.indexOf(sortMode.value);
-    setSortMode(TREE_SORT_MODES[(idx + 1) % TREE_SORT_MODES.length]);
-    return;
-  }
-  const labels = {
-    'name-asc': t('tree.sortNameAsc'),
-    'name-desc': t('tree.sortNameDesc'),
-    'mtime-desc': t('tree.sortMtimeDesc'),
-    'mtime-asc': t('tree.sortMtimeAsc'),
-  };
-  api.contextMenu(
-    event,
-    TREE_SORT_MODES.map((m) => ({
-      label: (sortMode.value === m ? '✓ ' : '　') + labels[m],
-      action: () => setSortMode(m),
-    })),
-  );
+
+function createEntry(directory) {
+  if (shell.dir) shell.runtime?.fileOps?.create(shell.dir, directory);
+  else shell.runtime?.flash?.(t('side.openFolderFirst'));
 }
-const sortLabel = computed(() => {
-  if (sortMode.value === 'name-desc') return t('tree.sortNameDesc');
-  if (sortMode.value === 'mtime-desc') return t('tree.sortMtimeDesc');
-  if (sortMode.value === 'mtime-asc') return t('tree.sortMtimeAsc');
-  return t('tree.sortNameAsc');
+
+const menuSections = computed(() => {
+  if (activeMenu.value === 'create') {
+    return [
+      {
+        id: 'create',
+        heading: '',
+        items: [
+          { id: 'new-doc', label: t('tree.newDoc'), icon: FilePlus2, action: () => createEntry(false) },
+          { id: 'new-dir', label: t('tree.newDir'), icon: FolderPlus, action: () => createEntry(true) },
+        ],
+      },
+    ];
+  }
+  if (activeMenu.value === 'more') {
+    const sections = [];
+    if (shell.runtime?.openFolder) {
+      sections.push({
+        id: 'workspace',
+        heading: t('tree.menuWorkspace'),
+        items: [
+          {
+            id: 'open-folder',
+            label: t('tree.switchFolder'),
+            accel: 'Ctrl+Shift+O',
+            action: () => shell.runtime?.run('open-folder'),
+          },
+        ],
+      });
+    }
+    sections.push(
+      {
+        id: 'view',
+        heading: t('tree.menuView'),
+        items: [
+          {
+            id: 'view-compact',
+            label: t('tree.viewCompact'),
+            checked: viewMode.value === 'compact',
+            action: () => setViewMode('compact'),
+          },
+          {
+            id: 'view-card',
+            label: t('tree.viewCard'),
+            checked: viewMode.value === 'card',
+            action: () => setViewMode('card'),
+          },
+        ],
+      },
+      {
+        id: 'sort',
+        heading: t('tree.menuSort'),
+        items: [
+          { id: 'sort-name-asc', label: t('tree.sortNameAsc'), checked: sortMode.value === 'name-asc', action: () => setSortMode('name-asc') },
+          { id: 'sort-name-desc', label: t('tree.sortNameDesc'), checked: sortMode.value === 'name-desc', action: () => setSortMode('name-desc') },
+          { id: 'sort-mtime-desc', label: t('tree.sortMtimeDesc'), checked: sortMode.value === 'mtime-desc', action: () => setSortMode('mtime-desc') },
+          { id: 'sort-mtime-asc', label: t('tree.sortMtimeAsc'), checked: sortMode.value === 'mtime-asc', action: () => setSortMode('mtime-asc') },
+        ],
+      },
+    );
+    return sections;
+  }
+  return [];
 });
+
+function triggerElFor(name) {
+  return name === 'create' ? createBtnEl.value : moreBtnEl.value;
+}
+
+function getMenuItems() {
+  return [...(popoverEl.value?.querySelectorAll('[role="menuitem"]:not(:disabled)') || [])];
+}
+
+function focusMenuItem(index) {
+  const items = getMenuItems();
+  if (!items.length) return;
+  const target = items[((index % items.length) + items.length) % items.length];
+  target?.focus();
+}
+
+function openMenu(name, focusPos = null) {
+  activeMenu.value = name;
+  if (focusPos !== null) {
+    nextTick(() => {
+      const items = getMenuItems();
+      if (!items.length) return;
+      const idx = focusPos === 'last' ? items.length - 1 : 0;
+      items[idx]?.focus();
+    });
+  }
+}
+
+function closeMenu({ restoreFocus = false } = {}) {
+  const prev = activeMenu.value;
+  if (!prev) return;
+  activeMenu.value = null;
+  if (restoreFocus) {
+    nextTick(() => triggerElFor(prev)?.focus());
+  }
+}
+
+function toggleMenu(name) {
+  if (activeMenu.value === name) closeMenu();
+  else openMenu(name);
+}
+
+function onTriggerKeydown(event, name) {
+  if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    openMenu(name, 'first');
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    openMenu(name, 'last');
+  } else if (event.key === 'Escape' && activeMenu.value) {
+    event.preventDefault();
+    closeMenu({ restoreFocus: true });
+  }
+}
+
+function onMenuKeydown(event) {
+  const items = getMenuItems();
+  const currentIdx = items.indexOf(document.activeElement);
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    focusMenuItem(currentIdx < 0 ? 0 : currentIdx + 1);
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    focusMenuItem(currentIdx < 0 ? items.length - 1 : currentIdx - 1);
+  } else if (event.key === 'Home') {
+    event.preventDefault();
+    focusMenuItem(0);
+  } else if (event.key === 'End') {
+    event.preventDefault();
+    focusMenuItem(items.length - 1);
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    closeMenu({ restoreFocus: true });
+  } else if (event.key === 'Tab') {
+    closeMenu();
+  }
+}
+
+function selectMenuItem(item) {
+  closeMenu({ restoreFocus: true });
+  item.action?.();
+}
+
+function onDocMouseDown(event) {
+  if (!activeMenu.value) return;
+  if (rootActionsEl.value?.contains(event.target)) return;
+  closeMenu();
+}
+
+watch(activeMenu, (menu) => {
+  if (typeof document === 'undefined') return;
+  if (menu) document.addEventListener('mousedown', onDocMouseDown, true);
+  else document.removeEventListener('mousedown', onDocMouseDown, true);
+});
+
+watch(
+  () => [shell.dir, props.query],
+  () => closeMenu(),
+);
+
 const sortedRootEntries = computed(() =>
   rootEntries.value === null ? null : sortTreeEntries(rootEntries.value, sortMode.value),
 );
@@ -208,6 +356,9 @@ const stopFsWatch = window.studio?.onFsChanged?.((changedDir) => {
 });
 onUnmounted(() => {
   clearTimeout(hoverExpandTimer);
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('mousedown', onDocMouseDown, true);
+  }
   stopFsWatch?.();
   window.studio?.watchWorkspace?.(null)?.catch?.(() => {});
 });
@@ -371,39 +522,68 @@ function onRootDrop(event) {
           @drop="onRootDrop"
         >
           <span class="ft-root-name">{{ shell.dir.split(/[\\/]/).pop() || shell.dir }}</span>
-          <button
-            v-if="shell.runtime?.openFolder"
-            type="button"
-            class="ft-sort-btn"
-            :title="t('side.openFolder')"
-            :aria-label="t('side.openFolderAria')"
-            @click.stop="shell.runtime?.run('open-folder')"
-          >
-            <FolderOpen :size="13" :stroke-width="1.8" />
-          </button>
-          <button
-            type="button"
-            class="ft-sort-btn"
-            :class="{ 'is-on': viewMode === 'card' }"
-            :title="viewMode === 'card' ? t('tree.viewCompactTip') : t('tree.viewCardTip')"
-            :aria-label="viewMode === 'card' ? t('tree.viewCompactTip') : t('tree.viewCardTip')"
-            @click.stop="toggleViewMode()"
-          >
-            <LayoutList v-if="viewMode === 'card'" :size="13" :stroke-width="1.8" />
-            <Rows3 v-else :size="13" :stroke-width="1.8" />
-          </button>
-          <button
-            type="button"
-            class="ft-sort-btn"
-            :title="`${t('tree.sortTip')}：${sortLabel}`"
-            :aria-label="`${t('tree.sortTip')}：${sortLabel}`"
-            @click.stop="showSortMenu($event)"
-          >
-            <ArrowDownAZ v-if="sortMode === 'name-asc'" :size="13" :stroke-width="1.8" />
-            <ArrowUpAZ v-else-if="sortMode === 'name-desc'" :size="13" :stroke-width="1.8" />
-            <ArrowDownWideNarrow v-else-if="sortMode === 'mtime-desc'" :size="13" :stroke-width="1.8" />
-            <ArrowUpNarrowWide v-else :size="13" :stroke-width="1.8" />
-          </button>
+          <div ref="rootActionsEl" class="ft-root-actions">
+            <button
+              id="file-create-menu-btn"
+              ref="createBtnEl"
+              type="button"
+              class="ft-icon-btn"
+              :class="{ 'is-open': activeMenu === 'create' }"
+              aria-haspopup="menu"
+              :aria-expanded="activeMenu === 'create'"
+              :title="t('tree.createMenuTip')"
+              :aria-label="t('tree.createMenuTip')"
+              @click.stop="toggleMenu('create')"
+              @keydown="onTriggerKeydown($event, 'create')"
+            >
+              <Plus :size="14" :stroke-width="2" />
+            </button>
+            <button
+              id="file-more-menu-btn"
+              ref="moreBtnEl"
+              type="button"
+              class="ft-icon-btn"
+              :class="{ 'is-open': activeMenu === 'more' }"
+              aria-haspopup="menu"
+              :aria-expanded="activeMenu === 'more'"
+              :title="t('tree.moreMenuTip')"
+              :aria-label="t('tree.moreMenuTip')"
+              @click.stop="toggleMenu('more')"
+              @keydown="onTriggerKeydown($event, 'more')"
+            >
+              <MoreHorizontal :size="14" :stroke-width="1.9" />
+            </button>
+            <div
+              v-if="activeMenu"
+              ref="popoverEl"
+              class="ft-menu-popover"
+              role="menu"
+              :aria-label="activeMenu === 'create' ? t('tree.createMenuTip') : t('tree.moreMenuTip')"
+              @keydown="onMenuKeydown"
+              @click.stop
+            >
+              <template v-for="(section, sIdx) in menuSections" :key="section.id">
+                <div v-if="sIdx > 0" class="ft-menu-sep" role="separator"></div>
+                <div v-if="section.heading" class="ft-menu-heading" role="presentation">{{ section.heading }}</div>
+                <button
+                  v-for="item in section.items"
+                  :key="item.id"
+                  type="button"
+                  class="ft-menu-item"
+                  :class="{ 'is-checked': !!item.checked }"
+                  role="menuitem"
+                  @click="selectMenuItem(item)"
+                >
+                  <span class="ft-menu-lead" aria-hidden="true">
+                    <component :is="item.icon" v-if="item.icon" :size="13" :stroke-width="1.8" />
+                    <Check v-else-if="item.checked" :size="13" :stroke-width="2.2" />
+                  </span>
+                  <span class="ft-menu-label">{{ item.label }}</span>
+                  <span v-if="item.accel" class="ft-menu-accel">{{ item.accel }}</span>
+                </button>
+              </template>
+            </div>
+          </div>
         </div>
         <p v-if="sortedRootEntries === null" class="ft-empty">{{ t('tree.loading') }}</p>
         <template v-else>

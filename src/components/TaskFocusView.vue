@@ -508,16 +508,6 @@ function onTaskContextMenu(e, item) {
         <div v-if="stats.total === 0 && !pendingEmptyGroups.length && !creatingGroup" class="tf-empty">
           <p class="tf-empty-title">{{ t('tasks.emptyDoc') }}</p>
           <p class="tf-empty-hint">{{ t('tasks.emptyDocHint') }}</p>
-          <div class="tf-empty-actions">
-            <button v-if="!shell.readMode" type="button" class="tf-btn tf-btn-primary" @click="openNewGroup">
-              <Plus :size="14" :stroke-width="2" />
-              <span>{{ t('tasks.addGroup') }}</span>
-            </button>
-            <button type="button" class="tf-btn" @click="exitFocus">
-              <ArrowLeft :size="14" :stroke-width="1.8" />
-              <span>{{ t('tasks.backToEditor') }}</span>
-            </button>
-          </div>
         </div>
 
         <div v-else-if="isAllCompletedEmpty" class="tf-empty tf-empty-done">

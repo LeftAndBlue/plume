@@ -22,6 +22,7 @@ import { colorToHexInput, isColorDark, parseCssColorToRgb } from './custom-theme
 import { LOCALES, i18n, t } from '../i18n.js';
 
 const DEFAULT_PICGO_URL = 'http://127.0.0.1:36677';
+const openDisclosures = new Set();
 
 const APPEARANCE_PRESETS = [
   {
@@ -198,7 +199,7 @@ function makeHelpTip(detailText) {
 }
 
 function attachHelpTip(row, detailText) {
-  const label = row.querySelector('.menu-form-label');
+  const label = row.querySelector('.menu-setting-label, .menu-form-label');
   if (!label || !detailText) return;
   const wrap = document.createElement('span');
   wrap.className = 'menu-form-label-wrap';
@@ -206,12 +207,28 @@ function attachHelpTip(row, detailText) {
   wrap.append(label, makeHelpTip(detailText));
 }
 
-function makeSelectRow(label, options, current, onPick) {
+function makeSettingMeta(label, desc) {
+  const meta = document.createElement('span');
+  meta.className = 'menu-setting-meta';
+  const title = document.createElement('span');
+  title.className = 'menu-setting-label';
+  title.textContent = label;
+  meta.appendChild(title);
+  if (desc) {
+    const sub = document.createElement('span');
+    sub.className = 'menu-setting-desc';
+    sub.textContent = desc;
+    meta.appendChild(sub);
+  }
+  return { meta, title };
+}
+
+function makeSelectRow(label, options, current, onPick, { desc } = {}) {
   const row = document.createElement('label');
-  row.className = 'menu-form-row';
-  const text = document.createElement('span');
-  text.className = 'menu-form-label';
-  text.textContent = label;
+  row.className = 'menu-setting-row';
+  const { meta } = makeSettingMeta(label, desc);
+  const control = document.createElement('span');
+  control.className = 'menu-setting-control';
   const select = document.createElement('select');
   select.className = 'menu-select';
   for (const [value, name] of options) {
@@ -222,23 +239,21 @@ function makeSelectRow(label, options, current, onPick) {
     select.appendChild(opt);
   }
   select.addEventListener('change', () => onPick(select.value));
-  row.append(text, select);
+  control.appendChild(select);
+  row.append(meta, control);
   return { row, select };
 }
 
-function makeRangeRow(label, { value, min, max, step, suffix = '', format }, onInput) {
+function makeRangeRow(label, { value, min, max, step, suffix = '', format, desc }, onInput) {
   const row = document.createElement('label');
-  row.className = 'menu-form-row is-range';
-  const top = document.createElement('div');
-  top.className = 'menu-range-head';
-  const text = document.createElement('span');
-  text.className = 'menu-form-label';
-  text.textContent = label;
+  row.className = 'menu-setting-row is-range';
+  const { meta } = makeSettingMeta(label, desc);
+  const control = document.createElement('span');
+  control.className = 'menu-setting-control is-range-control';
   const readout = document.createElement('b');
   readout.className = 'menu-range-val';
   const fmt = (v) => (format ? format(v) : `${v}${suffix}`);
   readout.textContent = fmt(value);
-  top.append(text, readout);
 
   const input = document.createElement('input');
   input.className = 'menu-range';
@@ -259,16 +274,17 @@ function makeRangeRow(label, { value, min, max, step, suffix = '', format }, onI
     syncPct(num);
     onInput(num);
   });
-  row.append(top, input);
+  control.append(input, readout);
+  row.append(meta, control);
   return { row, input, readout, syncPct };
 }
 
-function makeToggleRow(label, checked, onChange) {
+function makeToggleRow(label, checked, onChange, { desc } = {}) {
   const row = document.createElement('label');
-  row.className = 'menu-form-row';
-  const text = document.createElement('span');
-  text.className = 'menu-form-label';
-  text.textContent = label;
+  row.className = 'menu-setting-row is-toggle';
+  const { meta } = makeSettingMeta(label, desc);
+  const control = document.createElement('span');
+  control.className = 'menu-setting-control is-toggle-control';
   const wrap = document.createElement('span');
   wrap.className = 'menu-switch';
   const input = document.createElement('input');
@@ -278,24 +294,221 @@ function makeToggleRow(label, checked, onChange) {
   const track = document.createElement('span');
   track.className = 'menu-switch-track';
   wrap.append(input, track);
-  row.append(text, wrap);
+  control.appendChild(wrap);
+  row.append(meta, control);
   return { row, input };
 }
 
-function makeTextRow(label, { value, placeholder = '', type = 'text' }, onInput) {
+function makeTextRow(label, { value, placeholder = '', type = 'text', desc }, onInput) {
   const row = document.createElement('label');
-  row.className = 'menu-form-row';
-  const text = document.createElement('span');
-  text.className = 'menu-form-label';
-  text.textContent = label;
+  row.className = 'menu-setting-row';
+  const { meta } = makeSettingMeta(label, desc);
+  const control = document.createElement('span');
+  control.className = 'menu-setting-control';
   const input = document.createElement('input');
   input.className = 'menu-input';
   input.type = type;
   input.value = value ?? '';
   input.placeholder = placeholder;
   input.addEventListener('input', () => onInput(input.value));
-  row.append(text, input);
+  control.appendChild(input);
+  row.append(meta, control);
   return { row, input };
+}
+
+/**
+ * 声明式「⋯」溢出操作菜单：支持动态项、分组标题、分割线、危险项与完整键盘导航。
+ */
+export function makeActionMenu({ ariaLabel, items, align = 'right' }) {
+  const wrap = document.createElement('div');
+  wrap.className = 'menu-action-menu';
+
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'menu-btn is-ghost is-icon menu-action-trigger';
+  trigger.setAttribute('aria-haspopup', 'menu');
+  trigger.setAttribute('aria-expanded', 'false');
+  if (ariaLabel) {
+    trigger.setAttribute('aria-label', ariaLabel);
+    trigger.title = ariaLabel;
+  }
+  trigger.innerHTML =
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19" cy="12" r="1.75"/></svg>';
+
+  const popover = document.createElement('div');
+  popover.className = 'menu-action-popover' + (align === 'left' ? ' is-align-left' : '');
+  popover.setAttribute('role', 'menu');
+  popover.hidden = true;
+
+  let isOpen = false;
+  let menuButtons = [];
+
+  const closeMenu = ({ restoreFocus = false } = {}) => {
+    if (!isOpen) return;
+    isOpen = false;
+    wrap.classList.remove('is-open');
+    popover.hidden = true;
+    trigger.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) trigger.focus?.();
+  };
+
+  const renderItems = () => {
+    popover.replaceChildren();
+    menuButtons = [];
+    const raw = (typeof items === 'function' ? items() : items) || [];
+    const visible = raw.filter((it) => it && !it.hidden);
+
+    // 清理首尾与连续分割线，避免动态隐藏项后出现孤立分割线
+    const cleaned = [];
+    for (const it of visible) {
+      if (it.type === 'sep') {
+        if (!cleaned.length || cleaned[cleaned.length - 1].type === 'sep') continue;
+      }
+      cleaned.push(it);
+    }
+    while (cleaned.length && cleaned[cleaned.length - 1].type === 'sep') cleaned.pop();
+
+    for (const it of cleaned) {
+      if (it.type === 'group') {
+        const g = document.createElement('div');
+        g.className = 'menu-action-group-label';
+        g.setAttribute('role', 'presentation');
+        g.textContent = it.label;
+        popover.appendChild(g);
+        continue;
+      }
+      if (it.type === 'sep') {
+        const sep = document.createElement('div');
+        sep.className = 'menu-action-sep';
+        sep.setAttribute('role', 'separator');
+        popover.appendChild(sep);
+        continue;
+      }
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'menu-action-item' + (it.danger ? ' is-danger' : '');
+      btn.setAttribute('role', 'menuitem');
+      btn.textContent = it.label;
+      btn.addEventListener('click', () => {
+        closeMenu();
+        it.onSelect?.();
+      });
+      menuButtons.push(btn);
+      popover.appendChild(btn);
+    }
+  };
+
+  const openMenu = ({ focusIndex = 0 } = {}) => {
+    if (isOpen) return;
+    if (typeof document !== 'undefined') {
+      document.dispatchEvent(new CustomEvent('menu-theme-dropdown:close'));
+      document.dispatchEvent(new CustomEvent('menu-action-menu:close'));
+    }
+    renderItems();
+    isOpen = true;
+    wrap.classList.add('is-open');
+    popover.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    if (menuButtons.length) {
+      const idx = focusIndex < 0 ? menuButtons.length - 1 : Math.min(focusIndex, menuButtons.length - 1);
+      menuButtons[idx]?.focus?.();
+    }
+  };
+
+  trigger.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (isOpen) closeMenu();
+    else openMenu({ focusIndex: 0 });
+  });
+
+  trigger.addEventListener('keydown', (e) => {
+    if (isOpen) return;
+    if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      e.stopPropagation();
+      openMenu({ focusIndex: 0 });
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      openMenu({ focusIndex: -1 });
+    }
+  });
+
+  wrap.addEventListener('keydown', (e) => {
+    if (!isOpen) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenu({ restoreFocus: true });
+      return;
+    }
+    if (e.key === 'Tab') {
+      closeMenu();
+      return;
+    }
+    if (!menuButtons.length) return;
+    const cur = menuButtons.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      e.stopPropagation();
+      const next = cur < 0 ? 0 : (cur + 1) % menuButtons.length;
+      menuButtons[next]?.focus?.();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      const prev = cur <= 0 ? menuButtons.length - 1 : cur - 1;
+      menuButtons[prev]?.focus?.();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      e.stopPropagation();
+      menuButtons[0]?.focus?.();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      e.stopPropagation();
+      menuButtons[menuButtons.length - 1]?.focus?.();
+    } else if ((e.key === 'Enter' || e.key === ' ') && cur >= 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      menuButtons[cur].click();
+    }
+  });
+
+  if (typeof document !== 'undefined') {
+    const abortCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const listenerOpts = abortCtrl ? { signal: abortCtrl.signal } : undefined;
+    const onOutsideMouseDown = (e) => {
+      if (!wrap.isConnected) {
+        abortCtrl?.abort();
+        return;
+      }
+      if (isOpen && !wrap.contains(e.target)) closeMenu();
+    };
+    const onCloseEvent = () => {
+      if (!wrap.isConnected) {
+        abortCtrl?.abort();
+        return;
+      }
+      if (isOpen) closeMenu({ restoreFocus: true });
+    };
+    document.addEventListener('mousedown', onOutsideMouseDown, listenerOpts);
+    document.addEventListener('menu-action-menu:close', onCloseEvent, listenerOpts);
+  }
+
+  wrap.append(trigger, popover);
+  return { root: wrap, trigger, popover, open: openMenu, close: closeMenu };
+}
+
+function makeDangerFooter({ title, desc, buttonLabel, onClick }) {
+  const footer = document.createElement('div');
+  footer.className = 'menu-danger-footer';
+  const { meta } = makeSettingMeta(title, desc);
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'menu-btn is-danger-ghost';
+  btn.textContent = buttonLabel;
+  btn.addEventListener('click', onClick);
+  footer.append(meta, btn);
+  return footer;
 }
 
 /**
@@ -343,8 +556,8 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     : `${THEMES.length} ${t('menuGroup.themesCount')}`;
   const swatchCard = addSectionCard(page, t('settings.theme'), themeSubtitle);
 
-  const selectRow = document.createElement('div');
-  selectRow.className = 'menu-theme-select-row';
+  const themeBar = document.createElement('div');
+  themeBar.className = 'menu-theme-bar';
 
   const dropdown = document.createElement('div');
   dropdown.className = 'menu-theme-dropdown';
@@ -374,36 +587,6 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
   popover.className = 'menu-theme-popover';
   popover.setAttribute('role', 'listbox');
   popover.hidden = true;
-
-  const currentOps = document.createElement('div');
-  currentOps.className = 'menu-theme-current-ops';
-  const curEditBtn = document.createElement('button');
-  curEditBtn.type = 'button';
-  curEditBtn.className = 'menu-btn';
-  curEditBtn.textContent = t('themeMenu.edit');
-  curEditBtn.addEventListener('click', () => {
-    closeDropdown();
-    close();
-    run(`theme-edit:${selectedThemeId}`);
-  });
-  const curUploadBtn = document.createElement('button');
-  curUploadBtn.type = 'button';
-  curUploadBtn.className = 'menu-btn';
-  curUploadBtn.textContent = t('themeMenu.upload');
-  curUploadBtn.addEventListener('click', () => {
-    closeDropdown();
-    close();
-    run(`theme-upload:${selectedThemeId}`);
-  });
-  const curDelBtn = document.createElement('button');
-  curDelBtn.type = 'button';
-  curDelBtn.className = 'menu-btn is-danger';
-  curDelBtn.textContent = t('themeMenu.delete');
-  curDelBtn.addEventListener('click', () => {
-    closeDropdown();
-    run(`theme-delete:${selectedThemeId}`);
-  });
-  currentOps.append(curEditBtn, curUploadBtn, curDelBtn);
 
   const buildThemeChip = (th) => {
     const [paper, accent, ink] = th.swatch || ['#ffffff', '#2563eb', '#222222'];
@@ -442,7 +625,6 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
       triggerTag.hidden = true;
       triggerTag.textContent = '';
     }
-    currentOps.hidden = !meta.custom;
     for (const entry of optionEntries) {
       const on = entry.theme.id === meta.id;
       entry.row.classList.toggle('is-on', on);
@@ -466,6 +648,9 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
 
   const openDropdown = () => {
     if (isOpen) return;
+    if (typeof document !== 'undefined') {
+      document.dispatchEvent(new CustomEvent('menu-action-menu:close'));
+    }
     isOpen = true;
     dropdown.classList.add('is-open');
     popover.hidden = false;
@@ -630,11 +815,10 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
 
   dropdown.append(trigger, popover);
   syncSelectionUi(selectedThemeId);
-  selectRow.append(dropdown, currentOps);
-  swatchCard.appendChild(selectRow);
 
-  const customToolbar = document.createElement('div');
-  customToolbar.className = 'menu-custom-theme-bar menu-theme-actions-bar';
+  const themeOps = document.createElement('div');
+  themeOps.className = 'menu-theme-bar-ops';
+
   const galleryBtn = document.createElement('button');
   galleryBtn.type = 'button';
   galleryBtn.className = 'menu-btn is-primary';
@@ -643,31 +827,88 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     close();
     run('theme-gallery');
   });
+
   const newCustomBtn = document.createElement('button');
   newCustomBtn.type = 'button';
-  newCustomBtn.className = 'menu-btn';
+  newCustomBtn.className = 'menu-btn is-secondary';
   newCustomBtn.textContent = `+ ${t('themeMenu.newCustom')}`;
   newCustomBtn.addEventListener('click', () => {
     close();
     run('theme-customize');
   });
-  const importCssBtn = document.createElement('button');
-  importCssBtn.type = 'button';
-  importCssBtn.className = 'menu-btn';
-  importCssBtn.textContent = t('themeMenu.importCss');
-  importCssBtn.addEventListener('click', () => {
-    close();
-    run('theme-import');
+
+  const themeActionMenu = makeActionMenu({
+    ariaLabel: t('themeMenu.moreActions'),
+    align: 'right',
+    items: () => {
+      const curMeta = allThemes.find((th) => th.id === selectedThemeId);
+      const list = [];
+      if (curMeta?.custom) {
+        list.push(
+          { type: 'group', label: t('themeMenu.currentCustomGroup') },
+          {
+            label: t('themeMenu.edit'),
+            onSelect: () => {
+              closeDropdown();
+              close();
+              run(`theme-edit:${selectedThemeId}`);
+            },
+          },
+          {
+            label: t('themeMenu.upload'),
+            onSelect: () => {
+              closeDropdown();
+              close();
+              run(`theme-upload:${selectedThemeId}`);
+            },
+          },
+          {
+            label: t('themeMenu.delete'),
+            danger: true,
+            onSelect: () => {
+              closeDropdown();
+              run(`theme-delete:${selectedThemeId}`);
+            },
+          },
+          { type: 'sep' },
+        );
+      }
+      list.push(
+        { type: 'group', label: t('themeMenu.manageGroup') },
+        {
+          label: t('themeMenu.importCss'),
+          onSelect: () => {
+            close();
+            run('theme-import');
+          },
+        },
+        {
+          label: t('themeMenu.exportCss'),
+          onSelect: () => {
+            run(`theme-export:${getAppearance().theme}`);
+          },
+        },
+        {
+          label: t('themeMenu.themeFolder'),
+          onSelect: () => {
+            close();
+            run('theme-folder');
+          },
+        },
+        {
+          label: t('themeMenu.reloadCss'),
+          onSelect: () => {
+            run('theme-reload');
+          },
+        },
+      );
+      return list;
+    },
   });
-  const exportCurBtn = document.createElement('button');
-  exportCurBtn.type = 'button';
-  exportCurBtn.className = 'menu-btn';
-  exportCurBtn.textContent = t('themeMenu.exportCss');
-  exportCurBtn.addEventListener('click', () => {
-    run(`theme-export:${getAppearance().theme}`);
-  });
-  customToolbar.append(galleryBtn, newCustomBtn, importCssBtn, exportCurBtn);
-  swatchCard.appendChild(customToolbar);
+
+  themeOps.append(galleryBtn, newCustomBtn, themeActionMenu.root);
+  themeBar.append(dropdown, themeOps);
+  swatchCard.appendChild(themeBar);
 
   if (!customThemes.length) {
     const emptyNote = document.createElement('p');
@@ -676,9 +917,259 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
     swatchCard.appendChild(emptyNote);
   }
 
-  // 2b. 模式背景区分卡片（按当前主题明暗分槽）
-  const modeBgCard = addSectionCard(page, t('themeMenu.modeBgTitle'), '');
-  const modeBgSubEl = modeBgCard.parentElement?.querySelector('.menu-card-sub') || null;
+  // 3. 基础排版卡片（首屏仅保留日常高频核心项，单列设置行）
+  const typoCard = addSectionCard(page, t('menuGroup.typography'));
+  const typoList = document.createElement('div');
+  typoList.className = 'menu-setting-list';
+
+  const densityRow = makeSelectRow(
+    t('settings.density'),
+    [
+      ['compact', t('settings.density.compact')],
+      ['comfortable', t('settings.density.comfortable')],
+      ['loose', t('settings.density.loose')],
+    ],
+    prefs.density,
+    (v) => {
+      applyAppearanceCommand('density:' + v);
+      refresh?.();
+    },
+  );
+  const fontStyleRow = makeSelectRow(
+    t('settings.fontStyle'),
+    [
+      ['theme', t('settings.fontStyle.theme')],
+      ['sans', t('settings.fontStyle.sans')],
+      ['serif', t('settings.fontStyle.serif')],
+      ['custom', t('settings.fontStyle.custom')],
+    ],
+    prefs.fontStyle,
+    (v) => updateAppearance({ fontStyle: v }),
+  );
+  const fontFamilyRow = makeTextRow(
+    t('settings.fontFamily'),
+    { value: prefs.fontFamily || '', placeholder: t('settings.fontFamilyPh') },
+    (v) => {
+      const trimmed = String(v || '').trim();
+      const cur = getAppearance().fontStyle;
+      const nextStyle = trimmed ? 'custom' : cur === 'custom' ? 'theme' : cur;
+      updateAppearance({ fontFamily: v, fontStyle: nextStyle });
+      fontStyleRow.select.value = nextStyle;
+    },
+  );
+  const fontSizeRow = makeRangeRow(
+    t('settings.fontSize'),
+    { value: prefs.fontSize, min: 12, max: 28, step: 1, suffix: 'px' },
+    (v) => updateAppearance({ fontSize: v }),
+  );
+  let pageFullRow = null;
+  const contentWidthRow = makeRangeRow(
+    t('settings.contentPx'),
+    {
+      value: prefs.pageWidth === 'full' ? 100 : (prefs.contentPct || 72),
+      min: 40,
+      max: 100,
+      step: 2,
+      suffix: '%',
+    },
+    (v) => {
+      const isFull = v >= 100;
+      if (pageFullRow) pageFullRow.input.checked = isFull;
+      updateAppearance({
+        contentPct: isFull ? (getAppearance().contentPct || 72) : v,
+        pageWidth: isFull ? 'full' : 'custom',
+      });
+    },
+  );
+  pageFullRow = makeToggleRow(t('settings.pageFull'), prefs.pageWidth === 'full', (checked) => {
+    const savedPct = getAppearance().contentPct || 72;
+    const displayVal = checked ? 100 : savedPct;
+    contentWidthRow.input.value = String(displayVal);
+    contentWidthRow.readout.textContent = `${displayVal}%`;
+    contentWidthRow.syncPct(displayVal);
+    updateAppearance({ pageWidth: checked ? 'full' : 'custom', contentPct: savedPct });
+  });
+
+  typoList.append(
+    densityRow.row,
+    fontStyleRow.row,
+    fontFamilyRow.row,
+    fontSizeRow.row,
+    contentWidthRow.row,
+    pageFullRow.row,
+  );
+  typoCard.appendChild(typoList);
+
+  // 4. 渐进式披露：高级排版与外观（默认折叠，刷新页内保持展开态）
+  const advDisclosure = document.createElement('details');
+  advDisclosure.className = 'menu-disclosure';
+  advDisclosure.open = openDisclosures.has('theme-advanced');
+  advDisclosure.addEventListener('toggle', () => {
+    if (advDisclosure.open) openDisclosures.add('theme-advanced');
+    else openDisclosures.delete('theme-advanced');
+  });
+
+  const advSummary = document.createElement('summary');
+  advSummary.className = 'menu-disclosure-summary';
+  const advMeta = document.createElement('span');
+  advMeta.className = 'menu-disclosure-meta';
+  const advTitle = document.createElement('span');
+  advTitle.className = 'menu-disclosure-title';
+  advTitle.textContent = t('themeMenu.advancedTitle');
+  const advHint = document.createElement('span');
+  advHint.className = 'menu-disclosure-hint';
+  advHint.textContent = t('themeMenu.advancedHint');
+  advMeta.append(advTitle, advHint);
+  const advChevron = document.createElement('span');
+  advChevron.className = 'menu-disclosure-chevron';
+  advChevron.setAttribute('aria-hidden', 'true');
+  advChevron.innerHTML =
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
+  advSummary.append(advMeta, advChevron);
+
+  const advBody = document.createElement('div');
+  advBody.className = 'menu-disclosure-body';
+
+  const makeDisclosureGroup = (title, subtitleEl = null) => {
+    const group = document.createElement('div');
+    group.className = 'menu-disclosure-group';
+    const head = document.createElement('div');
+    head.className = 'menu-disclosure-group-head';
+    const h = document.createElement('h4');
+    h.className = 'menu-disclosure-group-title';
+    h.textContent = title;
+    head.appendChild(h);
+    if (subtitleEl) head.appendChild(subtitleEl);
+    group.appendChild(head);
+    advBody.appendChild(group);
+    return group;
+  };
+
+  // 4a. 元素与纸面风格
+  const styleGroup = makeDisclosureGroup(t('menuGroup.elementStyles'));
+  const styleList = document.createElement('div');
+  styleList.className = 'menu-setting-list';
+
+  const headingStyleRow = makeSelectRow(
+    t('settings.headingStyle'),
+    [
+      ['default', t('settings.headingStyle.default')],
+      ['underline', t('settings.headingStyle.underline')],
+      ['bar', t('settings.headingStyle.bar')],
+      ['pill', t('settings.headingStyle.pill')],
+      ['editorial', t('settings.headingStyle.editorial')],
+    ],
+    prefs.headingStyle || 'default',
+    (v) => updateAppearance({ headingStyle: v }),
+  );
+  const tableStyleRow = makeSelectRow(
+    t('settings.tableStyle'),
+    [
+      ['default', t('settings.tableStyle.default')],
+      ['minimal', t('settings.tableStyle.minimal')],
+      ['academic', t('settings.tableStyle.academic')],
+    ],
+    prefs.tableStyle || 'default',
+    (v) => updateAppearance({ tableStyle: v }),
+  );
+  const hrStyleRow = makeSelectRow(
+    t('settings.hrStyle'),
+    [
+      ['default', t('settings.hrStyle.default')],
+      ['gradient', t('settings.hrStyle.gradient')],
+      ['dots', t('settings.hrStyle.dots')],
+    ],
+    prefs.hrStyle || 'default',
+    (v) => updateAppearance({ hrStyle: v }),
+  );
+  const pageCardRow = makeToggleRow(t('settings.pageCard'), !!prefs.pageCard, (checked) =>
+    updateAppearance({ pageCard: checked }),
+  );
+  const codeDotsRow = makeToggleRow(t('settings.codeMacDots'), !!prefs.codeMacDots, (checked) =>
+    updateAppearance({ codeMacDots: checked }),
+  );
+  const codeLigaturesRow = makeToggleRow(t('settings.codeLigatures'), prefs.codeLigatures !== false, (checked) =>
+    updateAppearance({ codeLigatures: checked }),
+  );
+  const imageCaptionsRow = makeToggleRow(t('settings.imageCaptions'), prefs.imageCaptions !== false, (checked) =>
+    updateAppearance({ imageCaptions: checked }),
+  );
+
+  styleList.append(
+    headingStyleRow.row,
+    tableStyleRow.row,
+    hrStyleRow.row,
+    pageCardRow.row,
+    codeDotsRow.row,
+    codeLigaturesRow.row,
+    imageCaptionsRow.row,
+  );
+  styleGroup.appendChild(styleList);
+
+  // 4b. 行距与细节
+  const spacingGroup = makeDisclosureGroup(t('menuGroup.spacing'));
+  const spacingList = document.createElement('div');
+  spacingList.className = 'menu-setting-list';
+
+  const codePxRow = makeRangeRow(
+    t('settings.codePx'),
+    {
+      value: prefs.codePx || 0,
+      min: 0,
+      max: 22,
+      step: 1,
+      format: (v) => (v === 0 ? t('menuGroup.followBody') : `${v}px`),
+    },
+    (v) => updateAppearance({ codePx: v }),
+  );
+  const lineHeightRow = makeRangeRow(
+    t('settings.lineHeight'),
+    { value: prefs.lineHeight, min: 1.4, max: 2.2, step: 0.05 },
+    (v) => updateAppearance({ lineHeight: v }),
+  );
+  const paraEmRow = makeRangeRow(
+    t('settings.paraEm'),
+    { value: prefs.paraEm, min: 0, max: 2, step: 0.05, suffix: 'em' },
+    (v) => updateAppearance({ paraEm: v }),
+  );
+  const blockPxRow = makeRangeRow(
+    t('settings.blockPx'),
+    { value: prefs.blockPx, min: 0, max: 32, step: 1, suffix: 'px' },
+    (v) => updateAppearance({ blockPx: v }),
+  );
+  const indentRow = makeToggleRow(t('settings.firstLineIndent'), prefs.firstLineIndent, (checked) =>
+    updateAppearance({ firstLineIndent: checked }),
+  );
+  const codeLnRow = makeToggleRow(t('settings.codeLineNumbers'), prefs.codeLineNumbers, (checked) =>
+    updateAppearance({ codeLineNumbers: checked }),
+  );
+  const codeWrapRow = makeToggleRow(t('settings.codeWordWrap'), prefs.codeWordWrap !== false, (checked) =>
+    updateAppearance({ codeWordWrap: checked }),
+  );
+  const headingNumRow = makeToggleRow(t('settings.headingNumbering'), prefs.headingNumbering, (checked) =>
+    updateAppearance({ headingNumbering: checked }),
+  );
+  const pdfPageNumRow = makeToggleRow(t('settings.pdfPageNumbers'), !!prefs.pdfPageNumbers, (checked) =>
+    updateAppearance({ pdfPageNumbers: checked }),
+  );
+
+  spacingList.append(
+    codePxRow.row,
+    lineHeightRow.row,
+    paraEmRow.row,
+    blockPxRow.row,
+    indentRow.row,
+    codeLnRow.row,
+    codeWrapRow.row,
+    headingNumRow.row,
+    pdfPageNumRow.row,
+  );
+  spacingGroup.appendChild(spacingList);
+
+  // 4c. 模式背景区分（按当前主题明暗分槽）
+  const modeBgSubEl = document.createElement('span');
+  modeBgSubEl.className = 'menu-card-sub';
+  const modeBgGroup = makeDisclosureGroup(t('themeMenu.modeBgTitle'), modeBgSubEl);
   const modeBgGrid = document.createElement('div');
   modeBgGrid.className = 'menu-mode-bg-grid';
 
@@ -790,251 +1281,33 @@ export function renderThemeMenuPage(host, { run, close, refresh, flash }) {
   const viewBgCtl = buildModeBgItem('view', t('themeMenu.viewBgLabel'));
   const sourceBgCtl = buildModeBgItem('source', t('themeMenu.sourceBgLabel'));
   modeBgGrid.append(viewBgCtl.item, sourceBgCtl.item);
-  modeBgCard.appendChild(modeBgGrid);
+  modeBgGroup.appendChild(modeBgGrid);
 
   syncModeBgUi = () => {
     const { dark } = getCurrentThemeInfo();
-    if (modeBgSubEl) {
-      modeBgSubEl.textContent = dark ? t('themeMenu.modeBgDarkSub') : t('themeMenu.modeBgLightSub');
-    }
+    modeBgSubEl.textContent = dark ? t('themeMenu.modeBgDarkSub') : t('themeMenu.modeBgLightSub');
     viewBgCtl.sync();
     sourceBgCtl.sync();
   };
 
   syncModeBgUi();
 
-  // 3. 字体与版面卡片
-  const typoCard = addSectionCard(page, t('menuGroup.typography'));
-  const typoGrid = document.createElement('div');
-  typoGrid.className = 'menu-grid-2';
+  advDisclosure.append(advSummary, advBody);
+  page.appendChild(advDisclosure);
 
-  const densityRow = makeSelectRow(
-    t('settings.density'),
-    [
-      ['compact', t('settings.density.compact')],
-      ['comfortable', t('settings.density.comfortable')],
-      ['loose', t('settings.density.loose')],
-    ],
-    prefs.density,
-    (v) => {
-      applyAppearanceCommand('density:' + v);
-      refresh?.();
-    },
+  // 5. 底部隔离危险操作区
+  page.appendChild(
+    makeDangerFooter({
+      title: t('settings.resetAppearance'),
+      desc: t('themeMenu.resetDesc'),
+      buttonLabel: t('themeMenu.resetBtn'),
+      onClick: () => {
+        resetAppearance();
+        flash?.(t('settings.appearanceReset'));
+        refresh?.();
+      },
+    }),
   );
-  const fontStyleRow = makeSelectRow(
-    t('settings.fontStyle'),
-    [
-      ['theme', t('settings.fontStyle.theme')],
-      ['sans', t('settings.fontStyle.sans')],
-      ['serif', t('settings.fontStyle.serif')],
-      ['custom', t('settings.fontStyle.custom')],
-    ],
-    prefs.fontStyle,
-    (v) => updateAppearance({ fontStyle: v }),
-  );
-  const fontFamilyRow = makeTextRow(
-    t('settings.fontFamily'),
-    { value: prefs.fontFamily || '', placeholder: t('settings.fontFamilyPh') },
-    (v) => {
-      const trimmed = String(v || '').trim();
-      const cur = getAppearance().fontStyle;
-      const nextStyle = trimmed ? 'custom' : cur === 'custom' ? 'theme' : cur;
-      updateAppearance({ fontFamily: v, fontStyle: nextStyle });
-      fontStyleRow.select.value = nextStyle;
-    },
-  );
-  const fontSizeRow = makeRangeRow(
-    t('settings.fontSize'),
-    { value: prefs.fontSize, min: 12, max: 28, step: 1, suffix: 'px' },
-    (v) => updateAppearance({ fontSize: v }),
-  );
-  const codePxRow = makeRangeRow(
-    t('settings.codePx'),
-    {
-      value: prefs.codePx || 0,
-      min: 0,
-      max: 22,
-      step: 1,
-      format: (v) => (v === 0 ? t('menuGroup.followBody') : `${v}px`),
-    },
-    (v) => updateAppearance({ codePx: v }),
-  );
-  let pageFullRow = null;
-  const contentWidthRow = makeRangeRow(
-    t('settings.contentPx'),
-    {
-      value: prefs.pageWidth === 'full' ? 100 : (prefs.contentPct || 72),
-      min: 40,
-      max: 100,
-      step: 2,
-      suffix: '%',
-    },
-    (v) => {
-      const isFull = v >= 100;
-      if (pageFullRow) pageFullRow.input.checked = isFull;
-      updateAppearance({
-        contentPct: isFull ? (getAppearance().contentPct || 72) : v,
-        pageWidth: isFull ? 'full' : 'custom',
-      });
-    },
-  );
-  pageFullRow = makeToggleRow(t('settings.pageFull'), prefs.pageWidth === 'full', (checked) => {
-    const savedPct = getAppearance().contentPct || 72;
-    const displayVal = checked ? 100 : savedPct;
-    contentWidthRow.input.value = String(displayVal);
-    contentWidthRow.readout.textContent = `${displayVal}%`;
-    contentWidthRow.syncPct(displayVal);
-    updateAppearance({ pageWidth: checked ? 'full' : 'custom', contentPct: savedPct });
-  });
-
-  typoGrid.append(
-    densityRow.row,
-    fontStyleRow.row,
-    fontFamilyRow.row,
-    fontSizeRow.row,
-    codePxRow.row,
-    contentWidthRow.row,
-    pageFullRow.row,
-  );
-  typoCard.appendChild(typoGrid);
-
-  // 3b. 元素与纸面风格卡片（标题装饰、表格样式、分割线、代码块圆点/连字、纸张卡片、自动图注）
-  const styleCard = addSectionCard(page, t('menuGroup.elementStyles'));
-  const styleGrid = document.createElement('div');
-  styleGrid.className = 'menu-grid-2';
-
-  const headingStyleRow = makeSelectRow(
-    t('settings.headingStyle'),
-    [
-      ['default', t('settings.headingStyle.default')],
-      ['underline', t('settings.headingStyle.underline')],
-      ['bar', t('settings.headingStyle.bar')],
-      ['pill', t('settings.headingStyle.pill')],
-      ['editorial', t('settings.headingStyle.editorial')],
-    ],
-    prefs.headingStyle || 'default',
-    (v) => updateAppearance({ headingStyle: v }),
-  );
-  const tableStyleRow = makeSelectRow(
-    t('settings.tableStyle'),
-    [
-      ['default', t('settings.tableStyle.default')],
-      ['minimal', t('settings.tableStyle.minimal')],
-      ['academic', t('settings.tableStyle.academic')],
-    ],
-    prefs.tableStyle || 'default',
-    (v) => updateAppearance({ tableStyle: v }),
-  );
-  const hrStyleRow = makeSelectRow(
-    t('settings.hrStyle'),
-    [
-      ['default', t('settings.hrStyle.default')],
-      ['gradient', t('settings.hrStyle.gradient')],
-      ['dots', t('settings.hrStyle.dots')],
-    ],
-    prefs.hrStyle || 'default',
-    (v) => updateAppearance({ hrStyle: v }),
-  );
-  const pageCardRow = makeToggleRow(t('settings.pageCard'), !!prefs.pageCard, (checked) =>
-    updateAppearance({ pageCard: checked }),
-  );
-  const codeDotsRow = makeToggleRow(t('settings.codeMacDots'), !!prefs.codeMacDots, (checked) =>
-    updateAppearance({ codeMacDots: checked }),
-  );
-  const codeLigaturesRow = makeToggleRow(t('settings.codeLigatures'), prefs.codeLigatures !== false, (checked) =>
-    updateAppearance({ codeLigatures: checked }),
-  );
-  const imageCaptionsRow = makeToggleRow(t('settings.imageCaptions'), prefs.imageCaptions !== false, (checked) =>
-    updateAppearance({ imageCaptions: checked }),
-  );
-
-  styleGrid.append(
-    headingStyleRow.row,
-    tableStyleRow.row,
-    hrStyleRow.row,
-    pageCardRow.row,
-    codeDotsRow.row,
-    codeLigaturesRow.row,
-    imageCaptionsRow.row,
-  );
-  styleCard.appendChild(styleGrid);
-
-  // 4. 间距与细节卡片
-  const spacingCard = addSectionCard(page, t('menuGroup.spacing'));
-  const spacingGrid = document.createElement('div');
-  spacingGrid.className = 'menu-grid-2';
-  const lineHeightRow = makeRangeRow(
-    t('settings.lineHeight'),
-    { value: prefs.lineHeight, min: 1.4, max: 2.2, step: 0.05 },
-    (v) => updateAppearance({ lineHeight: v }),
-  );
-  const paraEmRow = makeRangeRow(
-    t('settings.paraEm'),
-    { value: prefs.paraEm, min: 0, max: 2, step: 0.05, suffix: 'em' },
-    (v) => updateAppearance({ paraEm: v }),
-  );
-  const blockPxRow = makeRangeRow(
-    t('settings.blockPx'),
-    { value: prefs.blockPx, min: 0, max: 32, step: 1, suffix: 'px' },
-    (v) => updateAppearance({ blockPx: v }),
-  );
-  const indentRow = makeToggleRow(t('settings.firstLineIndent'), prefs.firstLineIndent, (checked) =>
-    updateAppearance({ firstLineIndent: checked }),
-  );
-  const codeLnRow = makeToggleRow(t('settings.codeLineNumbers'), prefs.codeLineNumbers, (checked) =>
-    updateAppearance({ codeLineNumbers: checked }),
-  );
-  const codeWrapRow = makeToggleRow(t('settings.codeWordWrap'), prefs.codeWordWrap !== false, (checked) =>
-    updateAppearance({ codeWordWrap: checked }),
-  );
-  const headingNumRow = makeToggleRow(t('settings.headingNumbering'), prefs.headingNumbering, (checked) =>
-    updateAppearance({ headingNumbering: checked }),
-  );
-  const pdfPageNumRow = makeToggleRow(t('settings.pdfPageNumbers'), !!prefs.pdfPageNumbers, (checked) =>
-    updateAppearance({ pdfPageNumbers: checked }),
-  );
-
-  spacingGrid.append(
-    lineHeightRow.row,
-    paraEmRow.row,
-    blockPxRow.row,
-    indentRow.row,
-    codeLnRow.row,
-    codeWrapRow.row,
-    headingNumRow.row,
-    pdfPageNumRow.row,
-  );
-  spacingCard.appendChild(spacingGrid);
-
-  // 5. 底部操作栏
-  const actions = document.createElement('div');
-  actions.className = 'menu-form-actions';
-  const openDirBtn = document.createElement('button');
-  openDirBtn.type = 'button';
-  openDirBtn.className = 'menu-btn';
-  openDirBtn.textContent = t('themeMenu.themeFolder');
-  openDirBtn.addEventListener('click', () => {
-    close();
-    run('theme-folder');
-  });
-  const reloadCssBtn = document.createElement('button');
-  reloadCssBtn.type = 'button';
-  reloadCssBtn.className = 'menu-btn';
-  reloadCssBtn.textContent = t('themeMenu.reloadCss');
-  reloadCssBtn.addEventListener('click', () => {
-    run('theme-reload');
-  });
-  const resetBtn = document.createElement('button');
-  resetBtn.type = 'button';
-  resetBtn.className = 'menu-btn is-subtle';
-  resetBtn.textContent = t('settings.resetAppearance');
-  resetBtn.addEventListener('click', () => {
-    resetAppearance();
-    flash?.(t('settings.appearanceReset'));
-    refresh?.();
-  });
-  actions.append(openDirBtn, reloadCssBtn, resetBtn);
-  page.appendChild(actions);
 
   host.appendChild(page);
 }
@@ -1047,34 +1320,50 @@ export function renderImageMenuPage(host, { run, close, getImageOps, flash }) {
   const page = document.createElement('div');
   page.className = 'menu-page-stack';
 
-  // 1. 常用操作卡片
+  // 1. 常用操作卡片（1 Primary + 1 Secondary + ⋯ 溢出菜单；危险清理隔离到底部）
   const actionCard = addSectionCard(page, t('menuGroup.imageActions'));
   const actionRow = document.createElement('div');
-  actionRow.className = 'menu-action-pills';
-  const quickBtns = [
-    { label: t('menu.insertImage'), primary: true, onClick: () => { close(); run('image'); } },
-    {
-      label: t('settings.collectImages'),
-      onClick: () => {
-        close();
-        ops?.collectDocumentImages?.().catch((err) => flash?.('整理图片失败：' + (err?.message || err)));
+  actionRow.className = 'menu-action-bar';
+
+  const insertBtn = document.createElement('button');
+  insertBtn.type = 'button';
+  insertBtn.className = 'menu-btn is-primary';
+  insertBtn.textContent = t('menu.insertImage');
+  insertBtn.addEventListener('click', () => {
+    close();
+    run('image');
+  });
+
+  const collectBtn = document.createElement('button');
+  collectBtn.type = 'button';
+  collectBtn.className = 'menu-btn is-secondary';
+  collectBtn.textContent = t('settings.collectImages');
+  collectBtn.addEventListener('click', () => {
+    close();
+    ops?.collectDocumentImages?.().catch((err) => flash?.('整理图片失败：' + (err?.message || err)));
+  });
+
+  const imageActionMenu = makeActionMenu({
+    ariaLabel: t('images.moreActions'),
+    align: 'left',
+    items: [
+      {
+        label: t('menu.uploadImages'),
+        onSelect: () => {
+          close();
+          run('upload-document-images');
+        },
       },
-    },
-    { label: t('menu.uploadImages'), onClick: () => { close(); run('upload-document-images'); } },
-    { label: t('menu.cleanUnusedImages'), onClick: () => { close(); run('clean-unused-images'); } },
-  ];
-  for (const item of quickBtns) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'menu-btn' + (item.primary ? ' is-primary' : '');
-    btn.textContent = item.label;
-    btn.addEventListener('click', item.onClick);
-    actionRow.appendChild(btn);
-  }
+    ],
+  });
+
+  actionRow.append(insertBtn, collectBtn, imageActionMenu.root);
   actionCard.appendChild(actionRow);
 
   // 2. 本地图片目录卡片
   const localCard = addSectionCard(page, t('settings.images'));
+  const localList = document.createElement('div');
+  localList.className = 'menu-setting-list';
   const rawTpl = ops?.rawImageFolderTemplate?.() || ops?.currentImageFolder?.() || '${filename}.assets';
   const preview = document.createElement('p');
   preview.className = 'menu-card-note menu-note-inline';
@@ -1127,10 +1416,13 @@ export function renderImageMenuPage(host, { run, close, getImageOps, flash }) {
   }
   syncPresetActive(rawTpl);
   updatePreview();
-  localCard.append(folderRow.row, presetRow, preview);
+  localList.appendChild(folderRow.row);
+  localCard.append(localList, presetRow, preview);
 
   // 3. 图床与自动上传卡片
   const hostCard = addSectionCard(page, t('images.providerGroup'));
+  const hostList = document.createElement('div');
+  hostList.className = 'menu-setting-list';
   const modeRow = makeSelectRow(
     t('settings.imageUploadMode'),
     [
@@ -1201,7 +1493,7 @@ export function renderImageMenuPage(host, { run, close, getImageOps, flash }) {
   testRow.className = 'menu-form-actions';
   const testBtn = document.createElement('button');
   testBtn.type = 'button';
-  testBtn.className = 'menu-btn';
+  testBtn.className = 'menu-btn is-secondary';
   testBtn.textContent = t('settings.picgoTest');
   testBtn.addEventListener('click', async () => {
     const label = testBtn.textContent;
@@ -1221,7 +1513,21 @@ export function renderImageMenuPage(host, { run, close, getImageOps, flash }) {
   });
   testRow.append(testBtn, testState);
 
-  hostCard.append(modeRow.row, providerRow.row, providerBox, hostShortNote, testRow);
+  hostList.append(modeRow.row, providerRow.row, providerBox);
+  hostCard.append(hostList, hostShortNote, testRow);
+
+  // 4. 底部隔离危险操作区
+  page.appendChild(
+    makeDangerFooter({
+      title: t('menu.cleanUnusedImages'),
+      desc: t('images.cleanDesc'),
+      buttonLabel: t('menu.cleanUnusedImages'),
+      onClick: () => {
+        close();
+        run('clean-unused-images');
+      },
+    }),
+  );
 
   host.appendChild(page);
 }

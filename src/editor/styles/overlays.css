@@ -101,8 +101,15 @@ body > div[id^="dmermaid"] {
 }
 
 .cm-editor .cm-line.cm-blank {
-  font-size: var(--editor-font-size);
-  line-height: var(--line-height);
+  font-size: max(var(--space-blank-tight), var(--para-spacing, 0.85em));
+  line-height: 1;
+}
+
+/* 紧邻标题或块级元素的非光标空行收紧高度，消除与块上下留白叠加产生的双倍断层 */
+.cm-editor .cm-line.cm-blank:has(+ :is(.cm-heading, .cm-table-wrap, .cm-toc, .cm-image.is-block, .cm-image-line, .cm-mermaid, .cm-math.is-display, .cm-hr, .cm-code-first, .cm-quote-first, .cm-list-first, .cm-frontmatter, .cm-fn-def)),
+.cm-editor :is(.cm-heading, .cm-table-wrap, .cm-toc, .cm-image.is-block, .cm-image-line, .cm-mermaid, .cm-math.is-display, .cm-hr, .cm-code-last, .cm-quote-last, .cm-list-last, .cm-frontmatter, .cm-fn-def) + .cm-line.cm-blank {
+  font-size: var(--space-blank-tight);
+  line-height: 1;
 }
 
 /* 光标停在空行上时恢复正文行高，段后距已经在上一行拿掉，避免上边空出一大截。 */
@@ -663,46 +670,58 @@ body > div[id^="dmermaid"] {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 8px 6px;
+  margin-top: 8px;
+  padding: 0;
 }
 .file-replace-row input {
   flex: 1;
   min-width: 0;
-  height: 26px;
-  padding: 0 8px;
-  border: 1px solid var(--border, rgba(128, 128, 128, 0.25));
-  border-radius: 5px;
-  background: var(--bg, transparent);
-  color: inherit;
-  font-size: 12px;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+  font: 12px var(--font-ui);
   outline: none;
 }
+.file-replace-row input::placeholder {
+  color: var(--text-faint);
+}
+.file-replace-row input:hover {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
 .file-replace-row input:focus {
-  border-color: var(--accent, #2563eb);
+  background: var(--bg);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: var(--focus-ring);
 }
 .fs-replace-btn {
   flex: none;
-  height: 26px;
-  padding: 0 8px;
-  border: 1px solid var(--border, rgba(128, 128, 128, 0.25));
-  border-radius: 5px;
-  background: var(--bg-soft, transparent);
-  color: inherit;
-  font-size: 11px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--text);
+  font: 11.5px var(--font-ui);
+  font-weight: 500;
   cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .fs-replace-btn:hover:not(:disabled) {
-  border-color: var(--accent, #2563eb);
-  color: var(--accent, #2563eb);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .fs-replace-btn:disabled {
   opacity: 0.45;
   cursor: default;
 }
 .file-replace-msg {
-  margin: 0 10px 6px;
-  font-size: 11px;
-  color: var(--accent, #2563eb);
+  margin: 6px 2px 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--accent);
 }
 .ft-row.ft-hit {
   flex-direction: column;

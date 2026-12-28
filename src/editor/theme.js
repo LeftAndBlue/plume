@@ -512,9 +512,20 @@ function applyAppearance() {
   root.style.setProperty('--editor-font-size', `${p.fontSize}px`);
   const widthPct = p.pageWidth === 'full' ? 100 : clampContentPct(p.contentPct, 72);
   root.style.setProperty('--content-width', `${widthPct}%`);
+  const measureMax =
+    p.pageWidth === 'full' || widthPct >= 90
+      ? '100%'
+      : widthPct <= 60
+        ? '44em'
+        : widthPct <= 78
+          ? '48em'
+          : '56em';
+  root.style.setProperty('--measure-max', measureMax);
   root.style.setProperty('--line-height', String(p.lineHeight || 1.75));
   root.style.setProperty('--para-spacing', `${p.paraEm ?? 0.85}em`);
-  root.style.setProperty('--block-gap', `${p.blockPx ?? 18}px`);
+  const blockScale = Math.max(0, Number(p.blockPx ?? 18)) / 18;
+  root.style.setProperty('--block-gap-scale', blockScale.toFixed(4));
+  root.style.removeProperty('--block-gap');
   root.style.setProperty('--para-indent', p.firstLineIndent ? '2em' : '0em');
   if (p.codePx) root.style.setProperty('--code-font-size', `${p.codePx}px`);
   else root.style.setProperty('--code-font-size', '0.875em');

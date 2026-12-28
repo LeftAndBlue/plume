@@ -362,24 +362,37 @@ body[data-side="tags"] #knowledge-panel {
   animation-delay: 0.2s;
 }
 
+.file-search-area {
+  flex: 0 0 auto;
+  padding: 12px 12px 4px;
+}
+
 .file-search {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 0;
-  overflow: hidden;
-  opacity: 0;
-  padding: 0 12px;
-  transition: height 0.28s ease, opacity 0.28s ease;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
 }
 
-body[data-side="files"] .file-search {
-  height: 54px;
-  opacity: 1;
-  padding-bottom: 8px;
+.file-search:hover {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
 }
 
-.file-search.is-loading input {
+.file-search:focus-within {
+  background: var(--bg);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: var(--focus-ring);
+}
+
+.file-search.is-loading {
   background-image: linear-gradient(90deg, transparent, var(--accent-soft), transparent);
   background-size: 40% 100%;
   animation: search-sheen 1.2s ease infinite;
@@ -390,67 +403,143 @@ body[data-side="files"] .file-search {
   to { background-position: 140% 0; }
 }
 
+.file-search-icon {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+  pointer-events: none;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.file-search:focus-within .file-search-icon {
+  color: var(--accent);
+}
+
 .file-search input {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
-  height: 30px;
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
   color: var(--text);
   font: 12.5px var(--font-ui);
+  outline: none;
+  box-shadow: none;
 }
 
-.file-search button {
-  flex: 0 0 30px;
-  width: 30px;
-  height: 30px;
+.file-search input::placeholder {
+  color: var(--text-faint);
+}
+
+.file-search input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.file-search-clear {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
   padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-faint);
   cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 
-.file-search button:hover { color: var(--accent); border-color: var(--accent); }
+.file-search-clear:hover {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text);
+}
 
-/* 搜索选项行：区分大小写 / 全词 / 正则，随文件侧栏一起展开收起 */
-.file-search-opts {
+/* 搜索选项与替换开关：仅在聚焦、输入关键词或展开替换时平滑出现 */
+.file-search-controls {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
   height: 0;
-  overflow: hidden;
+  margin-top: 0;
   opacity: 0;
-  padding: 0 12px;
-  transition: height 0.28s ease, opacity 0.28s ease;
+  overflow: hidden;
+  pointer-events: none;
+  transition:
+    height var(--dur-base) var(--ease-out),
+    opacity var(--dur-base) var(--ease-out),
+    margin-top var(--dur-base) var(--ease-out);
 }
 
-body[data-side="files"] .file-search-opts {
-  height: 26px;
+.file-search-controls.is-open {
+  height: 28px;
+  margin-top: 8px;
   opacity: 1;
-  padding-bottom: 6px;
+  pointer-events: auto;
+}
+
+.file-search-opts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .fs-opt {
   flex: 0 0 auto;
-  height: 20px;
+  height: 24px;
   padding: 0 7px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--bg);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
   color: var(--text-muted);
   font: 11px var(--font-ui);
+  font-weight: 500;
   cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
 }
 
-.fs-opt:hover { color: var(--accent); border-color: var(--accent); }
+.fs-opt:hover {
+  background: color-mix(in srgb, var(--text) 11%, transparent);
+  color: var(--text);
+}
 
 .fs-opt.is-on {
   color: var(--accent);
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  background: var(--accent-soft);
+}
+
+.fs-replace-toggle {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font: 11.5px var(--font-ui);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.fs-replace-toggle:hover {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+}
+
+.fs-replace-toggle.is-on {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
   background: var(--accent-soft);
 }
 
@@ -1492,12 +1581,12 @@ body.motion-ready .st-icon-task .st-task-check {
 .document-tab-nav:active:not(:disabled),
 .document-tab-add:active,
 .split-pane-btn:active,
-.sb-open-folder:active,
-.ft-sort-btn:active,
+.ft-icon-btn:active,
 .kg-refresh-btn:active,
 .fs-opt:active,
+.fs-replace-toggle:active,
 .fs-replace-btn:active:not(:disabled),
-.file-search button:active,
+.file-search-clear:active,
 .preset-chip:active,
 .menu-preset-card:active,
 .menu-preset-btn:active,
@@ -1552,9 +1641,9 @@ body.motion-ready .st-icon-task .st-task-check {
 .tp-group-head:focus-visible,
 .tp-file-head:focus-visible,
 .sb-tab:focus-visible,
-.sb-open-folder:focus-visible,
 .ft-row:focus-visible,
-.ft-sort-btn:focus-visible,
+.ft-icon-btn:focus-visible,
+.ft-menu-item:focus-visible,
 .outline-item:focus-visible,
 .kg-tag-chip:focus-visible,
 .kg-refresh-btn:focus-visible,
@@ -1604,8 +1693,9 @@ body.motion-ready .st-icon-task .st-task-check {
 .st-task-progress:focus-visible,
 .st-save-error:focus-visible,
 .fs-opt:focus-visible,
+.fs-replace-toggle:focus-visible,
 .fs-replace-btn:focus-visible,
-.file-search button:focus-visible,
+.file-search-clear:focus-visible,
 .win-btn:focus-visible,
 #settings-close:focus-visible {
   outline: var(--focus-outline);
@@ -1615,8 +1705,6 @@ body.motion-ready .st-icon-task .st-task-check {
 /* 统一全站输入框焦点光环 */
 .quick-open-input:focus,
 .outline-filter-input:focus,
-.file-search input:focus,
-.file-replace-row input:focus,
 .plume-search-input:focus,
 .tg-search:focus,
 .tp-search-input:focus,
@@ -1636,7 +1724,6 @@ body.motion-ready .st-icon-task .st-task-check {
   box-shadow: var(--focus-ring);
 }
 
-.file-search input,
 .outline-filter-input,
 .file-replace-row input,
 .quick-open-input,

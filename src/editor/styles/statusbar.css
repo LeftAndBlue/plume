@@ -7,13 +7,26 @@
   align-items: center;
   gap: 12px;
   padding: 0 12px 0 6px;
-  border-top: 1px solid var(--chrome-border);
+  border-top: 1px solid color-mix(in srgb, var(--chrome-border) 60%, transparent);
   background: var(--chrome-bg);
   color: var(--text-muted);
   font-size: 11.5px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   user-select: none;
+}
+
+#statusbar > * {
+  opacity: 0.72;
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+
+#statusbar:hover > *,
+#statusbar:focus-within > *,
+#statusbar > .st-save-error,
+#statusbar > .st-read-pill,
+#statusbar > #st-hint.is-flash {
+  opacity: 1;
 }
 
 body[data-mode="light"] #statusbar {
@@ -205,20 +218,35 @@ body[data-mode="light"] #statusbar {
 .cm-editor .cm-content {
   width: 100%;
   min-width: 0;
-  /* 版心宽度采用相对视口比例（%），并设 min(100%, 24em) 安全下限避免分栏或窄窗下文字过窄 */
-  max-width: max(var(--content-width), min(100%, 24em));
+  /* 版心宽度采用相对视口比例（%），下限 min(100%, 24em) 避免窄窗过挤，上限 --measure-max 约束宽屏行长 */
+  max-width: min(max(var(--content-width), min(100%, 24em)), var(--measure-max, 48em));
   /* 横向留白不在这儿，见下面 .cm-line 的注释。
      底部 50vh 让最后一行可以停在屏幕中上部，不必贴着状态栏。 */
   padding: 54px 0 50vh;
   font-family: var(--font-body);
   font-size: var(--editor-font-size);
   line-height: var(--line-height);
-  letter-spacing: 0.01em;
+  letter-spacing: 0.012em;
+  line-break: strict;
+  hanging-punctuation: allow-end;
   text-wrap: pretty;
-  font-feature-settings: "kern" 1, "liga" 1, "cv02", "cv03", "cv04", "cv11";
+  text-spacing-trim: trim-start;
+  text-autospace: normal;
+  font-feature-settings: "kern" 1, "liga" 1, "palt" 1, "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   caret-color: var(--caret);
+}
+
+/* 深色模式光晕（halation）补偿：略增行距与字距，减轻浅字在深底上的视觉拥挤 */
+body[data-mode="dark"] .cm-editor .cm-content {
+  line-height: calc(var(--line-height) + 0.04);
+  letter-spacing: 0.018em;
+}
+
+body.source-mode .cm-editor .cm-content {
+  text-autospace: no-autospace;
+  text-spacing-trim: normal;
 }
 
 /* ---------------- 双模式背景区分（源码 / 非源码查看） ---------------- */

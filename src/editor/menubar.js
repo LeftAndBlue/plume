@@ -415,6 +415,10 @@ export function createMenubar({ bar, pop, menus, run, backLabel = '返回' }) {
           document.dispatchEvent(new CustomEvent('menu-theme-dropdown:close'));
           return;
         }
+        if (key === 'Escape' && document.querySelector('.menu-action-menu.is-open')) {
+          document.dispatchEvent(new CustomEvent('menu-action-menu:close'));
+          return;
+        }
         // 子菜单页先退回上一级，栈空才真正关闭
         if (subStack.length) leaveSub();
         else close({ restoreFocus: true });
@@ -426,7 +430,9 @@ export function createMenubar({ bar, pop, menus, run, backLabel = '返回' }) {
         if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') return;
         if (
           document.querySelector('.menu-theme-dropdown.is-open') ||
-          document.activeElement?.closest?.('.menu-theme-dropdown')
+          document.activeElement?.closest?.('.menu-theme-dropdown') ||
+          document.querySelector('.menu-action-menu.is-open') ||
+          document.activeElement?.closest?.('.menu-action-menu')
         ) {
           return;
         }

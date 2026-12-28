@@ -23,6 +23,43 @@ const tocHovered = ref(false);
 const tocList = ref(null);
 const quickHovered = ref(false);
 const quickPinned = ref(false);
+const isTyping = ref(false);
+
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'AltGraph']);
+let typingTimer = 0;
+let editorHostEl = null;
+let mainEl = null;
+
+function clearTyping() {
+  if (typingTimer) {
+    clearTimeout(typingTimer);
+    typingTimer = 0;
+  }
+  if (isTyping.value) isTyping.value = false;
+}
+
+function markTyping() {
+  if (quickHovered.value || quickPinned.value || tocHovered.value) return;
+  isTyping.value = true;
+  if (typingTimer) clearTimeout(typingTimer);
+  typingTimer = setTimeout(() => {
+    typingTimer = 0;
+    isTyping.value = false;
+  }, 1400);
+}
+
+function onEditorKeydown(e) {
+  if (MODIFIER_KEYS.has(e.key) || e.ctrlKey || e.metaKey || e.altKey) return;
+  markTyping();
+}
+
+function onEditorInput() {
+  markTyping();
+}
+
+function onMainPointerMove() {
+  if (isTyping.value || typingTimer) clearTyping();
+}
 
 function runQuickCmd(cmd) {
   shell.runtime?.run(cmd);
@@ -83,14 +120,28 @@ onMounted(() => {
   bindScroller();
   const host = document.getElementById('editor-host');
   if (host) {
+    editorHostEl = host;
+    host.addEventListener('keydown', onEditorKeydown);
+    host.addEventListener('input', onEditorInput);
     observer = new MutationObserver(() => bindScroller());
     observer.observe(host, { childList: true, subtree: false });
+  }
+  const main = document.getElementById('main');
+  if (main) {
+    mainEl = main;
+    main.addEventListener('pointermove', onMainPointerMove, { passive: true });
   }
 });
 
 onBeforeUnmount(() => {
+  clearTyping();
   if (rafId) cancelAnimationFrame(rafId);
   if (scrollerEl) scrollerEl.removeEventListener('scroll', onScroll);
+  if (editorHostEl) {
+    editorHostEl.removeEventListener('keydown', onEditorKeydown);
+    editorHostEl.removeEventListener('input', onEditorInput);
+  }
+  if (mainEl) mainEl.removeEventListener('pointermove', onMainPointerMove);
   observer?.disconnect();
 });
 
@@ -129,8 +180,15 @@ async function scrollCurrentIntoView(center = false) {
   }
 }
 
+watch(quickPinned, (pinned) => {
+  if (pinned) clearTyping();
+});
+
 watch(tocHovered, (open) => {
-  if (open) scrollCurrentIntoView(true);
+  if (open) {
+    clearTyping();
+    scrollCurrentIntoView(true);
+  }
 });
 
 watch(
@@ -154,8 +212,8 @@ watch(
 </script>
 
 <template>
-  <!-- 顶部 2px 极细阅读进度条 -->
-  <div class="reading-progress" :class="{ 'is-visible': progress > 0.005 }" aria-hidden="true">
+  <!-- 顶部 1.5px 极细阅读进度条 -->
+  <div class="reading-progress" :class="{ 'is-visible': progress > 0.005, 'is-typing': isTyping }" aria-hidden="true">
     <div class="reading-progress-fill" :style="{ transform: `scaleX(${progress})` }"></div>
   </div>
 
@@ -163,10 +221,10 @@ watch(
   <div
     v-if="shell.quickBarVisible"
     class="floating-quickbar"
-    :class="{ 'is-open': quickHovered, 'is-pinned': quickPinned }"
+    :class="{ 'is-open': quickHovered, 'is-pinned': quickPinned, 'is-typing': isTyping }"
     role="toolbar"
     :aria-label="t('overlay.quickBarAria')"
-    @mouseenter="quickHovered = true"
+    @mouseenter="quickHovered = true; clearTyping()"
     @mouseleave="quickHovered = false"
     @contextmenu.prevent="showQuickBarMenu"
   >
@@ -275,9 +333,9 @@ watch(
   <aside
     v-if="showTocRail"
     class="floating-toc"
-    :class="{ 'is-open': tocHovered }"
+    :class="{ 'is-open': tocHovered, 'is-typing': isTyping }"
     :aria-label="t('overlay.tocAria')"
-    @mouseenter="tocHovered = true"
+    @mouseenter="tocHovered = true; clearTyping()"
     @mouseleave="tocHovered = false"
   >
     <div class="floating-toc-rail" aria-hidden="true">
@@ -319,6 +377,7 @@ watch(
       v-if="showBackTop"
       type="button"
       class="back-to-top"
+      :class="{ 'is-typing': isTyping }"
       :title="t('overlay.backTop')"
       :aria-label="t('overlay.backTop')"
       @click="backToTop"

@@ -53,21 +53,21 @@
 /* 选择器要带 .cm-editor .cm-line 才有资格盖过上面的栏内边距规则，
    而且只写上下，左右那 40px 正文栏留白不能动。 */
 .cm-editor .cm-line.cm-h1 {
-  font-size: 2.25em;
+  font-size: var(--fs-h1);
   font-weight: 700;
-  letter-spacing: -0.015em;
-  line-height: 1.25;
+  letter-spacing: -0.018em;
+  line-height: 1.28;
   text-align: var(--h1-align, left);
-  padding-top: 1.05em;
-  padding-bottom: 0.32em;
+  padding-top: 1.15em;
+  padding-bottom: 0.3em;
 }
 .cm-editor .cm-line.cm-h2 {
-  font-size: 1.75em;
-  font-weight: 700;
-  letter-spacing: -0.012em;
-  line-height: 1.3;
-  padding-top: 0.95em;
-  padding-bottom: 0.34em;
+  font-size: var(--fs-h2);
+  font-weight: 680;
+  letter-spacing: -0.014em;
+  line-height: 1.34;
+  padding-top: 1.18em;
+  padding-bottom: 0.28em;
 }
 
 /* 仅 H1 保留正文栏细分隔线，H2 靠字号与上方大留白建立章节层次，长文更透气。 */
@@ -82,28 +82,36 @@
   pointer-events: none;
 }
 .cm-editor .cm-line.cm-h3 {
-  font-size: 1.5em;
-  line-height: 1.38;
-  padding-top: 0.72em;
-  padding-bottom: 0.36em;
+  font-size: var(--fs-h3);
+  font-weight: 640;
+  letter-spacing: -0.008em;
+  line-height: 1.42;
+  padding-top: 1.05em;
+  padding-bottom: 0.26em;
 }
 .cm-editor .cm-line.cm-h4 {
-  font-size: 1.25em;
-  line-height: 1.45;
-  padding-top: 0.6em;
-  padding-bottom: 0.28em;
+  font-size: var(--fs-h4);
+  font-weight: 620;
+  letter-spacing: 0;
+  line-height: 1.48;
+  padding-top: 0.92em;
+  padding-bottom: 0.22em;
 }
 .cm-editor .cm-line.cm-h5 {
-  font-size: 1em;
-  line-height: 1.5;
-  padding-top: 0.5em;
-  padding-bottom: 0.22em;
+  font-size: var(--fs-h5);
+  font-weight: 620;
+  letter-spacing: 0;
+  line-height: 1.54;
+  padding-top: 0.78em;
+  padding-bottom: 0.18em;
 }
 .cm-editor .cm-line.cm-h6 {
-  font-size: 1em;
-  line-height: 1.5;
-  padding-top: 0.5em;
-  padding-bottom: 0.22em;
+  font-size: var(--fs-h6);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.56;
+  padding-top: 0.72em;
+  padding-bottom: 0.18em;
   color: var(--text-muted);
 }
 
@@ -111,6 +119,12 @@
 .cm-content > .cm-line:first-child.cm-h2,
 .cm-content > .cm-line:first-child.cm-h3 {
   padding-top: 0.1em;
+}
+
+/* 连续标题（如 H1 后紧跟 H2）收紧上方间距，避免两级标题之间出现过大断层 */
+.cm-editor .cm-line.cm-heading + .cm-line.cm-heading,
+.cm-editor .cm-line.cm-heading + .cm-line.cm-blank + .cm-line.cm-heading {
+  padding-top: 0.48em;
 }
 
 /* ---- 声明式标题装饰预设（绝不占用 ::before，避免与标题自动编号 [data-hnum]::before 冲突） ---- */
@@ -163,8 +177,8 @@
 :root[data-heading-style="bar"] .cm-editor .cm-line.cm-h1::after {
   left: var(--gutter-x);
   right: auto;
-  top: 1.15em;
-  bottom: 0.36em;
+  top: 1.25em;
+  bottom: 0.34em;
   width: 4px;
   height: auto;
   border-radius: 2px;
@@ -180,8 +194,8 @@
   content: "";
   position: absolute;
   left: var(--gutter-x);
-  top: 1.04em;
-  bottom: 0.38em;
+  top: 1.27em;
+  bottom: 0.32em;
   width: 3.5px;
   border-radius: 2px;
   background: var(--accent);
@@ -197,8 +211,8 @@
   content: "";
   position: absolute;
   left: var(--gutter-x);
-  top: 0.82em;
-  bottom: 0.4em;
+  top: 1.15em;
+  bottom: 0.3em;
   width: 2.5px;
   border-radius: 2px;
   background: color-mix(in srgb, var(--accent) 68%, transparent);
@@ -206,6 +220,10 @@
 }
 :root[data-heading-style="bar"] .cm-content > .cm-line:first-child.cm-h3::after {
   top: 0.18em;
+}
+:root[data-heading-style="bar"] .cm-editor .cm-line.cm-heading + .cm-line.cm-heading::after,
+:root[data-heading-style="bar"] .cm-editor .cm-line.cm-heading + .cm-line.cm-blank + .cm-line.cm-heading::after {
+  top: 0.58em;
 }
 
 /* 3. 色块徽章（公众号 / 卡片章节风格，z-index: 0 隔离叠放上下文，保证在纸卡与选区之间） */
@@ -225,8 +243,8 @@
 }
 :root[data-heading-style="pill"] .cm-editor .cm-line.cm-h2 {
   z-index: 0;
-  padding-top: 1.05em;
-  padding-bottom: 0.38em;
+  padding-top: 1.18em;
+  padding-bottom: 0.36em;
   padding-left: calc(var(--gutter-x) + 14px);
   padding-right: calc(var(--gutter-x) + 14px);
 }
@@ -236,12 +254,20 @@
   z-index: -1;
   left: var(--gutter-x);
   right: var(--gutter-x);
-  top: 0.84em;
+  top: 0.96em;
   bottom: 0.1em;
   border-left: 3.5px solid var(--accent);
   border-radius: 6px;
   background: var(--accent-soft);
   pointer-events: none;
+}
+:root[data-heading-style="pill"] .cm-editor .cm-line.cm-heading + .cm-line.cm-h2,
+:root[data-heading-style="pill"] .cm-editor .cm-line.cm-heading + .cm-line.cm-blank + .cm-line.cm-h2 {
+  padding-top: 0.62em;
+}
+:root[data-heading-style="pill"] .cm-editor .cm-line.cm-heading + .cm-line.cm-h2::after,
+:root[data-heading-style="pill"] .cm-editor .cm-line.cm-heading + .cm-line.cm-blank + .cm-line.cm-h2::after {
+  top: 0.4em;
 }
 :root[data-heading-style="pill"] .cm-editor .cm-line.cm-h3 {
   color: var(--accent);
@@ -303,13 +329,18 @@
   font-family: var(--font-mono);
   font-size: 0.86em;
   letter-spacing: 0;
+  text-autospace: no-autospace;
   background: var(--code-bg);
   color: var(--code-text);
-  border: 1px solid color-mix(in srgb, var(--code-border) 50%, transparent);
+  border: 1px solid color-mix(in srgb, var(--code-border) 42%, transparent);
   border-radius: var(--radius-sm);
-  margin: 0 0.18em;
-  padding: 0.12em 0.38em;
+  margin: 0 0.2em;
+  padding: 0.1em 0.36em;
   vertical-align: 0.02em;
+}
+
+body[data-mode="dark"] .cm-inline-code {
+  border-color: color-mix(in srgb, var(--code-border) 32%, transparent);
 }
 
 /* 粗体包住行内代码（**`code`**）时两个 Decoration.mark 区间完全重合，
@@ -391,10 +422,10 @@
   font-variant-numeric: tabular-nums;
 }
 
-.cm-li {
+.cm-editor .cm-line.cm-li {
   /* 同类列表项之间留一点缝，靠行内 padding，CM 量得到 */
-  padding-top: 3px;
-  padding-bottom: 3px;
+  padding-top: var(--space-xs);
+  padding-bottom: var(--space-xs);
 }
 
 .cm-list-first,
@@ -610,6 +641,7 @@
   font-family: var(--font-mono);
   font-size: var(--code-font-size);
   letter-spacing: 0;
+  text-autospace: no-autospace;
   line-height: var(--code-line-height);
   font-variant-ligatures: contextual;
   font-feature-settings: "calt" 1, "liga" 1;
@@ -990,24 +1022,17 @@
   padding: 10px 0;
 }
 
-/* 分割线前后按 Markdown 规范通常各带一个空行，与列表底距/标题顶距叠加会拉出超大断层。
-   仅对非光标空行（cm-blank）和紧随分割线的标题收紧垂直留白；光标进入空行后自动恢复行高。 */
-.cm-editor .cm-line.cm-blank:has(+ .cm-hr),
-.cm-editor .cm-hr + .cm-line.cm-blank {
-  font-size: 4px;
-  line-height: 1;
-}
-
+/* 分割线前后紧邻列表/引用或标题时收紧垂直留白；空行收紧由 overlays.css 统一处理。 */
 .cm-editor .cm-line.cm-list-last:has(+ .cm-hr),
 .cm-editor .cm-line.cm-list-last:has(+ .cm-line.cm-blank + .cm-hr),
 .cm-editor .cm-line.cm-quote-last:has(+ .cm-hr),
 .cm-editor .cm-line.cm-quote-last:has(+ .cm-line.cm-blank + .cm-hr) {
-  border-bottom-width: 4px;
+  border-bottom-width: var(--space-xs);
 }
 
 .cm-editor .cm-hr + .cm-line.cm-heading,
 .cm-editor .cm-hr + .cm-line.cm-blank + .cm-line.cm-heading {
-  padding-top: 0.35em;
+  padding-top: 0.42em;
 }
 
 /* ---------------- 目录（[toc]） ---------------- */
@@ -1016,14 +1041,16 @@
    以前写 margin: 12px 0 16px，那 28px 全都不在 CM 的高度模型里。 */
 .cm-toc {
   margin: 0 var(--gutter-x);
-  padding: var(--block-gap) 0;
+  padding: var(--space-md) 0;
 }
 
 .cm-toc-box {
-  border: 1px solid var(--toc-border, var(--border-strong));
-  border-radius: 2px;
-  background: var(--toc-bg, var(--panel-bg));
-  line-height: 1.7;
+  border: 1px solid color-mix(in srgb, var(--toc-border, var(--border)) 68%, transparent);
+  border-left: 2.5px solid var(--toc-border, var(--border-strong));
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: var(--toc-bg, var(--bg-soft));
+  padding: 0.65em 0.95em 0.75em;
+  line-height: 1.65;
   overflow: hidden;
 }
 
@@ -1031,12 +1058,16 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 7px 12px 6px;
+  padding: 0 0 0.45em;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  margin-bottom: 0.4em;
 }
 
 .cm-toc-title {
-  color: var(--text);
-  font-size: 14px;
+  color: var(--text-muted);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  letter-spacing: 0.04em;
 }
 
 .cm-toc-delete {
@@ -1050,7 +1081,14 @@
   border-radius: 4px;
   background: transparent;
   color: var(--text-faint);
+  opacity: 0.35;
   cursor: pointer;
+  transition: opacity var(--dur-fast) ease, background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.cm-toc-box:hover .cm-toc-delete,
+.cm-toc-delete:focus-visible {
+  opacity: 1;
 }
 
 .cm-toc-delete:hover {
@@ -1059,35 +1097,38 @@
 }
 
 .cm-toc-list {
-  margin: 0 10px 10px;
-  padding: 6px 10px;
-  border: 1px dashed var(--border-strong);
-  border-radius: 2px;
+  margin: 0;
+  padding: 0;
+  border: none;
 }
 
 .cm-toc-item {
   display: block;
-  padding: 1px 0;
-  color: var(--accent);
-  font-size: 14px;
+  padding: 0.16em 0.4em;
+  color: var(--text-muted);
+  font-size: var(--fs-toc);
+  line-height: 1.65;
   cursor: pointer;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: color var(--dur-fast) ease, background-color var(--dur-fast) ease;
 }
 
 .cm-toc-item:hover {
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  color: var(--accent);
+  background: var(--hover-bg);
+  text-decoration: none;
 }
 
 .cm-toc-h1 {
-  font-weight: 500;
+  font-weight: 600;
+  color: var(--text);
 }
 
 .cm-toc-empty {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--text-faint);
 }
 
@@ -1357,7 +1398,7 @@
 
 .cm-frontmatter-title {
   color: var(--text-faint);
-  font-size: 12px;
+  font-size: var(--fs-meta);
   letter-spacing: 0.04em;
 }
 
@@ -1393,7 +1434,7 @@
   align-items: center;
   gap: 12px;
   padding: 2px 0;
-  font-size: 13px;
+  font-size: var(--fs-meta);
 }
 
 .cm-frontmatter-row span:first-child {
@@ -1424,7 +1465,7 @@
   background: var(--bg);
   color: var(--text);
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--fs-meta);
   outline: none;
 }
 
@@ -1432,9 +1473,10 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 10px var(--gutter-x);
+  margin: 0 var(--gutter-x);
+  padding: var(--space-sm) 0;
   color: var(--text-faint);
-  font-size: 11px;
+  font-size: var(--fs-meta);
   user-select: none;
   cursor: pointer;
 }
@@ -1465,7 +1507,7 @@
   gap: 8px;
   align-items: center;
   color: var(--footnote-text, var(--text-muted));
-  font-size: 13px;
+  font-size: var(--fs-meta);
 }
 
 .cm-fn-def sup {
@@ -1525,7 +1567,7 @@ body.read-mode .cm-link {
 
 .cm-image.is-block {
   margin: 0 var(--gutter-x);
-  padding: 8px 0;
+  padding: var(--space-md) 0;
   text-align: center;
   cursor: pointer;
 }
@@ -1573,8 +1615,8 @@ body.read-mode .cm-link {
 
 .cm-image-title {
   display: block;
-  padding-top: 7px;
-  font-size: 12.5px;
+  padding-top: var(--space-sm);
+  font-size: var(--fs-caption);
   line-height: 1.5;
   color: var(--text-muted);
   text-align: center;
@@ -1590,13 +1632,13 @@ body.read-mode .cm-link {
   border: 1px dashed var(--border-strong);
   border-radius: 6px;
   color: var(--text-faint);
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 
 .cm-table-wrap {
   position: relative;
   margin: 0;
-  padding: calc(var(--block-gap) * 0.65) var(--gutter-x);
+  padding: var(--space-md) var(--gutter-x);
   overflow: visible;
   cursor: default;
 }
@@ -1606,6 +1648,12 @@ body.read-mode .cm-link {
   overflow-y: hidden;
   /* 给滚动条留一点空隙，避免它紧贴表格底边框、看起来像把最后一行压窄了 */
   padding-bottom: 2px;
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border-radius: var(--radius-md);
+}
+
+body[data-mode="dark"] .cm-table-scroll {
+  border-color: color-mix(in srgb, var(--border) 56%, transparent);
 }
 
 /* 表格横向滚动用细滚动条：默认的 WebView2 滚动条带箭头、很粗，会盖住最后一行 */
@@ -1632,11 +1680,11 @@ body.read-mode .cm-link {
 }
 
 /* 表格工具条：Typora 式，悬浮在表格上沿外侧的一条，左侧当前列对齐、右侧更多与删除。
-   top 用「段落间距 - 工具条高 - 4px」算：底边正好在表格上沿上方留一道缝，不压表头 */
+   top 用「块上内边距 - 工具条高 - 4px」算：底边正好在表格上沿上方留一道缝，不压表头 */
 .cm-table-toolbar {
   position: absolute;
   z-index: 5;
-  top: calc(var(--block-gap) - 32px);
+  top: calc(var(--space-md) - 32px);
   left: var(--gutter-x);
   right: var(--gutter-x);
   display: flex;
@@ -1700,18 +1748,12 @@ body.read-mode .cm-link {
   background: var(--border-strong);
 }
 
-.cm-table-scroll {
-  overflow-x: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-}
-
 .cm-table-wrap table {
   border-collapse: collapse;
   table-layout: fixed;
   width: 100%;
-  font-size: 0.94em;
-  line-height: 1.65;
+  font-size: var(--fs-table);
+  line-height: 1.6;
   cursor: pointer;
 }
 
@@ -1719,18 +1761,18 @@ body.read-mode .cm-link {
 .cm-table-wrap td {
   position: relative;
   border: none;
-  border-bottom: 1px solid var(--border);
-  border-right: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
-  padding: 10px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 76%, transparent);
+  border-right: none;
+  padding: 0.56em 0.85em;
   text-align: left;
   vertical-align: top;
   font-variant-numeric: tabular-nums;
   overflow-wrap: break-word;
 }
 
-.cm-table-wrap th:last-child,
-.cm-table-wrap td:last-child {
-  border-right: none;
+body[data-mode="dark"] .cm-table-wrap th,
+body[data-mode="dark"] .cm-table-wrap td {
+  border-bottom-color: color-mix(in srgb, var(--border) 58%, transparent);
 }
 
 .cm-table-wrap tbody tr:last-child td {
@@ -1745,9 +1787,14 @@ body.read-mode .cm-link {
   background: var(--table-head-bg);
   color: var(--heading);
   font-weight: 600;
-  font-size: 0.92em;
-  border-bottom: 1px solid var(--border-strong);
+  font-size: var(--fs-table-head);
+  letter-spacing: 0.01em;
+  border-bottom: 1.5px solid var(--border-strong);
   word-break: keep-all;
+}
+
+body[data-mode="dark"] .cm-table-wrap th {
+  border-bottom-color: color-mix(in srgb, var(--border-strong) 78%, transparent);
 }
 
 /* ---- 表格样式预设：极简横线 / 学术三线表 ---- */
@@ -1778,7 +1825,7 @@ body.read-mode .cm-link {
 :root[data-table-style="academic"] .cm-table-wrap th,
 :root[data-table-style="academic"] .cm-table-wrap td {
   border: none;
-  padding: 8px 12px;
+  padding: 0.5em 0.78em;
 }
 :root[data-table-style="academic"] .cm-table-wrap th {
   border-bottom: 1px solid var(--heading, var(--text));
@@ -1936,7 +1983,8 @@ body.read-mode .cm-link {
   min-height: 0 !important;
   width: 100%;
   font: inherit;
-  line-height: inherit;
+  line-height: inherit !important;
+  letter-spacing: inherit !important;
   color: inherit;
   caret-color: var(--caret);
   overflow-wrap: anywhere;
@@ -1985,7 +2033,7 @@ body.read-mode .cm-link {
 .cm-math.is-display {
   display: block;
   margin: 0 var(--gutter-x);
-  padding: calc(var(--block-gap) * 0.65) 0;
+  padding: var(--space-md) 0;
   text-align: center;
   overflow-x: auto;
 }
