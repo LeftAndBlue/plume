@@ -485,6 +485,13 @@ export function applyAppearanceCommand(spec) {
   else if (key === 'export-style' && value) updateAppearance({ exportTemplate: value });
 }
 
+/** 按版心百分比连续映射字符行宽上限（em），消除宽屏滑块死区并兼顾超宽屏阅读宽度。 */
+export function computeMeasureMax(widthPct, pageWidth = 'custom') {
+  const pct = clampContentPct(widthPct, 72);
+  if (pageWidth === 'full' || pct >= 100) return '100%';
+  return `${pct + 2}em`;
+}
+
 function applyAppearance() {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
@@ -512,15 +519,7 @@ function applyAppearance() {
   root.style.setProperty('--editor-font-size', `${p.fontSize}px`);
   const widthPct = p.pageWidth === 'full' ? 100 : clampContentPct(p.contentPct, 72);
   root.style.setProperty('--content-width', `${widthPct}%`);
-  const measureMax =
-    p.pageWidth === 'full' || widthPct >= 90
-      ? '100%'
-      : widthPct <= 60
-        ? '44em'
-        : widthPct <= 78
-          ? '48em'
-          : '56em';
-  root.style.setProperty('--measure-max', measureMax);
+  root.style.setProperty('--measure-max', computeMeasureMax(widthPct, p.pageWidth));
   root.style.setProperty('--line-height', String(p.lineHeight || 1.75));
   root.style.setProperty('--para-spacing', `${p.paraEm ?? 0.85}em`);
   const blockScale = Math.max(0, Number(p.blockPx ?? 18)) / 18;

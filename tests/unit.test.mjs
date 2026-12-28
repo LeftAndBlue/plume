@@ -121,6 +121,7 @@ import {
 } from '../src/editor/widgets/mermaid-viewer.js';
 import { buildInline, blockDecorations, blockDecorationStats, blockViewportField, computeFocusRange, livePreview, sourceModeField } from '../src/editor/live-preview.js';
 import { shouldExpandTableSource } from '../src/editor/block-decorations.js';
+import { computeMeasureMax } from '../src/editor/theme.js';
 import { getCodeFences } from '../src/editor/code-fences.js';
 import { slugify } from '../src/editor/slugify.js';
 import { canonicalLanguage, codeLanguages, languageCatalog } from '../src/editor/code-languages.js';
@@ -6592,7 +6593,7 @@ test('版心宽度改用相对百分比（%），并平滑迁移旧版 contentPx
   const menuJs = fs.readFileSync(path.join(ROOT, 'src/editor/menu-config.js'), 'utf8');
 
   assert.ok(chromeCss.includes('--content-width: 72%'), '默认版心宽度应为相对百分比而非 px');
-  assert.ok(statusCss.includes('max-width: min(max(var(--content-width), min(100%, 24em)), var(--measure-max, 48em))'));
+  assert.ok(statusCss.includes('max-width: min(max(var(--content-width), min(100%, 24em)), var(--measure-max, 74em))'));
   assert.ok(themeJs.includes("root.style.setProperty('--content-width', `${widthPct}%`)"));
   assert.ok(menuJs.includes("suffix: '%'"), '主题菜单版心滑块单位应为 %');
   assert.equal(menuJs.includes("suffix: 'px',\n"), false);
@@ -7688,16 +7689,16 @@ test('统一 Prose Typography System：相对令牌、CM6 零垂直外边距、�
   };
   try {
     updateAppearance({ pageWidth: 'narrow', contentPct: 56, blockPx: 18 });
-    assert.equal(props.get('--measure-max'), '44em');
+    assert.equal(props.get('--measure-max'), '58em');
     assert.equal(props.get('--block-gap-scale'), '1.0000');
     assert.equal(removed.has('--block-gap'), true);
 
     updateAppearance({ pageWidth: 'standard', contentPct: 72, blockPx: 27 });
-    assert.equal(props.get('--measure-max'), '48em');
+    assert.equal(props.get('--measure-max'), '74em');
     assert.equal(props.get('--block-gap-scale'), '1.5000');
 
     updateAppearance({ pageWidth: 'wide', contentPct: 84, blockPx: 10 });
-    assert.equal(props.get('--measure-max'), '56em');
+    assert.equal(props.get('--measure-max'), '86em');
     assert.equal(props.get('--block-gap-scale'), (10 / 18).toFixed(4));
 
     updateAppearance({ pageWidth: 'full', contentPct: 100 });
@@ -7710,4 +7711,22 @@ test('统一 Prose Typography System：相对令牌、CM6 零垂直外边距、�
     if (prevWindow === undefined) delete globalThis.window;
     else globalThis.window = prevWindow;
   }
+});
+
+test('computeMeasureMax 连续单调映射，宽屏滑块无死区与断崖', () => {
+  assert.equal(computeMeasureMax(40, 'custom'), '42em');
+  assert.equal(computeMeasureMax(72, 'standard'), '74em');
+  assert.equal(computeMeasureMax(100, 'custom'), '100%');
+  assert.equal(computeMeasureMax(72, 'full'), '100%');
+
+  for (let p = 42; p <= 98; p += 2) {
+    const prev = computeMeasureMax(p - 2, 'custom');
+    const curr = computeMeasureMax(p, 'custom');
+    assert.ok(curr.endsWith('em'), `${p}% 应输出 em 单位，实际为 ${curr}`);
+    assert.ok(
+      parseFloat(curr) > parseFloat(prev),
+      `${p}% (${curr}) 应严格大于 ${p - 2}% (${prev})`,
+    );
+  }
+  assert.equal(parseFloat(computeMeasureMax(90, 'custom')) - parseFloat(computeMeasureMax(88, 'custom')), 2);
 });
