@@ -5,11 +5,13 @@
  * 除了正常 Markdown 配对，还能从被误删成 `` 的尾围栏中恢复后续代码块。
  */
 
+import { getLineIndex, lineOf } from './line-index.js';
+
 const OPEN_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
 const REMNANT_RE = /^ {0,3}(`{1,2}|~{1,2})\s*$/;
 
-function parseFence(line) {
-  const text = line.text;
+function parseFence(index, n) {
+  const text = index.texts[n - 1];
   // 快速跳过：围栏行长度至少为 3，且去掉最多 3 个前导空格后首字符必为 ` 或 ~。
   if (text.length < 3) return null;
   let i = 0;
@@ -21,17 +23,17 @@ function parseFence(line) {
   // CommonMark：反引号围栏的 info 里不能再含反引号。
   if (m[2][0] === '`' && m[3].includes('`')) return null;
   return {
-    line,
+    line: lineOf(index, n),
     mark: m[2],
     marker: m[2][0],
     info: m[3],
   };
 }
 
-function parseRemnant(line) {
-  const m = REMNANT_RE.exec(line.text);
+function parseRemnant(index, n) {
+  const m = REMNANT_RE.exec(index.texts[n - 1]);
   if (!m) return null;
-  return { line, mark: m[1], marker: m[1][0], info: '', remnant: true };
+  return { line: lineOf(index, n), mark: m[1], marker: m[1][0], info: '', remnant: true };
 }
 
 function isClosing(fence, open) {
@@ -42,9 +44,9 @@ function isClosing(fence, open) {
 }
 
 /** 后面是否还有这个带语言围栏的合法收尾。 */
-function hasClosingAhead(doc, lineNo, open) {
-  for (let n = lineNo + 1; n <= doc.lines; n++) {
-    const candidate = parseFence(doc.line(n));
+function hasClosingAhead(index, lineNo, open) {
+  for (let n = lineNo + 1; n <= index.texts.length; n++) {
+    const candidate = parseFence(index, n);
     if (isClosing(candidate, open)) return true;
   }
   return false;
@@ -54,11 +56,11 @@ function hasClosingAhead(doc, lineNo, open) {
  * close 为真实/残缺尾围栏；implicitEnd 用于尾围栏已完全删掉的情况。
  * implicitEnd 是上一块最后一行的行号，绝不越过下一块的语言围栏。
  */
-function finishBlock(doc, open, close, implicitEnd = 0) {
+function finishBlock(index, open, close, implicitEnd = 0) {
   const openLine = open.line;
   const closeLine = close ? close.line : null;
-  const endLineNo = closeLine ? closeLine.number : Math.max(openLine.number, implicitEnd || doc.lines);
-  const endLine = closeLine || doc.line(endLineNo);
+  const endLineNo = closeLine ? closeLine.number : Math.max(openLine.number, implicitEnd || index.texts.length);
+  const endLine = closeLine || lineOf(index, endLineNo);
   const to = endLine.to;
   const codeFrom = Math.min(openLine.to + 1, closeLine ? closeLine.from : to);
   const codeTo = closeLine ? Math.max(codeFrom, closeLine.from - 1) : Math.max(codeFrom, to);
@@ -94,16 +96,17 @@ function finishBlock(doc, open, close, implicitEnd = 0) {
  * 这样即使上一个代码块的尾围栏已被破坏，下面的 ```python / ```cs 仍独立成块。
  */
 function scanCodeFences(doc) {
+  const index = getLineIndex(doc);
   const blocks = [];
   let open = null;
 
-  for (let n = 1; n <= doc.lines; n++) {
-    const fence = parseFence(doc.line(n));
+  for (let n = 1; n <= index.texts.length; n++) {
+    const fence = parseFence(index, n);
     if (!fence) continue;
 
     if (open) {
       if (isClosing(fence, open)) {
-        blocks.push(finishBlock(doc, open, fence));
+        blocks.push(finishBlock(index, open, fence));
         open = null;
         continue;
       }
@@ -111,19 +114,19 @@ function scanCodeFences(doc) {
       // 合法嵌套围栏（如 4 反引号或 ~~~ 包裹 3 反引号示例）且外层有闭合时，内层只是代码正文，不得截断外层。
       const isNestedInClosedOuter =
         (fence.marker !== open.marker || fence.mark.length < open.mark.length) &&
-        hasClosingAhead(doc, n, open);
-      if (!isNestedInClosedOuter && fence.info.trim() && hasClosingAhead(doc, n, fence)) {
+        hasClosingAhead(index, n, open);
+      if (!isNestedInClosedOuter && fence.info.trim() && hasClosingAhead(index, n, fence)) {
         if (!open.info.trim()) {
           // open 实际是保留下来的旧尾围栏；丢弃它，从新的语言围栏重新成块。
           open = fence;
           continue;
         }
 
-        const remnant = n > open.line.number + 1 ? parseRemnant(doc.line(n - 1)) : null;
+        const remnant = n > open.line.number + 1 ? parseRemnant(index, n - 1) : null;
         if (remnant && remnant.marker === open.marker) {
-          blocks.push(finishBlock(doc, open, remnant));
+          blocks.push(finishBlock(index, open, remnant));
         } else {
-          blocks.push(finishBlock(doc, open, null, n - 1));
+          blocks.push(finishBlock(index, open, null, n - 1));
         }
         open = fence;
       }
@@ -133,7 +136,7 @@ function scanCodeFences(doc) {
     open = fence;
   }
 
-  if (open) blocks.push(finishBlock(doc, open, null));
+  if (open) blocks.push(finishBlock(index, open, null));
   return blocks;
 }
 
@@ -146,6 +149,43 @@ export function getCodeFences(state) {
   const blocks = scanCodeFences(state.doc);
   cache.set(state.doc, blocks);
   return blocks;
+}
+
+/** 单行纯文本编辑快路径：按 ChangeSet O(K) 平移已缓存围栏代码块的字符区间。 */
+export function mapCachedFences(oldDoc, newDoc, changes) {
+  const prev = cache.get(oldDoc);
+  if (!prev) return;
+  const mapped = prev.map((b) => {
+    const openLine = {
+      ...b.open.line,
+      from: changes.mapPos(b.open.line.from, 1),
+      to: changes.mapPos(b.open.line.to, 1),
+    };
+    const open = { ...b.open, line: openLine };
+    const closeLine = b.close
+      ? {
+          ...b.close.line,
+          from: changes.mapPos(b.close.line.from, 1),
+          to: changes.mapPos(b.close.line.to, 1),
+        }
+      : null;
+    const close = b.close ? { ...b.close, line: closeLine } : null;
+    const to = closeLine ? closeLine.to : changes.mapPos(b.to, 1);
+    const codeFrom = Math.min(openLine.to + 1, closeLine ? closeLine.from : to);
+    const codeTo = closeLine ? Math.max(codeFrom, closeLine.from - 1) : Math.max(codeFrom, to);
+    return {
+      ...b,
+      open,
+      close,
+      from: openLine.from,
+      to,
+      codeFrom,
+      codeTo,
+      infoFrom: changes.mapPos(b.infoFrom, 1),
+      infoTo: changes.mapPos(b.infoTo, 1),
+    };
+  });
+  cache.set(newDoc, mapped);
 }
 
 /** 只打出了开头的 ```，还没按回车补上结尾围栏。这时不要套代码块样式。 */

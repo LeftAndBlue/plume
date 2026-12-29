@@ -1,3 +1,5 @@
+import { getLineIndex } from './line-index.js';
+
 /** 打开文件时去掉 UTF-8 BOM；它不属于正文，会让首个标题或 YAML 文首信息失效。 */
 export function normalizeMarkdownText(value) {
   return String(value ?? '').replace(/^\uFEFF/, '');
@@ -5,15 +7,17 @@ export function normalizeMarkdownText(value) {
 
 /** 文首 `---` … `---`。没有成对结尾时不当成文首信息。 */
 export function scanFrontMatter(doc) {
-  if (doc.lines < 2 || !/^---\s*$/.test(doc.line(1).text.replace(/^\uFEFF/, ''))) return null;
-  for (let n = 2; n <= doc.lines; n++) {
-    if (/^(?:---|\.\.\.)\s*$/.test(doc.line(n).text)) {
+  if (doc.lines < 2) return null;
+  const { texts, starts } = getLineIndex(doc);
+  if (!/^---\s*$/.test(texts[0].replace(/^\uFEFF/, ''))) return null;
+  for (let n = 2; n <= texts.length; n++) {
+    if (/^(?:---|\.\.\.)\s*$/.test(texts[n - 1])) {
       const fields = [];
       for (let k = 2; k < n; k++) {
-        const m = /^([^:#\s][^:]*):\s*(.*)$/.exec(doc.line(k).text);
+        const m = /^([^:#\s][^:]*):\s*(.*)$/.exec(texts[k - 1]);
         if (m) fields.push({ key: m[1].trim(), value: m[2].trim() });
       }
-      return { from: doc.line(1).from, to: doc.line(n).to, startLine: 1, endLine: n, fields };
+      return { from: starts[0], to: starts[n - 1] + texts[n - 1].length, startLine: 1, endLine: n, fields };
     }
   }
   return null;
@@ -131,13 +135,15 @@ export function scanTables(doc) {
   const cached = tableCache.get(doc);
   if (cached) return cached;
   const tables = [];
+  const { texts, starts } = getLineIndex(doc);
+  const lineCount = texts.length;
+  const lineEnd = (n) => starts[n - 1] + texts[n - 1].length;
   const frontMatter = scanFrontMatter(doc);
   let fence = null;
   let i = frontMatter ? frontMatter.endLine + 1 : 1;
 
-  while (i <= doc.lines) {
-    const line = doc.line(i);
-    const text = line.text;
+  while (i <= lineCount) {
+    const text = texts[i - 1];
     if (text.includes('```') || text.includes('~~~')) {
       const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(text);
       if (marker) {
@@ -149,7 +155,7 @@ export function scanTables(doc) {
         continue;
       }
     }
-    if (fence || i >= doc.lines) {
+    if (fence || i >= lineCount) {
       i++;
       continue;
     }
@@ -160,7 +166,7 @@ export function scanTables(doc) {
       i++;
       continue;
     }
-    const delimiter = doc.line(i + 1).text;
+    const delimiter = texts[i];
     if (!delimiter.includes('|') || !delimiter.includes('-')) {
       i++;
       continue;
@@ -182,14 +188,14 @@ export function scanTables(doc) {
     }
 
     let endLine = i + 1;
-    while (endLine + 1 <= doc.lines) {
-      const next = doc.line(endLine + 1).text;
+    while (endLine + 1 <= lineCount) {
+      const next = texts[endLine];
       if (isTableRow(next, cols)) {
         endLine++;
         continue;
       }
       // 保留既有的宽松行为：表格中间单个空行不会把后半截打回裸源码。
-      if (!next.trim() && endLine + 2 <= doc.lines && isTableRow(doc.line(endLine + 2).text, cols)) {
+      if (!next.trim() && endLine + 2 <= lineCount && isTableRow(texts[endLine + 1], cols)) {
         endLine += 2;
         continue;
       }
@@ -198,10 +204,10 @@ export function scanTables(doc) {
 
     const rows = [];
     for (let n = i; n <= endLine; n++) {
-      if (n === i + 1 || !doc.line(n).text.trim()) continue;
-      const rowLine = doc.line(n);
-      const cells = splitTableRow(rowLine.text, rowLine.from).slice(0, cols);
-      while (cells.length < cols) cells.push({ text: '', raw: '', from: rowLine.to, to: rowLine.to });
+      if (n === i + 1 || !texts[n - 1].trim()) continue;
+      const rowTo = lineEnd(n);
+      const cells = splitTableRow(texts[n - 1], starts[n - 1]).slice(0, cols);
+      while (cells.length < cols) cells.push({ text: '', raw: '', from: rowTo, to: rowTo });
       rows.push({ cells });
     }
     const delimiters = delimiterCells.map((cell) => cell.raw.trim());
@@ -213,8 +219,8 @@ export function scanTables(doc) {
     tables.push({
       startLine: i,
       endLine,
-      from: line.from,
-      to: doc.line(endLine).to,
+      from: starts[i - 1],
+      to: lineEnd(endLine),
       cols,
       rows,
       aligns,
@@ -225,6 +231,25 @@ export function scanTables(doc) {
 
   tableCache.set(doc, tables);
   return tables;
+}
+
+/** 单行纯文本编辑快路径：按 ChangeSet O(K) 平移已缓存表格的字符区间，跳过全文重扫。 */
+export function mapCachedTables(oldDoc, newDoc, changes) {
+  const prev = tableCache.get(oldDoc);
+  if (!prev) return;
+  const mapped = prev.map((t) => ({
+    ...t,
+    from: changes.mapPos(t.from, 1),
+    to: changes.mapPos(t.to, 1),
+    rows: t.rows.map((row) => ({
+      cells: row.cells.map((c) => ({
+        ...c,
+        from: changes.mapPos(c.from, 1),
+        to: changes.mapPos(c.to, 1),
+      })),
+    })),
+  }));
+  tableCache.set(newDoc, mapped);
 }
 
 /** 只允许无属性的表现层标签；其它 HTML 始终按纯文本显示，不注入 DOM。 */

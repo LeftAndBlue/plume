@@ -7,6 +7,7 @@
 import { codeFolding, foldEffect, foldedRanges, foldGutter, foldService, unfoldEffect } from '@codemirror/language';
 import { keymap } from '@codemirror/view';
 import { getCodeFences } from './code-fences.js';
+import { getLineIndex } from './line-index.js';
 import { computeHeadingFoldLines, headingLevelOfLine } from './extrasText.js';
 import { t } from '../i18n.js';
 
@@ -29,11 +30,13 @@ function buildHeadingFoldTable(doc, maxLevel = 3) {
 
   const ranges = new Map();
   const headings = [];
+  const { texts, starts } = getLineIndex(doc);
+  const lineEnd = (n) => starts[n - 1] + texts[n - 1].length;
   let fenceChar = null;
   let fenceLen = 0;
 
-  for (let i = 1; i <= doc.lines; i++) {
-    const text = doc.line(i).text;
+  for (let i = 1; i <= texts.length; i++) {
+    const text = texts[i - 1];
     const fm = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(text);
     if (fm) {
       const ch = fm[1][0];
@@ -57,20 +60,20 @@ function buildHeadingFoldTable(doc, maxLevel = 3) {
   for (let idx = 0; idx < headings.length; idx++) {
     const h = headings[idx];
     if (h.level > maxLevel) continue;
-    let endLine = doc.lines;
+    let endLine = texts.length;
     for (let next = idx + 1; next < headings.length; next++) {
       if (headings[next].level <= h.level) {
         endLine = headings[next].lineNo - 1;
         break;
       }
     }
-    while (endLine > h.lineNo && !doc.line(endLine).text.trim()) {
+    while (endLine > h.lineNo && !texts[endLine - 1].trim()) {
       endLine--;
     }
     if (endLine > h.lineNo) {
       ranges.set(h.lineNo, {
-        from: doc.line(h.lineNo).to,
-        to: doc.line(endLine).to,
+        from: lineEnd(h.lineNo),
+        to: lineEnd(endLine),
         level: h.level,
       });
     }
@@ -79,6 +82,25 @@ function buildHeadingFoldTable(doc, maxLevel = 3) {
   const table = { ranges, headings };
   byLevel.set(maxLevel, table);
   return table;
+}
+
+/** 单行纯文本编辑快路径：按 ChangeSet O(K) 平移已缓存章节折叠区间。 */
+export function mapCachedFoldTable(oldDoc, newDoc, changes) {
+  const prevByLevel = foldTableCache.get(oldDoc);
+  if (!prevByLevel) return;
+  const mappedByLevel = new Map();
+  for (const [maxLevel, entry] of prevByLevel) {
+    const ranges = new Map();
+    for (const [lineNo, r] of entry.ranges) {
+      ranges.set(lineNo, {
+        from: changes.mapPos(r.from, 1),
+        to: changes.mapPos(r.to, 1),
+        level: r.level,
+      });
+    }
+    mappedByLevel.set(maxLevel, { ranges, headings: entry.headings });
+  }
+  foldTableCache.set(newDoc, mappedByLevel);
 }
 
 /** CodeMirror `doc` 版本：返回 `{ from, to }` 字符区间或 `null`。 */

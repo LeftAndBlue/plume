@@ -106,11 +106,16 @@ export const codeHorizontalScroll = ViewPlugin.fromClass(
       view.contentDOM.addEventListener('scroll', this.onContentScroll, true);
       view.dom.addEventListener('wheel', this.onWheel, { passive: false });
 
+      this._docEl = typeof document !== 'undefined' ? document.documentElement : null;
+      this._wrapOff = this._docEl?.dataset?.codeWrap === '0';
       this.attrObserver =
-        typeof MutationObserver !== 'undefined'
-          ? new MutationObserver(() => this.scheduleSync())
+        typeof MutationObserver !== 'undefined' && this._docEl
+          ? new MutationObserver(() => {
+              this._wrapOff = this._docEl?.dataset?.codeWrap === '0';
+              this.scheduleSync();
+            })
           : null;
-      this.attrObserver?.observe(document.documentElement, {
+      this.attrObserver?.observe(this._docEl, {
         attributes: true,
         attributeFilter: ['data-code-wrap', 'data-code-ln'],
       });
@@ -132,7 +137,12 @@ export const codeHorizontalScroll = ViewPlugin.fromClass(
     }
 
     isWrapOff() {
-      return document.documentElement?.dataset?.codeWrap === '0';
+      const docEl = typeof document !== 'undefined' ? document.documentElement : null;
+      if (docEl !== this._docEl || !this.attrObserver) {
+        this._docEl = docEl;
+        this._wrapOff = docEl?.dataset?.codeWrap === '0';
+      }
+      return this._wrapOff;
     }
 
     applyBlockScroll(block, rawLeft, sourceEl) {

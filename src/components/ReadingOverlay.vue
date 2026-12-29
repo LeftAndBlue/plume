@@ -1,29 +1,64 @@
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import {
+  AArrowDown,
+  AArrowUp,
   ArrowUp,
-  FileInput,
-  FilePlus2,
-  FolderOpen,
+  FoldHorizontal,
   Palette,
   Pin,
   PinOff,
-  Save,
+  RefreshCw,
   SaveAll,
   Search,
   SlidersHorizontal,
+  UnfoldHorizontal,
 } from 'lucide-vue-next';
 import { useShellStore } from '../stores/shell.js';
+import { getAppearance, stepPageWidth } from '../editor/theme.js';
+import { FONT_SIZE_MAX, FONT_SIZE_MIN } from '../editor/jump-history.js';
 import { t } from '../i18n.js';
 
 const shell = useShellStore();
-const progress = ref(0);
+const showProgress = ref(false);
+const progressFillEl = ref(null);
 const showBackTop = ref(false);
 const tocHovered = ref(false);
 const tocList = ref(null);
 const quickHovered = ref(false);
 const quickPinned = ref(false);
 const isTyping = ref(false);
+const appearance = ref(getAppearance());
+
+function syncAppearance() {
+  appearance.value = getAppearance();
+}
+
+const fontSize = computed(() => appearance.value.fontSize || 16);
+const pageWidth = computed(() => appearance.value.pageWidth || 'standard');
+const contentPct = computed(() => appearance.value.contentPct || 72);
+const canNarrowWidth = computed(() =>
+  pageWidth.value === 'custom' ? contentPct.value > 58 : pageWidth.value !== 'narrow',
+);
+const canWidenWidth = computed(() =>
+  pageWidth.value === 'custom' ? contentPct.value < 100 : pageWidth.value !== 'full',
+);
+const widthLabel = computed(() => {
+  const pw = pageWidth.value;
+  if (pw === 'narrow' || pw === 'standard' || pw === 'wide' || pw === 'full') {
+    return t(`overlay.widthShort.${pw}`);
+  }
+  return `${contentPct.value}%`;
+});
+
+function changePageWidth(delta) {
+  const next = stepPageWidth(pageWidth.value, contentPct.value, delta);
+  runQuickCmd(`appearance:width:${next}`);
+}
+
+function resetPageWidth() {
+  runQuickCmd('appearance:width:standard');
+}
 
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'AltGraph']);
 let typingTimer = 0;
@@ -92,12 +127,15 @@ function syncScroll() {
   if (!scrollerEl) return;
   const max = scrollerEl.scrollHeight - scrollerEl.clientHeight;
   if (max <= 40) {
-    progress.value = 0;
+    if (progressFillEl.value) progressFillEl.value.style.transform = 'scaleX(0)';
+    showProgress.value = false;
     showBackTop.value = false;
     return;
   }
   const top = scrollerEl.scrollTop;
-  progress.value = Math.max(0, Math.min(1, top / max));
+  const pct = Math.max(0, Math.min(1, top / max));
+  if (progressFillEl.value) progressFillEl.value.style.transform = `scaleX(${pct})`;
+  showProgress.value = pct > 0.005;
   showBackTop.value = top > 360;
 }
 
@@ -131,6 +169,7 @@ onMounted(() => {
     mainEl = main;
     main.addEventListener('pointermove', onMainPointerMove, { passive: true });
   }
+  document.addEventListener('appearance-change', syncAppearance);
 });
 
 onBeforeUnmount(() => {
@@ -142,6 +181,7 @@ onBeforeUnmount(() => {
     editorHostEl.removeEventListener('input', onEditorInput);
   }
   if (mainEl) mainEl.removeEventListener('pointermove', onMainPointerMove);
+  document.removeEventListener('appearance-change', syncAppearance);
   observer?.disconnect();
 });
 
@@ -194,7 +234,8 @@ watch(tocHovered, (open) => {
 watch(
   () => shell.path,
   () => {
-    progress.value = 0;
+    if (progressFillEl.value) progressFillEl.value.style.transform = 'scaleX(0)';
+    showProgress.value = false;
     showBackTop.value = false;
     nextTick(() => {
       syncScroll();
@@ -213,8 +254,8 @@ watch(
 
 <template>
   <!-- 顶部 1.5px 极细阅读进度条 -->
-  <div class="reading-progress" :class="{ 'is-visible': progress > 0.005, 'is-typing': isTyping }" aria-hidden="true">
-    <div class="reading-progress-fill" :style="{ transform: `scaleX(${progress})` }"></div>
+  <div class="reading-progress" :class="{ 'is-visible': showProgress, 'is-typing': isTyping }" aria-hidden="true">
+    <div ref="progressFillEl" class="reading-progress-fill" style="transform: scaleX(0)"></div>
   </div>
 
   <!-- 编辑器顶部右侧悬浮快捷操作胶囊（默认收起，悬停或固定时展开） -->
@@ -241,90 +282,128 @@ watch(
     <div class="floating-quickbar-items">
       <div class="floating-quickbar-inner">
         <button
-        type="button"
-        class="floating-quickbar-btn"
-        :title="t('menu.new')"
-        :aria-label="t('menu.new')"
-        @mousedown.prevent
-        @click="runQuickCmd('new')"
-      >
-        <FilePlus2 :size="13" :stroke-width="1.9" />
-      </button>
-      <button
-        type="button"
-        class="floating-quickbar-btn"
-        :title="t('menu.open')"
-        :aria-label="t('menu.open')"
-        @mousedown.prevent
-        @click="runQuickCmd('open')"
-      >
-        <FileInput :size="13" :stroke-width="1.9" />
-      </button>
-      <button
-        type="button"
-        class="floating-quickbar-btn"
-        :title="t('menu.openFolder')"
-        :aria-label="t('menu.openFolder')"
-        @mousedown.prevent
-        @click="runQuickCmd('open-folder')"
-      >
-        <FolderOpen :size="13" :stroke-width="1.9" />
-      </button>
-      <button
-        type="button"
-        class="floating-quickbar-btn"
-        :title="t('menu.quickOpen')"
-        :aria-label="t('menu.quickOpen')"
-        @mousedown.prevent
-        @click="runQuickCmd('quick-open')"
-      >
-        <Search :size="13" :stroke-width="1.9" />
-      </button>
-      <button
-        type="button"
-        class="floating-quickbar-btn"
-        :class="{ 'is-on': shell.dirty }"
-        :title="t('menu.save')"
-        :aria-label="t('menu.save')"
-        @mousedown.prevent
-        @click="runQuickCmd('save')"
-      >
-        <Save :size="13" :stroke-width="1.9" />
-      </button>
-      <button
-        type="button"
-        class="floating-quickbar-btn"
-        :title="t('menu.saveAs')"
-        :aria-label="t('menu.saveAs')"
-        @mousedown.prevent
-        @click="runQuickCmd('save-as')"
-      >
-        <SaveAll :size="13" :stroke-width="1.9" />
-      </button>
-      <span class="floating-quickbar-sep" aria-hidden="true"></span>
-      <button
-        type="button"
-        class="floating-quickbar-btn"
-        :title="t('menu.theme')"
-        :aria-label="t('menu.theme')"
-        @mousedown.prevent
-        @click="runQuickCmd('settings')"
-      >
-        <Palette :size="13" :stroke-width="1.9" />
-      </button>
-      <button
-        type="button"
-        class="floating-quickbar-btn"
-        :class="{ 'is-on': quickPinned }"
-        :aria-pressed="quickPinned"
-        :title="quickPinned ? t('overlay.quickBarUnpin') : t('overlay.quickBarPin')"
-        :aria-label="quickPinned ? t('overlay.quickBarUnpin') : t('overlay.quickBarPin')"
-        @mousedown.prevent
-        @click="quickPinned = !quickPinned"
-      >
-        <PinOff v-if="quickPinned" :size="12" :stroke-width="1.9" />
-        <Pin v-else :size="12" :stroke-width="1.9" />
-      </button>
+          type="button"
+          class="floating-quickbar-btn"
+          :title="t('menu.quickOpen')"
+          :aria-label="t('menu.quickOpen')"
+          @mousedown.prevent
+          @click="runQuickCmd('quick-open')"
+        >
+          <Search :size="13" :stroke-width="1.9" />
+        </button>
+        <button
+          type="button"
+          class="floating-quickbar-btn"
+          :title="t('menu.saveAs')"
+          :aria-label="t('menu.saveAs')"
+          @mousedown.prevent
+          @click="runQuickCmd('save-as')"
+        >
+          <SaveAll :size="13" :stroke-width="1.9" />
+        </button>
+        <span class="floating-quickbar-sep" aria-hidden="true"></span>
+        <div class="floating-quickbar-stepper" role="group" :aria-label="t('palette.zoomReset')">
+          <button
+            type="button"
+            class="floating-quickbar-btn"
+            :disabled="fontSize <= FONT_SIZE_MIN"
+            :title="t('palette.zoomOut')"
+            :aria-label="t('palette.zoomOut')"
+            @mousedown.prevent
+            @click="runQuickCmd('zoom-out')"
+          >
+            <AArrowDown :size="13" :stroke-width="1.9" />
+          </button>
+          <button
+            type="button"
+            class="floating-quickbar-val"
+            :title="t('palette.zoomReset')"
+            :aria-label="t('palette.zoomReset')"
+            @mousedown.prevent
+            @click="runQuickCmd('zoom-reset')"
+          >
+            {{ fontSize }}
+          </button>
+          <button
+            type="button"
+            class="floating-quickbar-btn"
+            :disabled="fontSize >= FONT_SIZE_MAX"
+            :title="t('palette.zoomIn')"
+            :aria-label="t('palette.zoomIn')"
+            @mousedown.prevent
+            @click="runQuickCmd('zoom-in')"
+          >
+            <AArrowUp :size="13" :stroke-width="1.9" />
+          </button>
+        </div>
+        <div class="floating-quickbar-stepper" role="group" :aria-label="t('themeMenu.width')">
+          <button
+            type="button"
+            class="floating-quickbar-btn"
+            :disabled="!canNarrowWidth"
+            :title="t('overlay.quickWidthNarrow')"
+            :aria-label="t('overlay.quickWidthNarrow')"
+            @mousedown.prevent
+            @click="changePageWidth(-1)"
+          >
+            <FoldHorizontal :size="13" :stroke-width="1.9" />
+          </button>
+          <button
+            type="button"
+            class="floating-quickbar-val"
+            :title="t('overlay.quickWidthReset')"
+            :aria-label="t('overlay.quickWidthReset')"
+            @mousedown.prevent
+            @click="resetPageWidth()"
+          >
+            {{ widthLabel }}
+          </button>
+          <button
+            type="button"
+            class="floating-quickbar-btn"
+            :disabled="!canWidenWidth"
+            :title="t('overlay.quickWidthWiden')"
+            :aria-label="t('overlay.quickWidthWiden')"
+            @mousedown.prevent
+            @click="changePageWidth(1)"
+          >
+            <UnfoldHorizontal :size="13" :stroke-width="1.9" />
+          </button>
+        </div>
+        <span class="floating-quickbar-sep" aria-hidden="true"></span>
+        <button
+          type="button"
+          class="floating-quickbar-btn"
+          :title="t('menu.theme')"
+          :aria-label="t('menu.theme')"
+          @mousedown.prevent
+          @click="runQuickCmd('settings')"
+        >
+          <Palette :size="13" :stroke-width="1.9" />
+        </button>
+        <button
+          type="button"
+          class="floating-quickbar-btn"
+          :title="t('menu.checkUpdate')"
+          :aria-label="t('menu.checkUpdate')"
+          @mousedown.prevent
+          @click="runQuickCmd('check-update')"
+        >
+          <RefreshCw :size="13" :stroke-width="1.9" />
+        </button>
+        <button
+          type="button"
+          class="floating-quickbar-btn"
+          :class="{ 'is-on': quickPinned }"
+          :aria-pressed="quickPinned"
+          :title="quickPinned ? t('overlay.quickBarUnpin') : t('overlay.quickBarPin')"
+          :aria-label="quickPinned ? t('overlay.quickBarUnpin') : t('overlay.quickBarPin')"
+          @mousedown.prevent
+          @click="quickPinned = !quickPinned"
+        >
+          <PinOff v-if="quickPinned" :size="12" :stroke-width="1.9" />
+          <Pin v-else :size="12" :stroke-width="1.9" />
+        </button>
       </div>
     </div>
   </div>

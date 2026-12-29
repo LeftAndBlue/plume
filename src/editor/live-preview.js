@@ -1137,17 +1137,27 @@ export const livePreview = ViewPlugin.fromClass(
       this._lastFocusKey = '';
       this._screenWindow = null;
       this._view = view;
+      this._focusMode = typeof document !== 'undefined' && !!document.body?.classList?.contains('focus-mode');
+      this._focusObserver =
+        typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && document.body
+          ? new MutationObserver(() => {
+              this._focusMode = !!document.body?.classList?.contains('focus-mode');
+            })
+          : null;
+      this._focusObserver?.observe(document.body, {
+        attributes: true,
+        attributeFilter: ['class'],
+      });
       const r = buildInline(view, this._screenWindow);
       this.decorations = r.deco;
       this.outerDeco = r.outerDeco;
       this.atomics = r.atomic;
       this._syncLargeDocViewport(view);
       this._scheduleFocusSync = () => {
-        if (this._focusRaf) return;
-        if (typeof document === 'undefined' || !document.body?.classList?.contains('focus-mode')) return;
+        if (this._focusRaf || !this._focusMode) return;
         this._focusRaf = requestAnimationFrame(() => {
           this._focusRaf = 0;
-          if (!view.dom.isConnected || !document.body?.classList?.contains('focus-mode')) return;
+          if (!view.dom.isConnected || !this._focusMode) return;
           const sc = view.scrollDOM;
           if (!sc || sc.clientHeight <= 0) return;
           let win = null;
@@ -1172,7 +1182,7 @@ export const livePreview = ViewPlugin.fromClass(
         });
       };
       this._onFocusScroll = () => {
-        if (typeof document === 'undefined' || !document.body?.classList?.contains('focus-mode')) return;
+        if (!this._focusMode) return;
         this._scheduleFocusSync();
       };
       view.scrollDOM?.addEventListener('scroll', this._onFocusScroll, { passive: true });
@@ -1181,6 +1191,7 @@ export const livePreview = ViewPlugin.fromClass(
     destroy() {
       if (this._focusRaf) cancelAnimationFrame(this._focusRaf);
       this._view?.scrollDOM?.removeEventListener('scroll', this._onFocusScroll);
+      this._focusObserver?.disconnect();
     }
     _syncLargeDocViewport(view) {
       const doc = view.state.doc;
@@ -1212,7 +1223,8 @@ export const livePreview = ViewPlugin.fromClass(
       // 解析完成后 CM 会发一个仅更新 syntaxTree 的空变更事务，这里必须重算装饰，否则样式会停留在半解析状态。
       const treeChanged = syntaxTree(u.startState) !== syntaxTree(u.state);
       if (u.docChanged || u.selectionSet || u.viewportChanged || u.focusChanged || u.heightChanged || treeChanged || forced || focusOnly) {
-        const inFocus = typeof document !== 'undefined' && !!document.body?.classList?.contains('focus-mode');
+        this._focusMode = typeof document !== 'undefined' && !!document.body?.classList?.contains('focus-mode');
+        const inFocus = this._focusMode;
         if (inFocus) {
           if (u.docChanged) this._screenWindow = null;
           const fr = computeFocusRange(u.view, u.state, null, this._screenWindow);

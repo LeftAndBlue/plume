@@ -2247,6 +2247,46 @@ body.alt-mode .mb-mnemonic {
   background: var(--border);
 }
 
+.floating-quickbar-stepper {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--hover-bg) 56%, transparent);
+}
+
+.floating-quickbar-stepper .floating-quickbar-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.floating-quickbar-val {
+  flex: 0 0 auto;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 5px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.floating-quickbar-val:hover {
+  background: var(--hover-bg);
+}
+
 @media (max-width: 680px) {
   .floating-quickbar {
     display: none;

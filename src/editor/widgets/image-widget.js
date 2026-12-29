@@ -509,6 +509,18 @@ function rememberImageHeight(key, h) {
   }
 }
 
+function resolveWidgetFrom(view, wrap, fallback) {
+  if (typeof view?.posAtDOM === 'function' && wrap?.isConnected) {
+    try {
+      const pos = view.posAtDOM(wrap);
+      if (typeof pos === 'number' && pos >= 0) return pos;
+    } catch {
+      /* fallback */
+    }
+  }
+  return Number(wrap?.dataset?.from ?? fallback);
+}
+
 export class ImageWidget extends WidgetType {
   constructor(src, alt, title, from, to, inline, base, editing = false, width = '', align = '', attrs = '') {
     super();
@@ -602,10 +614,22 @@ export class ImageWidget extends WidgetType {
     });
 
     let toolbar = null;
-    const curImageRange = () => ({
-      from: Number(wrap.dataset.from ?? this.from),
-      to: Number(wrap.dataset.to ?? this.to),
-    });
+    const curImageRange = () => {
+      const dataFrom = Number(wrap.dataset.from ?? this.from);
+      const dataTo = Number(wrap.dataset.to ?? this.to);
+      let curFrom = resolveWidgetFrom(view, wrap, this.from);
+      if (curFrom === dataFrom) return { from: dataFrom, to: dataTo };
+      const syntaxLen = Math.max(0, dataTo - dataFrom);
+      const doc = view?.state?.doc;
+      if (!this.inline && doc && curFrom >= 0 && curFrom < doc.length) {
+        const line = doc.lineAt(curFrom);
+        if (curFrom === line.from) {
+          const lead = /^([ \t]*)/.exec(line.text)?.[1].length || 0;
+          if (lead > 0 && curFrom + lead + syntaxLen <= line.to) curFrom += lead;
+        }
+      }
+      return { from: curFrom, to: curFrom + syntaxLen };
+    };
     const patchImageSyntax = (patch) => {
       if (view.state.readOnly) return;
       const doc = view.state.doc;
@@ -774,8 +798,7 @@ export class ImageWidget extends WidgetType {
         sizeTip.hidden = true;
         if (nextW === startW || view.state.readOnly) return;
         const doc = view.state.doc;
-        const curFrom = Number(wrap.dataset.from ?? this.from);
-        const curTo = Number(wrap.dataset.to ?? this.to);
+        const { from: curFrom, to: curTo } = curImageRange();
         if (curFrom < 0 || curTo > doc.length) return;
         const raw = doc.sliceString(curFrom, curTo);
         const updated = updateImageWidthAttr(raw, nextW);
@@ -825,10 +848,7 @@ export class ImageWidget extends WidgetType {
         busy = true;
         view.dispatch(spec);
       };
-      const curRange = () => ({
-        from: Number(wrap.dataset.from ?? this.from),
-        to: Number(wrap.dataset.to ?? this.to),
-      });
+      const curRange = curImageRange;
       const removeImage = () => {
         if (view.state.readOnly) return;
         const doc = view.state.doc;
@@ -949,8 +969,7 @@ export class ImageWidget extends WidgetType {
       e.preventDefault();
       e.stopPropagation();
       if (this.editing || view.state.readOnly) return;
-      const curFrom = Number(wrap.dataset.from ?? this.from);
-      const curTo = Number(wrap.dataset.to ?? this.to);
+      const { from: curFrom, to: curTo } = curImageRange();
       const anchor = Math.min(curFrom + 2, Math.max(curFrom, Math.min(curTo - 1, view.state.doc.length)));
       // 行内图片没有浮层输入框：直接将光标放进语法内部展开源码；块级图片进入上方语法编辑栏。
       view.dispatch({

@@ -188,17 +188,26 @@ export class MermaidWidget extends WidgetType {
     el.textContent = '正在绘制图表…';
     el.addEventListener('mousedown', onFallbackMouseDown);
 
-    enqueueMermaidRender(this.code, cfg)
-      .then((svg) => {
-        if (!el.isConnected) return;
-        mountSvg(svg);
-      })
-      .catch((err) => {
-        if (!el.isConnected) return;
-        el.classList.add('is-broken');
-        el.textContent = '图表没有画出来（点击编辑源码）：' + (err && err.message ? err.message : err);
-        view.requestMeasure?.();
-      });
+    // 未命中缓存时延迟 120ms 再入队渲染，避免快速滚动掠过图表时在主线程触发大量无用绘制
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (cancelled || !el.isConnected) return;
+      enqueueMermaidRender(this.code, cfg)
+        .then((svg) => {
+          if (cancelled || !el.isConnected) return;
+          mountSvg(svg);
+        })
+        .catch((err) => {
+          if (cancelled || !el.isConnected) return;
+          el.classList.add('is-broken');
+          el.textContent = '图表没有画出来（点击编辑源码）：' + (err && err.message ? err.message : err);
+          view.requestMeasure?.();
+        });
+    }, 120);
+    mermaidCleanups.set(el, () => {
+      cancelled = true;
+      clearTimeout(timer);
+    });
     return el;
   }
   destroy(dom) {

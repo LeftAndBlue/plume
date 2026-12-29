@@ -121,7 +121,7 @@ import {
 } from '../src/editor/widgets/mermaid-viewer.js';
 import { buildInline, blockDecorations, blockDecorationStats, blockViewportField, computeFocusRange, livePreview, sourceModeField } from '../src/editor/live-preview.js';
 import { shouldExpandTableSource } from '../src/editor/block-decorations.js';
-import { computeMeasureMax } from '../src/editor/theme.js';
+import { computeMeasureMax, stepPageWidth } from '../src/editor/theme.js';
 import { getCodeFences } from '../src/editor/code-fences.js';
 import { slugify } from '../src/editor/slugify.js';
 import { canonicalLanguage, codeLanguages, languageCatalog } from '../src/editor/code-languages.js';
@@ -6022,10 +6022,26 @@ test('Issue #8：顶部右侧悬浮快捷栏配置持久化、视图开关与无
   const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src');
   const overlay = fs.readFileSync(path.join(dir, 'components/ReadingOverlay.vue'), 'utf8');
   assert.ok(overlay.includes('floating-quickbar'));
-  for (const cmd of ['new', 'open', 'open-folder', 'quick-open', 'save', 'save-as', 'settings']) {
+  for (const cmd of ['quick-open', 'save-as', 'zoom-out', 'zoom-reset', 'zoom-in', 'settings', 'check-update']) {
     assert.ok(overlay.includes(`runQuickCmd('${cmd}')`), `悬浮快捷栏应包含命令 ${cmd}`);
   }
+  assert.ok(overlay.includes('appearance:width:'), '悬浮快捷栏应包含版心宽度切换命令');
+  for (const removed of ['new', 'open', 'open-folder', 'save']) {
+    assert.equal(overlay.includes(`runQuickCmd('${removed}')`), false, `悬浮快捷栏不应再包含冗余命令 ${removed}`);
+  }
   assert.ok(overlay.includes('@mousedown.prevent'));
+
+  // 版心宽度步进纯函数契约：预设档位边界与自定义百分比过渡
+  assert.equal(stepPageWidth('narrow', 58, -1), 'narrow');
+  assert.equal(stepPageWidth('narrow', 58, 1), 'standard');
+  assert.equal(stepPageWidth('standard', 72, 1), 'wide');
+  assert.equal(stepPageWidth('wide', 84, 1), 'full');
+  assert.equal(stepPageWidth('full', 100, 1), 'full');
+  assert.equal(stepPageWidth('full', 100, -1), 'wide');
+  assert.equal(stepPageWidth('custom', 65, 1), 'standard');
+  assert.equal(stepPageWidth('custom', 65, -1), 'narrow');
+  assert.equal(stepPageWidth('custom', 90, 1), 'full');
+  assert.equal(stepPageWidth('custom', 90, -1), 'wide');
 });
 
 test('Issue #11：多标签禁止压缩宽度，溢出显示左右滑动箭头且新建按钮常驻右侧', () => {
@@ -7368,11 +7384,11 @@ test('主界面克制降噪与设置页重构：表面分层、4级按钮、Acti
   assert.ok(imagePageSlice.includes('makeDangerFooter('), '图片页应隔离清理未引用图片到底部危险区');
   assert.ok(chromeCss.includes('.menu-danger-footer'), 'chrome.css 应定义 .menu-danger-footer 样式');
 
-  // 4. 主界面降噪：状态栏静息降权 + ReadingOverlay 打字淡出（且保留全部 7 个快捷命令）
+  // 4. 主界面降噪：状态栏静息降权 + ReadingOverlay 打字淡出（保留精简后的核心快捷命令）
   assert.ok(statusCss.includes('#statusbar > *') && statusCss.includes('.st-save-error') && statusCss.includes('.st-read-pill'));
   assert.ok(overlayVue.includes('isTyping') && overlayVue.includes("'is-typing': isTyping"));
   assert.ok(overlayVue.includes('@mousedown.prevent'));
-  for (const cmd of ['new', 'open', 'open-folder', 'quick-open', 'save', 'save-as', 'settings']) {
+  for (const cmd of ['quick-open', 'save-as', 'zoom-out', 'zoom-reset', 'zoom-in', 'settings', 'check-update']) {
     assert.ok(overlayVue.includes(`runQuickCmd('${cmd}')`), `ReadingOverlay 应保留快捷命令 ${cmd}`);
   }
 
@@ -7729,4 +7745,563 @@ test('computeMeasureMax 连续单调映射，宽屏滑块无死区与断崖', ()
     );
   }
   assert.equal(parseFloat(computeMeasureMax(90, 'custom')) - parseFloat(computeMeasureMax(88, 'custom')), 2);
+});
+
+// ---------------- 全文扫描器特征化快照（行索引重构前后的行为契约） ----------------
+import { createHash as pinCreateHash } from 'node:crypto';
+import { scanFrontMatter as pinScanFrontMatter } from '../src/editor/rich-doc.js';
+
+const PIN_MAIN = [
+  '---',
+  'title: Pin',
+  'tags: a, b',
+  '# comment: skipped',
+  '---',
+  '',
+  '[toc]',
+  '',
+  '# ATX One',
+  'Setext One',
+  '==========',
+  '',
+  'Setext Two',
+  '----------',
+  '',
+  '## C# heading ##',
+  '',
+  '| a | b |',
+  '|---|:-:|',
+  '| 1 | 2 |',
+  '',
+  '| x \\| y | `p|q` |',
+  '| --- | ---: |',
+  '| r | s |',
+  '',
+  '| t | u |',
+  '',
+  'no | outer',
+  '--- | ---',
+  'c | d',
+  '',
+  '```js',
+  'const a = 1;',
+  '# not a heading',
+  '```',
+  '',
+  '~~~',
+  'tilde | not | table',
+  '--- | --- | ---',
+  '~~~',
+  '',
+  '````md',
+  '```py',
+  'x = 1',
+  '```',
+  '````',
+  '',
+  '```',
+  'orphan text',
+  '',
+  '```python',
+  'print(1)',
+  '```',
+  '',
+  '```mermaid',
+  'graph TD; A-->B',
+  '```',
+  '',
+  '$$E=mc^2$$',
+  '',
+  '$$',
+  'a+b',
+  '\\frac{1}{2}',
+  '$$',
+  '',
+  '[^n1]: footnote text',
+  '',
+  '![alt](img.png)',
+  '',
+  '![w](a.png "title"){width=50% align=center}',
+  '',
+  '<img src="x.png" alt="h" width="300">',
+  '',
+  '<details>',
+  '<summary>Sum</summary>',
+  '',
+  'Body',
+  '</details>',
+  '',
+  '<div class="page-break"></div>',
+  '<!-- pagebreak -->',
+  '',
+  'para',
+  '---',
+  '',
+  '***',
+  'text',
+  '- - -',
+  '',
+  '### Deep',
+  '#### Deeper',
+  '##### Deepest',
+  '',
+  '',
+  '```js',
+  'const broken = 1;',
+  '``',
+  '```go',
+  'func main() {}',
+  '```',
+  '',
+  '# Last',
+  '$$',
+  'unclosed math',
+].join('\n');
+
+const PIN_CORPUS = {
+  main: PIN_MAIN,
+  unclosedFence: '# A\n\n```rust\nfn x() {}\n# not heading\n| a | b |\n|---|---|\n',
+  unclosedMath: 'intro\n$$\nx\n\n| a | b |\n|---|---|\n| 1 | 2 |\n',
+  mathAroundFence: '$$\n```\nx\n```\n$$\n\n## H\ntext\n',
+  orphanClose: '```\n\n```cs\nvar x;\n```\n\n## After\nbody\n',
+  frontMatterUnclosed: '---\na: 1\nb: 2\n\n# H1\n',
+  frontMatterDots: '---\na: 1\n...\nSetext\n---\n',
+  setextVsHr: 'para\n---\n\n---\n\n- item\n---\n\n> quote\n===\n',
+  empty: '',
+};
+
+const PIN_REAL_FILE = 'C:\\Users\\15975\\Desktop\\RabbitMQ详细教程.md';
+const PIN_INSERTS = ['x', '|', '`', '$', '#', '-', '\n', '~', '=', '>', ' ', ':', '\n'];
+
+function pinRandom(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const pinLine = (line) => line && { number: line.number, from: line.from, to: line.to, text: line.text };
+const pinFence = (fence) => fence && { ...fence, line: pinLine(fence.line) };
+const pinBlock = (block) => ({ ...block, open: pinFence(block.open), close: pinFence(block.close) });
+// KaTeX 是否就绪、DOM 主题、文档基址来自运行环境而非扫描结果，会被前面的用例改掉，不进快照。
+// 单行纯文本编辑快路径复用块级 Widget 实例（CM6 的 Decoration 区间 it.from/it.to 会随 ChangeSet 实时平移，
+// Widget 交互通过 posAtDOM / 行号实时解析位置），因此快照只锁定 Decoration 区间、Widget 内容与 5 套扫描器区间。
+const PIN_ENV_KEYS = new Set(['texReady', 'themeConfig', 'theme', 'base', 'from', 'to', 'pos']);
+const pinReplacer = (key, value) => (typeof value === 'function' || PIN_ENV_KEYS.has(key) ? undefined : value);
+
+function pinDecos(state) {
+  const out = [];
+  for (const it = state.field(blockDecorations).iter(); it.value; it.next()) {
+    const spec = it.value.spec;
+    out.push({
+      from: it.from,
+      to: it.to,
+      block: !!spec.block,
+      side: spec.side ?? null,
+      widget: spec.widget ? spec.widget.constructor.name : null,
+      props: spec.widget ? JSON.parse(JSON.stringify(spec.widget, pinReplacer)) : null,
+    });
+  }
+  return out;
+}
+
+function pinScans(state) {
+  const doc = state.doc;
+  const fold = [];
+  for (let n = 1; n <= doc.lines; n++) {
+    const r3 = computeHeadingFoldRange(doc, n);
+    if (r3) fold.push([n, 3, r3.from, r3.to]);
+    const r6 = computeHeadingFoldRange(doc, n, 6);
+    if (r6) fold.push([n, 6, r6.from, r6.to]);
+  }
+  return {
+    tables: scanTables(doc),
+    frontMatter: pinScanFrontMatter(doc),
+    fences: getCodeFences(state).map(pinBlock),
+    outline: buildOutline(state),
+    fold,
+  };
+}
+
+/** 对一段文本做 steps 次确定性单字符编辑，逐步把扫描结果与块装饰写入摘要。 */
+function pinDigest(text, { seed, steps, perLineCursor, extensions = [] }) {
+  const hash = pinCreateHash('sha256');
+  const put = (label, value) => hash.update(label + '\u0000' + JSON.stringify(value) + '\u0000');
+  const rand = pinRandom(seed);
+  let state = EditorState.create({ doc: text, selection: { anchor: 0 }, extensions: [blockDecorations, ...extensions] });
+  put('init', { scans: pinScans(state), decos: pinDecos(state) });
+  if (perLineCursor) {
+    for (let n = 1; n <= state.doc.lines; n++) {
+      state = state.update({ selection: { anchor: state.doc.line(n).from } }).state;
+      put(`cursor@${n}`, pinDecos(state));
+    }
+  }
+  for (let s = 0; s < steps; s++) {
+    const len = state.doc.length;
+    const pos = Math.floor(rand() * (len + 1));
+    const del = rand() < 0.2 && pos < len;
+    const insert = del ? '' : PIN_INSERTS[Math.floor(rand() * PIN_INSERTS.length)];
+    const changes = del ? { from: pos, to: pos + 1 } : { from: pos, insert };
+    state = state.update({ changes, selection: { anchor: pos + insert.length } }).state;
+    put(`edit${s}`, { scans: pinScans(state), decos: pinDecos(state) });
+    const away = Math.floor(rand() * (state.doc.length + 1));
+    state = state.update({ selection: { anchor: away } }).state;
+    put(`away${s}`, pinDecos(state));
+  }
+  return hash.digest('hex').slice(0, 16);
+}
+
+/** 不带 iterLines 的测试替身文档，锁住扫描器对 doc.line(n) 回退路径的行为。 */
+function pinMockDigest(text) {
+  const doc = makeMockDoc(text);
+  const state = { doc };
+  const fold = [];
+  for (let n = 1; n <= doc.lines; n++) {
+    const r = computeHeadingFoldRange(doc, n);
+    if (r) fold.push([n, r.from, r.to]);
+  }
+  const snapshot = {
+    tables: scanTables(doc),
+    frontMatter: pinScanFrontMatter(doc),
+    fences: getCodeFences(state).map(pinBlock),
+    outline: buildOutline(state),
+    fold,
+  };
+  return pinCreateHash('sha256').update(JSON.stringify(snapshot)).digest('hex').slice(0, 16);
+}
+
+const PIN_EXPECTED = {
+  main: '1a17ef72b2592117',
+  unclosedFence: '08f41e6ac4185a3e',
+  unclosedMath: '78fec9eaa1279240',
+  mathAroundFence: '16497e33d96c6df2',
+  orphanClose: '830ccf9027a81dd3',
+  frontMatterUnclosed: 'b7f390f3b1e6125f',
+  frontMatterDots: '355f822684d7a5a7',
+  setextVsHr: 'aa83cddd3526194c',
+  empty: '9b7a2ec2897d426d',
+};
+const PIN_EXPECTED_MOCK = {
+  main: '8e76f6443d273b0a',
+  unclosedFence: '1a458fe7008e981f',
+  unclosedMath: 'cccae2f6b5834cea',
+  mathAroundFence: '0c1d04dedd0574d5',
+  orphanClose: '52eac4a346d90372',
+  frontMatterUnclosed: 'b60f576be53d636a',
+  frontMatterDots: '7d75df2812b750ec',
+  setextVsHr: '7cf8d63e4b56d3e8',
+  empty: 'ca4717f5d0705d34',
+};
+const PIN_EXPECTED_LARGE = 'f9611f96843acee0';
+// 只在作者本机存在；内容摘要不符时整段跳过。
+const PIN_EXPECTED_REAL = { content: '4ab94b6a66709edf', output: '0e6bfec65f5ef23a' };
+
+test('全文扫描器特征化快照：表格/文首/围栏/大纲/章节折叠/块装饰在编辑序列下保持不变', () => {
+  const actual = {};
+  const actualMock = {};
+  let seed = 1;
+  for (const [name, text] of Object.entries(PIN_CORPUS)) {
+    actual[name] = pinDigest(text, { seed: seed++, steps: 30, perLineCursor: true });
+    actualMock[name] = pinMockDigest(text);
+  }
+  assert.deepEqual(actual, PIN_EXPECTED);
+  assert.deepEqual(actualMock, PIN_EXPECTED_MOCK);
+
+  // 超大文档走视口窗口分支：窗口落在文档中段，不含首行文首信息。
+  const large = Array.from({ length: 130 }, () => PIN_MAIN).join('\n\n');
+  const largeDigest = pinDigest(large, {
+    seed: 99,
+    steps: 5,
+    perLineCursor: false,
+    extensions: [blockViewportField.init(() => ({ startLine: 6000, endLine: 6400 }))],
+  });
+  assert.equal(largeDigest, PIN_EXPECTED_LARGE);
+
+  if (!fs.existsSync(PIN_REAL_FILE)) return;
+  const realText = fs.readFileSync(PIN_REAL_FILE, 'utf8').replace(/\r\n?/g, '\n');
+  const content = pinCreateHash('sha256').update(realText).digest('hex').slice(0, 16);
+  // 本地真实长文档变了就不再适用这份快照，跳过而不是误报。
+  if (content !== PIN_EXPECTED_REAL.content) return;
+  assert.equal(pinDigest(realText, { seed: 7, steps: 30, perLineCursor: false }), PIN_EXPECTED_REAL.output);
+});
+
+test('单行纯文本编辑快路径：命中复用且与全量重扫完全等价，块触发编辑必须回退全量重扫', () => {
+  const sample = [
+    '# Title',
+    '',
+    'Plain paragraph line one.',
+    'Plain paragraph line two.',
+    '',
+    '[toc]',
+    '',
+    '| colA | colB |',
+    '| --- | ---: |',
+    '| v1 | v2 |',
+    '',
+    '```js',
+    'const x = 1;',
+    '```',
+    '',
+    '![alt](pic.png)',
+    '',
+    '$$a + b$$',
+    '',
+    'Setext title',
+    '============',
+    '',
+    '## Tail Section',
+    'Tail body text.',
+  ].join('\n');
+
+  const assertMatchesFresh = (state, label) => {
+    const fresh = EditorState.create({
+      doc: state.doc.toString(),
+      selection: state.selection,
+      extensions: [blockDecorations],
+    });
+    assert.deepEqual(pinDecos(state), pinDecos(fresh), `${label}: 块级装饰区间与内容应与全量重扫一致`);
+    assert.deepEqual(pinScans(state), pinScans(fresh), `${label}: 五套扫描器输出应与全量重扫一致`);
+  };
+
+  let state = EditorState.create({ doc: sample, selection: { anchor: 0 }, extensions: [blockDecorations] });
+  // 预热所有扫描器缓存
+  pinScans(state);
+
+  // 1) 普通正文行（第 3 行、第 4 行、代码正文行第 13 行）连续单行纯文本编辑 -> 必须命中快路径且与全量扫描等价
+  for (const lineNo of [3, 4, 13, 24]) {
+    const ln = state.doc.line(lineNo);
+    state = state.update({ selection: { anchor: ln.to } }).state;
+    const before = blockDecorationStats();
+    state = state.update({
+      changes: { from: ln.to, insert: 'abc' },
+      selection: { anchor: ln.to + 3 },
+    }).state;
+    const after = blockDecorationStats();
+    assert.equal(after.computed, before.computed, `第 ${lineNo} 行纯文本插入不应触发全量重算`);
+    assert.equal(after.reused, before.reused + 1, `第 ${lineNo} 行纯文本插入应命中复用快路径`);
+    assertMatchesFresh(state, `plain-insert@line${lineNo}`);
+
+    // 代码块正文首列插入（边界 pos === codeFrom）同样命中快路径且精确
+    const lnNow = state.doc.line(lineNo);
+    const before2 = blockDecorationStats();
+    state = state.update({
+      changes: { from: lnNow.from, insert: 'z' },
+      selection: { anchor: lnNow.from + 1 },
+    }).state;
+    const after2 = blockDecorationStats();
+    assert.equal(after2.computed, before2.computed, `第 ${lineNo} 行行首纯文本插入不应触发全量重算`);
+    assert.equal(after2.reused, before2.reused + 1, `第 ${lineNo} 行行首纯文本插入应命中复用快路径`);
+    assertMatchesFresh(state, `plain-head-insert@line${lineNo}`);
+  }
+
+  // 2) 块触发字符（#, |, `, $, -, \n, <, !, [）以及 Setext 上方行、邻近敏感行 -> 绝不误命中快路径
+  const triggerCases = [
+    { name: 'heading-#', line: 3, atStart: true, insert: '# ' },
+    { name: 'table-|', line: 3, atStart: false, insert: '|' },
+    { name: 'fence-`', line: 3, atStart: true, insert: '```' },
+    { name: 'math-$', line: 3, atStart: false, insert: '$' },
+    { name: 'hr--', line: 3, atStart: true, insert: '-' },
+    { name: 'newline', line: 3, atStart: false, insert: '\n' },
+    { name: 'html-<', line: 3, atStart: false, insert: '<' },
+    { name: 'image-!', line: 3, atStart: false, insert: '!' },
+    { name: 'toc-[', line: 3, atStart: false, insert: '[' },
+    { name: 'setext-lead', line: 20, atStart: false, insert: 'x' },
+    { name: 'adjacent-to-toc', line: 5, atStart: false, insert: 'x' },
+    { name: 'first-line', line: 1, atStart: false, insert: 'x' },
+  ];
+
+  for (const tc of triggerCases) {
+    let s = EditorState.create({ doc: sample, selection: { anchor: 0 }, extensions: [blockDecorations] });
+    pinScans(s);
+    const ln = s.doc.line(tc.line);
+    const pos = tc.atStart ? ln.from : ln.to;
+    s = s.update({ selection: { anchor: pos } }).state;
+    const before = blockDecorationStats();
+    s = s.update({ changes: { from: pos, insert: tc.insert }, selection: { anchor: pos + tc.insert.length } }).state;
+    const after = blockDecorationStats();
+    assert.equal(after.computed, before.computed + 1, `${tc.name} 应回退全量重扫`);
+    assert.equal(after.reused, before.reused, `${tc.name} 不得误命中快路径`);
+    assertMatchesFresh(s, `trigger:${tc.name}`);
+  }
+});
+
+test('markdown.css 隔离 .cm-cell-editor 避免继承正文布局、滚动条槽位与宽限', () => {
+  const mdCss = fs.readFileSync(path.join(ROOT, 'src/editor/styles/markdown.css'), 'utf-8');
+
+  const hostMatch = /\.cm-cell-editor\s*\{([^}]*)\}/.exec(mdCss);
+  assert.ok(hostMatch && /contain:\s*layout style;/.test(hostMatch[1]), '.cm-cell-editor 应包含 contain: layout style');
+
+  const expandedMatch = /\.cm-cell-editor\.is-expanded\s*\{([^}]*)\}/.exec(mdCss);
+  assert.ok(
+    expandedMatch && expandedMatch[1].includes('var(--editor-active-bg, var(--bg))'),
+    '.cm-cell-editor.is-expanded 应使用 var(--editor-active-bg, var(--bg))',
+  );
+
+  const scrollerMatch = /\.cm-cell-editor\s*>\s*\.cm-editor\s*>\s*\.cm-scroller\s*\{([^}]*)\}/.exec(mdCss);
+  assert.ok(scrollerMatch, '应存在高优先级 .cm-cell-editor > .cm-editor > .cm-scroller 规则');
+  assert.ok(/scrollbar-gutter:\s*auto;/.test(scrollerMatch[1]), '.cm-cell-editor scroller 应重置 scrollbar-gutter: auto');
+  assert.ok(/justify-content:\s*flex-start;/.test(scrollerMatch[1]), '.cm-cell-editor scroller 应重置 justify-content: flex-start');
+
+  const contentMatch = /\.cm-cell-editor\s*>\s*\.cm-editor\s*>\s*\.cm-scroller\s*>\s*\.cm-content\s*\{([^}]*)\}/.exec(mdCss);
+  assert.ok(contentMatch, '应存在高优先级 .cm-cell-editor > .cm-editor > .cm-scroller > .cm-content 规则');
+  assert.ok(/max-width:\s*none\s*!important;/.test(contentMatch[1]), '.cm-cell-editor content 应重置 max-width: none !important');
+  assert.ok(/overflow-wrap:\s*break-word;/.test(contentMatch[1]), '.cm-cell-editor content 应设置 overflow-wrap: break-word');
+});
+
+test('openCellEditor 保留亚像素宽度、无单位 lineHeight、按需拷贝排版属性且未改动切换跳过 settle 等待', async () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevGCS = globalThis.getComputedStyle;
+
+  const appended = [];
+  const makeClassList = () => {
+    const s = new Set();
+    return {
+      add: (...ks) => ks.forEach((k) => s.add(k)),
+      remove: (...ks) => ks.forEach((k) => s.delete(k)),
+      toggle: (k, force) => {
+        const next = force === undefined ? !s.has(k) : Boolean(force);
+        if (next) s.add(k);
+        else s.delete(k);
+        return next;
+      },
+      contains: (k) => s.has(k),
+    };
+  };
+  const makeEl = (tag) => {
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      classList: makeClassList(),
+      style: {},
+      dataset: {},
+      value: '',
+      scrollHeight: 24,
+      selectionStart: 0,
+      selectionEnd: 0,
+      setAttribute() {},
+      addEventListener() {},
+      removeEventListener() {},
+      focus() {},
+      select() {},
+      setSelectionRange(a, b) {
+        this.selectionStart = a;
+        this.selectionEnd = b;
+      },
+      remove() {
+        const idx = appended.indexOf(this);
+        if (idx >= 0) appended.splice(idx, 1);
+      },
+    };
+    return el;
+  };
+
+  let curState = EditorState.create({ doc: '| 列1 | 列2 |\n| --- | --- |\n| 一 | 二 |' });
+  const fakeView = {
+    get state() {
+      return curState;
+    },
+    scrollDOM: { addEventListener() {}, removeEventListener() {} },
+    dom: { querySelectorAll: () => [] },
+    focus() {},
+    dispatch(spec) {
+      curState = curState.update(spec).state;
+    },
+  };
+
+  let mockStyle = {};
+  globalThis.document = {
+    createElement: makeEl,
+    body: {
+      appendChild: (el) => {
+        appended.push(el);
+        return el;
+      },
+    },
+    hasFocus: () => true,
+  };
+  globalThis.window = {
+    innerHeight: 900,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.getComputedStyle = () => mockStyle;
+
+  try {
+    const tbl = scanTables(curState.doc)[0];
+    const makeTd = (cell, row, col, left, width) => ({
+      tagName: 'TD',
+      classList: makeClassList(),
+      getBoundingClientRect: () => ({ left, top: 20, width, height: 32.5, bottom: 52.5 }),
+      closest: () => null,
+      _cell: {
+        row,
+        col,
+        from: cell.from,
+        to: cell.to,
+        text: cell.text,
+        raw: cell.raw,
+        tableLine: tbl.startLine,
+        tableTo: tbl.to,
+        rows: tbl.rows.length,
+        cols: tbl.cols,
+      },
+    });
+
+    const td1 = makeTd(tbl.rows[1].cells[0], 1, 0, 10.25, 383.46);
+    const td2 = makeTd(tbl.rows[1].cells[1], 1, 1, 393.71, 210.5);
+
+    mockStyle = {
+      fontFamily: 'sans-serif',
+      fontSize: '14.72px',
+      fontWeight: '400',
+      lineHeight: '23.552px',
+      letterSpacing: '0px',
+      textAlign: 'left',
+      padding: '4px 8px',
+      color: '#111',
+      borderLeftWidth: '0px',
+      borderTopWidth: '0px',
+      borderRightWidth: '0px',
+      borderBottomWidth: '0px',
+      fontFeatureSettings: '"kern" 1',
+    };
+    await openCellEditor(fakeView, td1);
+    assert.equal(appended.length, 1);
+    assert.equal(appended[0].style.lineHeight, '1.6');
+    assert.equal(appended[0].style.width, '383.46px');
+    assert.equal(appended[0].style.fontFeatureSettings, '"kern" 1');
+
+    // 未修改内容直接切换到另一格：跳过 48ms settle() 等待且省略缺失的 fontFeatureSettings
+    mockStyle = {
+      fontFamily: 'sans-serif',
+      fontSize: '14.72px',
+      fontWeight: '400',
+      lineHeight: '23.552px',
+      letterSpacing: '0px',
+      textAlign: 'left',
+      padding: '4px 8px',
+      color: '#111',
+      borderLeftWidth: '0px',
+      borderTopWidth: '0px',
+      borderRightWidth: '0px',
+      borderBottomWidth: '0px',
+    };
+    const t0 = performance.now();
+    await openCellEditor(fakeView, td2);
+    const elapsed = performance.now() - t0;
+    assert.equal(appended.length, 1);
+    assert.equal(appended[0].style.width, '210.5px');
+    assert.equal('fontFeatureSettings' in appended[0].style, false);
+    assert.ok(elapsed < 30, `未改动单元格切换应跳过 settle() 等待，实际耗时 ${elapsed.toFixed(2)}ms`);
+  } finally {
+    cancelCellEditor();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.getComputedStyle = prevGCS;
+  }
 });

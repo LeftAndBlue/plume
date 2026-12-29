@@ -187,11 +187,14 @@ const MERMAID_VAR_NAMES = [
   '--font-ui',
 ];
 
-/** 从当前文档 DOM 读取计算后的主题变量，生成实时 Mermaid 配置。 */
+let cachedMermaidThemeConfig = null;
+
+/** 从当前文档 DOM 读取计算后的主题变量，生成实时 Mermaid 配置（单次同步更新内按微任务缓存，避免多图表重复触发 getComputedStyle）。 */
 export function readCurrentMermaidThemeConfig() {
   if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') {
     return buildMermaidThemeConfig({ themeId: 'white', dark: false, vars: {} });
   }
+  if (cachedMermaidThemeConfig) return cachedMermaidThemeConfig;
   const root = document.documentElement;
   const themeId = root?.dataset?.theme || document.body?.dataset?.theme || 'white';
   const dark = document.body?.dataset?.mode === 'dark';
@@ -201,7 +204,11 @@ export function readCurrentMermaidThemeConfig() {
     const val = cs.getPropertyValue(name)?.trim();
     if (val) vars[name] = val;
   }
-  return buildMermaidThemeConfig({ themeId, dark, vars });
+  cachedMermaidThemeConfig = buildMermaidThemeConfig({ themeId, dark, vars });
+  queueMicrotask(() => {
+    cachedMermaidThemeConfig = null;
+  });
+  return cachedMermaidThemeConfig;
 }
 
 /** 从导出拼装出的 CSS 文本中提取主题变量，供 HTML/PDF/PNG 离线渲染 Mermaid。 */

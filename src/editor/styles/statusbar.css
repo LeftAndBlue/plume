@@ -173,6 +173,13 @@ body[data-mode="light"] #statusbar {
   color: var(--text);
 }
 
+/* 主/分栏编辑器设为布局边界：正文里改一个字只重排编辑器自身，不再连带侧栏、顶栏、底栏整页重排。
+   宿主高度固定为 100%，size 包含不改变尺寸；不加 paint 包含，避免裁掉溢出编辑器边界的内容。 */
+#editor-host > .cm-editor,
+#split-editor-host > .cm-editor {
+  contain: size layout;
+}
+
 .cm-editor.cm-focused {
   outline: none !important;
 }

@@ -1948,10 +1948,11 @@ body[data-mode="dark"] .cm-table-wrap th {
   overflow: hidden;
   box-shadow: none;
   box-sizing: border-box;
+  contain: layout style;
 }
 
 .cm-cell-editor.is-expanded {
-  background: var(--bg);
+  background: var(--editor-active-bg, var(--bg));
 }
 
 .cm-cell-editor.is-expanded.is-header {
@@ -1972,22 +1973,32 @@ body[data-mode="dark"] .cm-table-wrap th {
   outline: none;
 }
 
-.cm-cell-editor .cm-scroller {
+.cm-cell-editor > .cm-editor > .cm-scroller {
   overflow: hidden;
+  scrollbar-gutter: auto;
+  justify-content: flex-start;
+  overscroll-behavior: auto;
   font: inherit;
   line-height: inherit;
 }
 
-.cm-cell-editor .cm-content {
+.cm-cell-editor > .cm-editor > .cm-scroller > .cm-content {
   padding: 0 !important;
   min-height: 0 !important;
   width: 100%;
+  max-width: none !important;
   font: inherit;
+  font-feature-settings: inherit;
   line-height: inherit !important;
   letter-spacing: inherit !important;
+  text-wrap: inherit;
+  text-autospace: inherit;
+  text-spacing-trim: inherit;
+  line-break: inherit;
   color: inherit;
   caret-color: var(--caret);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: break-word;
   transition: none !important;
 }
 

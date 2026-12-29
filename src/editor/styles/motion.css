@@ -1654,6 +1654,7 @@ body.motion-ready .st-icon-task .st-task-check {
 .split-pane-btn:focus-visible,
 .floating-quickbar-trigger:focus-visible,
 .floating-quickbar-btn:focus-visible,
+.floating-quickbar-val:focus-visible,
 .floating-toc-item:focus-visible,
 .back-to-top:focus-visible,
 .plume-search-btn:focus-visible,

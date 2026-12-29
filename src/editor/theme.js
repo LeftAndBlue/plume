@@ -68,6 +68,27 @@ const WIDTH_MAP = {
   full: 100,
 };
 
+export const PAGE_WIDTH_ORDER = ['narrow', 'standard', 'wide', 'full'];
+
+export function stepPageWidth(currentWidth, currentPct, delta) {
+  const dir = delta > 0 ? 1 : delta < 0 ? -1 : 0;
+  const idx = PAGE_WIDTH_ORDER.indexOf(currentWidth);
+  if (idx >= 0) {
+    return PAGE_WIDTH_ORDER[Math.max(0, Math.min(PAGE_WIDTH_ORDER.length - 1, idx + dir))];
+  }
+  const pct = clampContentPct(currentPct, 72);
+  if (dir > 0) {
+    return PAGE_WIDTH_ORDER.find((id) => WIDTH_MAP[id] > pct) || 'full';
+  }
+  if (dir < 0) {
+    for (let i = PAGE_WIDTH_ORDER.length - 1; i >= 0; i--) {
+      if (WIDTH_MAP[PAGE_WIDTH_ORDER[i]] < pct) return PAGE_WIDTH_ORDER[i];
+    }
+    return 'narrow';
+  }
+  return 'standard';
+}
+
 const SANS = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Open Sans", "HarmonyOS Sans SC", "PingFang SC", "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif';
 const SERIF = '"Charter", Georgia, Cambria, "Times New Roman", "LXGW WenKai", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", SimSun, serif';
 

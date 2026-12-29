@@ -83,20 +83,34 @@ export function createOutlineSync({
     const headBlock = targetView.lineBlockAt(Math.min(head, max));
     const caretVisible = headBlock.bottom > top + 2 && headBlock.top < bottom - 2;
     if (caretVisible) {
+      let lo = 0;
+      let hi = outlineItems.length - 1;
       let cur = -1;
-      for (let i = 0; i < outlineItems.length; i++) {
-        if (outlineItems[i].pos <= head) cur = i;
-        else break;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (outlineItems[mid].pos <= head) {
+          cur = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
       }
       return cur;
     }
-    let cur = -1;
     const atEnd = top + scroller.clientHeight >= scroller.scrollHeight - 2;
     const probe = atEnd ? bottom - 8 : top + 8;
-    for (let i = 0; i < outlineItems.length; i++) {
-      const blk = targetView.lineBlockAt(Math.min(outlineItems[i].pos, max));
-      if (blk.top <= probe) cur = i;
-      else break;
+    let lo = 0;
+    let hi = outlineItems.length - 1;
+    let cur = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const blk = targetView.lineBlockAt(Math.min(outlineItems[mid].pos, max));
+      if (blk.top <= probe) {
+        cur = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
     }
     return cur;
   }
@@ -130,7 +144,28 @@ export function createOutlineSync({
   function bindOutlineSpy(targetView = getActiveView()) {
     if (!targetView || outlineSpyBoundViews.has(targetView)) return;
     outlineSpyBoundViews.add(targetView);
-    targetView.scrollDOM.addEventListener('scroll', syncOutlineCurrent, {
+    let lastFire = 0;
+    let trailingTimer = 0;
+    const onScroll = () => {
+      const now = Date.now();
+      const elapsed = now - lastFire;
+      if (elapsed >= 80) {
+        if (trailingTimer) {
+          clearTimeout(trailingTimer);
+          trailingTimer = 0;
+        }
+        lastFire = now;
+        syncOutlineCurrent();
+      } else if (!trailingTimer) {
+        trailingTimer = setTimeout(() => {
+          trailingTimer = 0;
+          if (!targetView.dom?.isConnected) return;
+          lastFire = Date.now();
+          syncOutlineCurrent();
+        }, 80 - elapsed);
+      }
+    };
+    targetView.scrollDOM.addEventListener('scroll', onScroll, {
       passive: true,
     });
   }

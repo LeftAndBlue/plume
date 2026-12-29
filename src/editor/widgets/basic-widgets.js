@@ -185,6 +185,7 @@ export class TocWidget extends WidgetType {
     const links = box.querySelectorAll?.('.cm-toc-item') || [];
     for (let i = 0; i < this.headings.length && i < links.length; i++) {
       links[i]._headingPos = this.headings[i].pos;
+      links[i]._headingLine = this.headings[i].line;
     }
     return true;
   }
@@ -193,6 +194,17 @@ export class TocWidget extends WidgetType {
     box.className = 'cm-toc';
     box.setAttribute('aria-label', '目录');
     box._tocFrom = this.from;
+    const resolveTocFrom = () => {
+      if (typeof view?.posAtDOM === 'function' && box.isConnected) {
+        try {
+          const pos = view.posAtDOM(box);
+          if (typeof pos === 'number' && pos >= 0) return pos;
+        } catch {
+          /* fallback */
+        }
+      }
+      return Number(box._tocFrom ?? this.from);
+    };
     const inner = document.createElement('div');
     inner.className = 'cm-toc-box';
     box.appendChild(inner);
@@ -213,7 +225,7 @@ export class TocWidget extends WidgetType {
       e.preventDefault();
       e.stopPropagation();
       if (view.state.readOnly) return;
-      const pos = Math.max(0, Math.min(Number(box._tocFrom ?? this.from), view.state.doc.length));
+      const pos = Math.max(0, Math.min(resolveTocFrom(), view.state.doc.length));
       const line = view.state.doc.lineAt(pos);
       const to = line.number < view.state.doc.lines ? line.to + 1 : line.to;
       view.dispatch({ changes: { from: line.from, to }, selection: { anchor: line.from } });
@@ -240,10 +252,15 @@ export class TocWidget extends WidgetType {
         a.title = h.text;
         a.style.paddingLeft = (h.level - min) * 14 + 'px';
         a._headingPos = h.pos;
+        a._headingLine = h.line;
         a.addEventListener('mousedown', (e) => {
           e.preventDefault();
           e.stopPropagation();
-          const targetPos = Math.max(0, Math.min(Number(a._headingPos ?? h.pos), view.state.doc.length));
+          const rawPos =
+            Number.isInteger(a._headingLine) && a._headingLine >= 1 && a._headingLine <= view.state.doc.lines
+              ? view.state.doc.line(a._headingLine).from
+              : Number(a._headingPos ?? h.pos);
+          const targetPos = Math.max(0, Math.min(rawPos, view.state.doc.length));
           const isFirst = targetPos === 0 || view.state.doc.lineAt(targetPos).number <= 3;
           view.dispatch({
             selection: { anchor: targetPos },
@@ -261,7 +278,7 @@ export class TocWidget extends WidgetType {
       if (e.target instanceof Element && e.target.closest('.cm-toc-head, .cm-toc-item')) return;
       e.preventDefault();
       if (view.state.readOnly) return;
-      const anchor = Math.max(0, Math.min(Number(box._tocFrom ?? this.from), view.state.doc.length));
+      const anchor = Math.max(0, Math.min(resolveTocFrom(), view.state.doc.length));
       view.dispatch({ selection: { anchor }, scrollIntoView: true });
       view.focus();
     });

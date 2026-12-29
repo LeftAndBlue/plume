@@ -484,20 +484,30 @@ export async function openCellEditor(view, td, opts = {}) {
   // 提交会改变源码长度，旧 DOM 上的偏移随之失效，所以提交后按行列重新取一次。
   if (active) {
     const want = { line: info.tableLine, row: info.row, col: info.col };
-    await commit(null, { refocus: false });
-    const fresh = await waitCell(view, want.line, want.row, want.col);
-    if (!fresh) return;
-    td = fresh;
-    info = fresh._cell;
+    const { changed } = (await commit(null, { refocus: false })) || {};
+    if (changed || td?.isConnected === false || !td?._cell) {
+      const fresh = await waitCell(view, want.line, want.row, want.col);
+      if (!fresh) return;
+      td = fresh;
+      info = fresh._cell;
+    }
   }
 
   if (view.state.readOnly) return;
   const rect = td.getBoundingClientRect();
   const cs = getComputedStyle(td);
+  const borderL = parseFloat(cs.borderLeftWidth) || 0;
+  const borderT = parseFloat(cs.borderTopWidth) || 0;
   const borderR = parseFloat(cs.borderRightWidth) || 0;
   const borderB = parseFloat(cs.borderBottomWidth) || 0;
-  const innerW = td.clientWidth || Math.max(0, Math.round(rect.width - borderR));
-  const innerH = td.clientHeight || Math.max(0, Math.round(rect.height - borderB));
+  const innerW = rect.width > 0 ? Math.max(0, rect.width - borderL - borderR) : (td.clientWidth || 0);
+  const innerH = rect.height > 0 ? Math.max(0, rect.height - borderT - borderB) : (td.clientHeight || 0);
+  const lhPx = parseFloat(cs.lineHeight);
+  const fsPx = parseFloat(cs.fontSize);
+  const unitlessLineHeight =
+    Number.isFinite(lhPx) && Number.isFinite(fsPx) && fsPx > 0
+      ? String(Number((lhPx / fsPx).toFixed(6)))
+      : cs.lineHeight;
   const value = String(info.text || '').replace(/<br\s*\/?>/gi, '\n');
   const caret = Math.max(0, Math.min(initialCaret, value.length));
   const useCM = typeof Node === 'function' && td instanceof Node && typeof Range === 'function';
@@ -509,20 +519,25 @@ export async function openCellEditor(view, td, opts = {}) {
   };
 
   const baseStyle = {
-    left: rect.left + 'px',
-    top: rect.top + 'px',
+    left: rect.left + borderL + 'px',
+    top: rect.top + borderT + 'px',
     width: innerW + 'px',
     minHeight: innerH + 'px',
     fontFamily: cs.fontFamily,
     fontSize: cs.fontSize,
     fontWeight: cs.fontWeight,
     fontVariantNumeric: cs.fontVariantNumeric,
-    lineHeight: cs.lineHeight,
+    lineHeight: unitlessLineHeight,
     letterSpacing: cs.letterSpacing,
     textAlign: cs.textAlign,
     padding: cs.padding,
     color: cs.color,
   };
+  for (const prop of ['fontFeatureSettings', 'textWrap', 'textAutospace', 'textSpacingTrim', 'lineBreak']) {
+    if (typeof cs[prop] === 'string' && cs[prop]) {
+      baseStyle[prop] = cs[prop];
+    }
+  }
 
   const scrollWrap = td.closest?.('.cm-table-scroll');
   let host;
@@ -539,16 +554,25 @@ export async function openCellEditor(view, td, opts = {}) {
     host.dataset.col = String(info.col);
     Object.assign(host.style, baseStyle);
 
+    let lastExpanded = null;
+    let lastCapped = null;
     const syncExpanded = () => {
       const h = host.scrollHeight;
       const expanded = h > innerH + 2;
-      host.classList.toggle('is-expanded', expanded);
-      if (h > 320) {
-        host.style.maxHeight = '320px';
-        host.style.overflowY = 'auto';
-      } else {
-        host.style.maxHeight = '';
-        host.style.overflowY = 'hidden';
+      const capped = h > 320;
+      if (expanded !== lastExpanded) {
+        lastExpanded = expanded;
+        host.classList.toggle('is-expanded', expanded);
+      }
+      if (capped !== lastCapped) {
+        lastCapped = capped;
+        if (capped) {
+          host.style.maxHeight = '320px';
+          host.style.overflowY = 'auto';
+        } else {
+          host.style.maxHeight = '';
+          host.style.overflowY = 'hidden';
+        }
       }
     };
 
@@ -792,8 +816,8 @@ export async function openCellEditor(view, td, opts = {}) {
       commit(null, { refocus: false });
       return;
     }
-    host.style.left = r.left + 'px';
-    host.style.top = r.top + 'px';
+    host.style.left = r.left + borderL + 'px';
+    host.style.top = r.top + borderT + 'px';
   };
   view.scrollDOM.addEventListener('scroll', onScroll, { passive: true });
   scrollWrap?.addEventListener('scroll', onScroll, { passive: true });
@@ -822,7 +846,7 @@ function closeCellEditor({ refocus = true } = {}) {
  */
 async function commit(dir, { refocus = true } = {}) {
   const a = active;
-  if (!a) return;
+  if (!a) return { changed: false };
   active = null;
   const value = a.cellView ? a.cellView.state.doc.toString() : a.el.value;
   if (a.cleanup) a.cleanup();
@@ -832,10 +856,12 @@ async function commit(dir, { refocus = true } = {}) {
   const doc = view.state.doc;
   // 文档在编辑期间被别处改过 → 区间已不可信，放弃写回
   const intact = info.to <= doc.length && doc.sliceString(info.from, info.to) === info.raw;
+  let changed = false;
 
   if (intact) {
     const raw = ESC(value.replace(/\r\n?/g, '\n').replace(/\n/g, '<br>'));
     if (raw !== info.raw) {
+      changed = true;
       selfDispatch = true;
       try {
         view.dispatch({ changes: { from: info.from, to: info.to, insert: raw } });
@@ -845,11 +871,11 @@ async function commit(dir, { refocus = true } = {}) {
     }
   }
 
-  await settle();
+  if (changed) await settle();
 
   if (!dir) {
     if (refocus) view.focus();
-    return;
+    return { changed };
   }
 
   let { row, col } = info;

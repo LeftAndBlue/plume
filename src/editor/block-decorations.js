@@ -1,10 +1,12 @@
 import { Decoration, EditorView } from '@codemirror/view';
 import { StateEffect, StateField } from '@codemirror/state';
-import { buildOutline } from './outline.js';
-import { getCodeFences, isFenceDraft } from './code-fences.js';
+import { buildOutline, mapCachedOutline } from './outline.js';
+import { getCodeFences, isFenceDraft, mapCachedFences } from './code-fences.js';
+import { mapCachedFoldTable } from './heading-fold.js';
+import { getLineIndex } from './line-index.js';
 import { isCursorStrictlyInside } from './typing-ergonomics.js';
 import { parseStandaloneHtmlImage, scanDetailsBlocks } from './extrasText.js';
-import { footnoteDef, parseImageAttrs, scanFrontMatter, scanTables } from './rich-doc.js';
+import { footnoteDef, mapCachedTables, parseImageAttrs, scanFrontMatter, scanTables } from './rich-doc.js';
 import { FootnoteDefWidget, FrontMatterWidget, MermaidWidget } from './rich-widgets.js';
 import {
   DetailsWidget,
@@ -245,6 +247,8 @@ function computeBlockDecos(state) {
     }
   }
 
+  const { texts, starts } = getLineIndex(doc);
+  const lineCount = texts.length;
   let i = scanStart;
   const frontMatter = scanStart === 1 ? scanFrontMatter(doc) : null;
   while (i <= scanEnd) {
@@ -266,8 +270,9 @@ function computeBlockDecos(state) {
       continue;
     }
 
-    const line = doc.line(i);
-    const text = line.text;
+    const text = texts[i - 1];
+    const lineFrom = starts[i - 1];
+    const lineTo = lineFrom + text.length;
 
     // 围栏代码块：内部不参与其它块级渲染，整段跳过。
     // 区间与行内装饰、复制、空块删除共用同一个扫描器，多个代码块不会各配各的对。
@@ -317,8 +322,8 @@ function computeBlockDecos(state) {
       out.push(
         Decoration.replace({
           block: true,
-          widget: new FootnoteDefWidget(fnLine.id, fnLine.text, line.from),
-        }).range(line.from, line.to)
+          widget: new FootnoteDefWidget(fnLine.id, fnLine.text, lineFrom),
+        }).range(lineFrom, lineTo)
       );
       i++;
       continue;
@@ -331,11 +336,11 @@ function computeBlockDecos(state) {
       const inner = /^\s{0,3}\$\$([\s\S]+)\$\$\s*$/.exec(text)[1].trim();
       if (!active.has(i)) {
         out.push(
-          Decoration.replace({ block: true, widget: new MathWidget(inner, true, line.from) }).range(line.from, line.to)
+          Decoration.replace({ block: true, widget: new MathWidget(inner, true, lineFrom) }).range(lineFrom, lineTo)
         );
       } else {
         out.push(
-          Decoration.widget({ block: true, side: 1, widget: new MathWidget(inner, true, line.from, true) }).range(line.to)
+          Decoration.widget({ block: true, side: 1, widget: new MathWidget(inner, true, lineFrom, true) }).range(lineTo)
         );
       }
       i++;
@@ -345,15 +350,15 @@ function computeBlockDecos(state) {
     // 多行公式块
     if (/^\s{0,3}\$\$\s*$/.test(text)) {
       let j = i + 1;
-      while (j <= doc.lines && !/^\s{0,3}\$\$\s*$/.test(doc.line(j).text)) {
+      while (j <= lineCount && !/^\s{0,3}\$\$\s*$/.test(texts[j - 1])) {
         if (codeByLine.has(j)) {
-          j = doc.lines + 1;
+          j = lineCount + 1;
           break;
         }
         j++;
       }
       // 未闭合的 $$ 不折叠整篇文档尾部，按普通源码保留
-      if (j > doc.lines) {
+      if (j > lineCount) {
         i++;
         continue;
       }
@@ -367,13 +372,14 @@ function computeBlockDecos(state) {
         }
       }
       const tex = [];
-      for (let k = i + 1; k < endLine; k++) tex.push(doc.line(k).text);
+      for (let k = i + 1; k < endLine; k++) tex.push(texts[k - 1]);
       const formula = tex.join('\n');
+      const endLineTo = starts[endLine - 1] + texts[endLine - 1].length;
       if (!anyActive) {
         out.push(
-          Decoration.replace({ block: true, widget: new MathWidget(formula, true, line.from) }).range(
-            line.from,
-            doc.line(endLine).to
+          Decoration.replace({ block: true, widget: new MathWidget(formula, true, lineFrom) }).range(
+            lineFrom,
+            endLineTo
           )
         );
       } else {
@@ -381,8 +387,8 @@ function computeBlockDecos(state) {
           Decoration.widget({
             block: true,
             side: 1,
-            widget: new MathWidget(formula, true, line.from, true),
-          }).range(doc.line(endLine).to)
+            widget: new MathWidget(formula, true, lineFrom, true),
+          }).range(endLineTo)
         );
       }
       i = endLine + 1;
@@ -394,7 +400,7 @@ function computeBlockDecos(state) {
       sensitive.add(i);
       if (!active.has(i)) {
         out.push(
-          Decoration.replace({ block: true, widget: new TocWidget(headingList(), line.from) }).range(line.from, line.to)
+          Decoration.replace({ block: true, widget: new TocWidget(headingList(), lineFrom) }).range(lineFrom, lineTo)
         );
       }
       i++;
@@ -406,7 +412,7 @@ function computeBlockDecos(state) {
       sensitive.add(i);
       if (!active.has(i)) {
         out.push(
-          Decoration.replace({ block: true, widget: new PageBreakWidget(line.from) }).range(line.from, line.to),
+          Decoration.replace({ block: true, widget: new PageBreakWidget(lineFrom) }).range(lineFrom, lineTo),
         );
       }
       i++;
@@ -434,7 +440,7 @@ function computeBlockDecos(state) {
     const loneImg = /^([ \t]*)(!\[[^\]]*\]\(([^)\n]*)\)(?:\{[^{}\n]*\})?)[ \t]*$/.exec(text);
     if (loneImg && !/^\s*\|/.test(text)) {
       sensitive.add(i);
-      const imgFrom = line.from + loneImg[1].length;
+      const imgFrom = lineFrom + loneImg[1].length;
       const imgSyntax = loneImg[2];
       const imgTo = imgFrom + imgSyntax.length;
       const { src, title } = parseDest(loneImg[3]);
@@ -465,7 +471,7 @@ function computeBlockDecos(state) {
               spec.align,
               attr ? attr[0].trim() : ''
             ),
-          }).range(line.from, line.to)
+          }).range(lineFrom, lineTo)
         );
         i++;
         continue;
@@ -475,8 +481,8 @@ function computeBlockDecos(state) {
     const htmlImg = parseStandaloneHtmlImage(text);
     if (htmlImg) {
       sensitive.add(i);
-      const imgFrom = line.from + htmlImg.fromOffset;
-      const imgTo = line.from + htmlImg.toOffset;
+      const imgFrom = lineFrom + htmlImg.fromOffset;
+      const imgTo = lineFrom + htmlImg.toOffset;
       const editingNow = state.field(editingImageField, false);
       const editing = !!editingNow && editingNow.from === imgFrom && editingNow.to === imgTo;
       if (!readOnly && !editing && isCursorStrictlyInside(state.selection.ranges, imgFrom, imgTo)) {
@@ -499,7 +505,7 @@ function computeBlockDecos(state) {
             htmlImg.align,
             ''
           ),
-        }).range(line.from, line.to)
+        }).range(lineFrom, lineTo)
       );
       i++;
       continue;
@@ -511,14 +517,68 @@ function computeBlockDecos(state) {
       sensitive.add(i);
     }
     if (!inFront && /^\s{0,3}((-\s*){3,}|(\*\s*){3,}|(_\s*){3,})$/.test(text) && !active.has(i)) {
-      const prevBlank = i === 1 || !doc.line(i - 1).text.trim();
+      const prevBlank = i === 1 || !texts[i - 2].trim();
       if (prevBlank) {
-        out.push(Decoration.replace({ block: true, widget: new HrWidget(line.from) }).range(line.from, line.to));
+        out.push(Decoration.replace({ block: true, widget: new HrWidget(lineFrom) }).range(lineFrom, lineTo));
       }
     }
     i++;
   }
   return Decoration.set(out, true);
+}
+
+function isPlainBlockSafeLine(text) {
+  return (
+    text.trim().length > 0 &&
+    !/^\s{0,3}[-*_=#>]/.test(text) &&
+    !/^\.\.\.\s*$/.test(text) &&
+    !/[`~|$<!\[]/.test(text)
+  );
+}
+
+function canReuseBlockDecosOnPlainEdit(tr) {
+  if (inSourceMode(tr.startState) || inSourceMode(tr.state)) return null;
+  if (tr.startState.readOnly !== tr.state.readOnly) return null;
+  if (tr.startState.field(editingImageField, false) || tr.state.field(editingImageField, false)) return null;
+  const oldDoc = tr.startState.doc;
+  const newDoc = tr.state.doc;
+  if (isLargeDoc(oldDoc) || isLargeDoc(newDoc)) return null;
+  if (oldDoc.lines !== newDoc.lines) return null;
+  const sensitive = blockActivityCache.get(oldDoc);
+  if (!sensitive) return null;
+
+  let ok = true;
+  let hasChange = false;
+  tr.changes.iterChanges((fromA, toA, fromB, toB) => {
+    if (!ok) return;
+    hasChange = true;
+    const lineA1 = oldDoc.lineAt(fromA).number;
+    const lineA2 = oldDoc.lineAt(toA).number;
+    const lineB1 = newDoc.lineAt(fromB).number;
+    const lineB2 = newDoc.lineAt(toB).number;
+    if (lineA1 !== lineA2 || lineB1 !== lineB2 || lineA1 !== lineB1) {
+      ok = false;
+      return;
+    }
+    const n = lineA1;
+    if (n <= 1) {
+      ok = false;
+      return;
+    }
+    if (sensitive.has(n) || sensitive.has(n - 1) || sensitive.has(n + 1)) {
+      ok = false;
+      return;
+    }
+    if (!isPlainBlockSafeLine(oldDoc.line(n).text) || !isPlainBlockSafeLine(newDoc.line(n).text)) {
+      ok = false;
+      return;
+    }
+    if (n < oldDoc.lines && /^\s{0,3}(?:=+|-+)\s*$/.test(oldDoc.line(n + 1).text)) {
+      ok = false;
+      return;
+    }
+  });
+  return ok && hasChange ? sensitive : null;
 }
 
 export const blockDecorations = StateField.define({
@@ -542,6 +602,39 @@ export const blockDecorations = StateField.define({
       if (blockActivityKey(tr.startState) === blockActivityKey(tr.state)) {
         blockDebug.reused++;
         return value;
+      }
+    }
+    if (!forced && tr.docChanged) {
+      const reusedSensitive = canReuseBlockDecosOnPlainEdit(tr);
+      if (reusedSensitive) {
+        const oldDoc = tr.startState.doc;
+        const newDoc = tr.state.doc;
+        blockActivityCache.set(newDoc, reusedSensitive);
+        if (blockActivityKey(tr.startState) === blockActivityKey(tr.state)) {
+          const prevDetails = detailsBlockCache.get(oldDoc);
+          if (prevDetails) {
+            detailsBlockCache.set(
+              newDoc,
+              prevDetails.length
+                ? prevDetails.map(({ blk, absFrom, absTo }) => ({
+                    blk: {
+                      ...blk,
+                      from: tr.changes.mapPos(blk.from, 1),
+                      to: tr.changes.mapPos(blk.to, 1),
+                    },
+                    absFrom: tr.changes.mapPos(absFrom, 1),
+                    absTo: tr.changes.mapPos(absTo, 1),
+                  }))
+                : prevDetails,
+            );
+          }
+          mapCachedTables(oldDoc, newDoc, tr.changes);
+          mapCachedFences(oldDoc, newDoc, tr.changes);
+          mapCachedOutline(oldDoc, newDoc, tr.changes);
+          mapCachedFoldTable(oldDoc, newDoc, tr.changes);
+          blockDebug.reused++;
+          return value.map(tr.changes);
+        }
       }
     }
     try {

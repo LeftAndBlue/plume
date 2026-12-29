@@ -4,6 +4,7 @@
  * 纯文本规则与表格、链接标题统一放在 inline-text.js，避免多处维护一套正则。
  */
 import { plainInline } from './inline-text.js';
+import { getLineIndex } from './line-index.js';
 export { plainInline };
 
 const outlineCache = new WeakMap();
@@ -21,22 +22,24 @@ export function buildOutline(state) {
     if (cached) return cached;
   }
   const items = [];
+  const { texts, starts } = getLineIndex(doc);
+  const lineCount = texts.length;
   let inFence = false;
   let fenceMark = '';
   let fenceLen = 0;
   let i = 1;
   // 跳过文首 YAML Front Matter（兼容首行 UTF-8 BOM，避免把末尾 --- 前的一行误判为 Setext H2 标题）
-  if (doc.lines >= 3 && /^---\s*$/.test(doc.line(1).text.replace(/^\uFEFF/, ''))) {
-    for (let j = 2; j <= doc.lines; j++) {
-      const t = doc.line(j).text;
+  if (lineCount >= 3 && /^---\s*$/.test(texts[0].replace(/^\uFEFF/, ''))) {
+    for (let j = 2; j <= lineCount; j++) {
+      const t = texts[j - 1];
       if (/^(?:---|\.\.\.)\s*$/.test(t)) {
         i = j + 1;
         break;
       }
     }
   }
-  for (; i <= doc.lines; i++) {
-    const text = doc.line(i).text;
+  for (; i <= lineCount; i++) {
+    const text = texts[i - 1];
     const f = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(text);
     if (f) {
       const ch = f[1][0];
@@ -56,19 +59,19 @@ export function buildOutline(state) {
     // 尾部关闭 # 必须前面有空白（符合 CommonMark），避免把 `## C#` 截断成 `C`
     const m = /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(text);
     if (m) {
-      items.push({ level: m[1].length, text: plainInline(m[2]) || '(空标题)', pos: doc.line(i).from, line: i });
+      items.push({ level: m[1].length, text: plainInline(m[2]) || '(空标题)', pos: starts[i - 1], line: i });
       continue;
     }
     // Setext 标题：首行不能是分割线、列表、引用或脚注，且匹配后跳过下划线行
     if (
-      i < doc.lines &&
+      i < lineCount &&
       text.trim() &&
       !isNonSetextLead(text) &&
-      /^\s{0,3}(=+|-+)\s*$/.test(doc.line(i + 1).text)
+      /^\s{0,3}(=+|-+)\s*$/.test(texts[i])
     ) {
-      const nx = doc.line(i + 1).text;
+      const nx = texts[i];
       const level = /=/.test(nx) ? 1 : 2;
-      items.push({ level, text: plainInline(text) || '(空标题)', pos: doc.line(i).from, line: i });
+      items.push({ level, text: plainInline(text) || '(空标题)', pos: starts[i - 1], line: i });
       i++;
     }
   }
@@ -76,6 +79,19 @@ export function buildOutline(state) {
     outlineCache.set(doc, items);
   }
   return items;
+}
+
+/** 单行纯文本编辑快路径：按 ChangeSet O(K) 平移已缓存标题大纲位置。 */
+export function mapCachedOutline(oldDoc, newDoc, changes) {
+  const prev = outlineCache.get(oldDoc);
+  if (!prev) return;
+  const mapped = prev.map((item) => ({
+    level: item.level,
+    text: item.text,
+    pos: changes.mapPos(item.pos, 1),
+    line: item.line,
+  }));
+  outlineCache.set(newDoc, mapped);
 }
 
 /**
